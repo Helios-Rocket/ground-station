@@ -1,0 +1,85 @@
+"""YAML configuration models (validated with pydantic).
+
+A config file looks like::
+
+    station:
+      name: Helios GS
+      recording_dir: recordings
+      location: {lat: 32.94, lon: -106.91, alt_m: 1400}
+    ui: qt
+    plugins:
+      - name: fw_nosecone
+        type: featherweight
+        port: /dev/ttyUSB0        # or COM5, or sim://featherweight
+      - name: recorder
+        type: raw_recorder
+
+Any key in a plugin entry other than ``name``/``type``/``enabled`` is handed to
+the plugin's own ``Options`` model, so each plugin documents and validates its
+own settings.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class GeoPoint(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    alt_m: float = 0.0
+
+
+class StationConfig(BaseModel):
+    name: str = "Helios Ground Station"
+    recording_dir: Path = Path("recordings")
+    #: Default ground station position; trackers fall back to this.
+    location: GeoPoint | None = None
+    #: Seconds between status.* publications.
+    status_period: float = 1.0
+    log_level: str = "INFO"
+
+
+class PluginConfig(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str
+    type: str
+    enabled: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def _valid_name(cls, v: str) -> str:
+        if not v or any(c in v for c in ".*?[] "):
+            raise ValueError(f"plugin name {v!r} must be non-empty without . * ? [ ] or spaces")
+        return v
+
+    @property
+    def options(self) -> dict[str, Any]:
+        return dict(self.model_extra or {})
+
+
+class AppConfig(BaseModel):
+    station: StationConfig = StationConfig()
+    ui: str = "qt"
+    plugins: list[PluginConfig] = []
+
+    @field_validator("plugins")
+    @classmethod
+    def _unique_names(cls, v: list[PluginConfig]) -> list[PluginConfig]:
+        names = [p.name for p in v]
+        dupes = {n for n in names if names.count(n) > 1}
+        if dupes:
+            raise ValueError(f"duplicate plugin names: {sorted(dupes)}")
+        return v
+
+
+def load_config(path: str | Path) -> AppConfig:
+    """Load and validate a YAML config file."""
+    with open(path, encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
+    return AppConfig.model_validate(raw)

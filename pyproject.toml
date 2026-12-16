@@ -13,6 +13,7 @@ dependencies = [
     "obsws-python>=1.8.1",
     "opencv-python-headless>=5.1.0.95",
     "pydantic>=2.14.4",
+    "pymap3d>=3.2.0",
     "pyqtgraph>=0.14.0",
     "pyserial>=3.5",
     "pyside6>=6.12.1",

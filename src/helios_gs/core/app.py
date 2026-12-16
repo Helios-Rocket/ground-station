@@ -1,0 +1,149 @@
+"""The :class:`GroundStation` orchestrator.
+
+It owns the message bus, creates one recording *session* directory per run,
+instantiates plugins from config, starts/stops them, and periodically
+publishes health snapshots. UIs talk to the station only through this class
+(see :mod:`helios_gs.ui.api`), so the UI toolkit can be swapped freely.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .bus import MessageBus
+from .config import AppConfig
+from .plugin import Plugin, PluginContext, State, resolve_plugin
+
+log = logging.getLogger(__name__)
+
+
+class BusLogHandler(logging.Handler):
+    """Forwards log records to the ``log`` topic so the UI can show them."""
+
+    def __init__(self, bus: MessageBus, level: int = logging.INFO):
+        super().__init__(level)
+        self.bus = bus
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self.bus.publish(
+                "log",
+                {"level": record.levelname, "name": record.name, "msg": record.getMessage()},
+                source="log",
+            )
+        except Exception:  # noqa: BLE001
+            self.handleError(record)
+
+
+class GroundStation:
+    """Builds and runs the configured plugin graph."""
+
+    def __init__(self, config: AppConfig, session_name: str | None = None):
+        self.config = config
+        self.bus = MessageBus()
+        stamp = session_name or datetime.now().strftime("%Y%m%d-%H%M%S")
+        self.session_dir = Path(config.station.recording_dir) / stamp
+        self.ctx = PluginContext(
+            bus=self.bus, session_dir=self.session_dir, station=config.station, app=self
+        )
+        self.plugins: dict[str, Plugin] = {}
+        self._status_thread: threading.Thread | None = None
+        self._stop_evt = threading.Event()
+        self._log_handler = BusLogHandler(self.bus)
+        self.started = False
+
+        for pc in config.plugins:
+            if not pc.enabled:
+                continue
+            cls = resolve_plugin(pc.type)
+            self.plugins[pc.name] = cls(pc.name, self.ctx, pc.options)
+
+    # ----------------------------------------------------------------- lifecycle
+    def start(self) -> None:
+        """Create the session directory and start every plugin.
+
+        A plugin that fails to start is marked ERROR and the rest still start:
+        on launch day a missing receiver must not take down the whole station.
+        """
+        self.session_dir.mkdir(parents=True, exist_ok=True)
+        logging.getLogger().addHandler(self._log_handler)
+        log.info("session directory: %s", self.session_dir)
+        for p in self.plugins.values():
+            try:
+                p.start()
+            except Exception as e:  # noqa: BLE001
+                log.exception("plugin %s failed to start", p.name)
+                p.set_state(State.ERROR, f"start failed: {e}")
+        self._stop_evt.clear()
+        self._status_thread = threading.Thread(
+            target=self._status_loop, name="status", daemon=True
+        )
+        self._status_thread.start()
+        self.started = True
+
+    def stop(self) -> None:
+        """Stop all plugins: producers first, then sinks, so recorders capture the tail."""
+        self._stop_evt.set()
+        for p in sorted(self.plugins.values(), key=lambda p: p.stop_order):
+            try:
+                p.stop()
+            except Exception:  # noqa: BLE001
+                log.exception("plugin %s failed to stop", p.name)
+        if self._status_thread:
+            self._status_thread.join(timeout=2)
+        logging.getLogger().removeHandler(self._log_handler)
+        self.started = False
+
+    def __enter__(self) -> GroundStation:
+        self.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.stop()
+
+    # ------------------------------------------------------------------ commands
+    def send_command(self, target: str, command: str, **args: Any) -> None:
+        """Send ``{"cmd": command, **args}`` to the plugin named ``target``."""
+        if target not in self.plugins:
+            raise KeyError(f"no plugin named {target!r}")
+        self.bus.publish(f"cmd.{target}", {"cmd": command, **args}, source="ui")
+
+    def plugin(self, name: str) -> Plugin:
+        return self.plugins[name]
+
+    def plugins_of_type(self, cls: type) -> list[Any]:
+        return [p for p in self.plugins.values() if isinstance(p, cls)]
+
+    # -------------------------------------------------------------------- status
+    def snapshot(self) -> dict[str, dict[str, Any]]:
+        """Return a JSON-friendly health snapshot of all plugins."""
+        out = {}
+        for p in self.plugins.values():
+            d = dataclasses.asdict(p.status)
+            d["state"] = p.status.state.value
+            d["data_age"] = p.status.data_age
+            out[p.name] = d
+        return out
+
+    def _status_loop(self) -> None:
+        period = self.config.station.status_period
+        while not self._stop_evt.wait(period):
+            t0 = time.monotonic()
+            for name, snap in self.snapshot().items():
+                self.bus.publish(f"status.{name}", snap, source="station")
+            self.bus.publish(
+                "status._bus",
+                {
+                    "published": self.bus.published,
+                    "dropped": self.bus.total_dropped(),
+                    "subscriptions": len(self.bus.subscriptions()),
+                    "status_cost_ms": (time.monotonic() - t0) * 1000,
+                },
+                source="station",
+            )
