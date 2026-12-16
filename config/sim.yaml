@@ -2,8 +2,9 @@
 #   uv run helios-gs config/sim.yaml
 # Every sim:// port emits the real wire protocol of the device it replaces.
 # `?stage=` picks which simulated stage a device rides on: both fly together
-# until separation (~3 s after liftoff), then the booster coasts to ~1.3 km and
-# the sustainer ignites and climbs to ~5 km.
+# until separation (4.5 s after liftoff), then the booster coasts to ~11,000 ft
+# and the sustainer ignites and climbs to ~80,000 ft (Mach 2.5) from Friends of
+# Amateur Rocketry. See `sim:` below for a short demo flight or time scaling.
 #
 # Every plugin has `vehicle: sustainer | booster | ground`. It is shown in the UI,
 # overlay and Health tab, recorded in the session manifest.json, and checked by
@@ -11,7 +12,8 @@
 station:
   name: Helios GS (SIMULATION)
   recording_dir: recordings
-  location: {lat: 32.987254, lon: -106.978359, alt_m: 1401}
+  # Ground station ~300 m south-east of the FAR pad (35.35333, -117.80717).
+  location: {lat: 35.3507, lon: -117.8050, alt_m: 620}
 ui: qt
 
 # Display tuning (rendering only; never affects receiving or recording).
@@ -31,6 +33,10 @@ ui_settings:
 #   uv run helios-gs config/sim.yaml --sim-rate 250
 sim:
   rate_hz: 100
+  flight: far80k       # far80k (~80,000 ft, ~9 min to sustainer landing) or demo (short)
+  time_scale: 1.0      # e.g. 5 = whole flight 5x faster (data rates unchanged)
+  pad_s: 20            # countdown time on the pad before each simulated liftoff
+  # pad: {lat: 35.35333, lon: -117.80717, alt_m: 620}   # default: FAR
 
 plugins:
   # ======================================================================= GROUND
@@ -99,6 +105,29 @@ plugins:
     type: autoaim
     trackers: [tracker_booster]
     sources: [position.booster_telemega]
+
+  # ================================================================ FLIGHT STATE
+  # Fuses every radio per stage into vehicle.<stage>, detects flight events
+  # (liftoff, Mach 1, Max-Q, burnout, separation, ignition, apogee, main,
+  # landing) and runs the mission clock (T-0 / countdown / hold).
+  - name: flight
+    vehicle: ground
+    type: flight_state
+    rate_hz: 20
+    # Planned timeline (seconds after T-0), shown on the timeline and livestream.
+    # These match the simulated far80k flight.
+    plan:
+      - {event: liftoff, t: 0}
+      - {event: burnout, t: 4.5, vehicle: booster}
+      - {event: separation, t: 4.5}
+      - {event: ignition, t: 6.5, vehicle: sustainer}
+      - {event: burnout2, t: 14.0, vehicle: sustainer}
+      - {event: apogee, t: 22.8, vehicle: booster}
+      - {event: apogee, t: 71.6, vehicle: sustainer}
+      - {event: main, t: 108.9, vehicle: booster}
+      - {event: landing, t: 174.5, vehicle: booster}
+      - {event: main, t: 488.1, vehicle: sustainer}
+      - {event: landing, t: 553.8, vehicle: sustainer}
 
   # =================================================================== LIVESTREAM
   - {name: overlay, type: overlay, port: 8765, vehicle: ground}

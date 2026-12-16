@@ -181,7 +181,8 @@ def _mega_imu(p: bytes, o: dict) -> None:
     (orient, accel, pres, temp, ax, ay, az, gx, gy, gz, mx, my, mz) = struct.unpack_from(
         "<Bhih9h", p, 5)
     o.update(orient_deg=orient, accel_raw=accel, pres_pa=pres / 10, temp_c=temp / 100,
-             accel_xyz_raw=(ax, ay, az), gyro_xyz_raw=(gx, gy, gz), mag_xyz_raw=(mx, my, mz))
+             accel_xyz_raw=(ax, ay, az), gyro_xyz_raw=(gx, gy, gz), mag_xyz_raw=(mx, my, mz),
+             gyro_dps=tuple(round(g / MEGA_GYRO_LSB_PER_DPS, 2) for g in (gx, gy, gz)))
 
 
 def _mega_kalman(p: bytes, o: dict) -> None:
@@ -267,6 +268,22 @@ def build_mega_kalman(serial: int, tick: int, state: str, height_m: float, speed
                        0, 0, 0, 0, 0, 0, 1_000_000, 0, 0, 0, _i16(accel_mps2 * 16),
                        _i16(speed_mps * 16), _i16(height_m))
     return (build_header(serial, tick, 0x09) + body).ljust(PACKET_LEN, b"\0")
+
+
+#: TeleMega IMU scales (MPU-6000 at +-16 g / +-2000 deg/s).
+MEGA_ACCEL_LSB_PER_G = 2048.0
+MEGA_GYRO_LSB_PER_DPS = 16.4
+
+
+def build_mega_imu(serial: int, tick: int, orient_deg: float, accel_g: tuple[float, float, float] = (0, 0, 1),
+                   gyro_dps: tuple[float, float, float] = (0, 0, 0), pres_pa: float = 94000,
+                   temp_c: float = 20.0) -> bytes:
+    """TeleMega sensor packet (0x08): ``orient`` is the tilt from vertical in degrees."""
+    a = [_i16(g * MEGA_ACCEL_LSB_PER_G) for g in accel_g]
+    w = [_i16(d * MEGA_GYRO_LSB_PER_DPS) for d in gyro_dps]
+    body = struct.pack("<Bhih9h", max(0, min(255, int(round(orient_deg)))), a[2], int(pres_pa * 10),
+                       _i16(temp_c * 100), *a, *w, 0, 0, 0)
+    return (build_header(serial, tick, 0x08) + body).ljust(PACKET_LEN, b"\0")
 
 
 def build_mini3(serial: int, tick: int, state: str, height_m: float, speed_mps: float,

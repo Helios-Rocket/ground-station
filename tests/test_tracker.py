@@ -7,18 +7,19 @@ import pytest
 from helios_gs.services.tracker import look_angles
 from tests.conftest import wait_for
 
-SITE = {"lat": 32.99, "lon": -106.97, "alt_m": 1400.0}
+SITE = {"lat": 35.35, "lon": -117.81, "alt_m": 620.0}  # near FAR, where the sim flies
 
 
 def test_look_angles_geometry():
-    az, el, rng = look_angles({"lat": 33.0, "lon": -106.97, "alt_m": 1400.0}, SITE)
+    lat, lon, alt = SITE["lat"], SITE["lon"], SITE["alt_m"]
+    az, el, rng = look_angles({"lat": lat + 0.01, "lon": lon, "alt_m": alt}, SITE)
     assert az == pytest.approx(0, abs=0.01) and el == pytest.approx(-0.05, abs=0.05)
     assert rng == pytest.approx(1109, rel=0.01)
-    az, el, _ = look_angles({**SITE, "alt_m": 4400.0}, SITE)
+    az, el, _ = look_angles({**SITE, "alt_m": alt + 3000.0}, SITE)
     assert el == pytest.approx(90, abs=0.01)
-    az, el, _ = look_angles({"lat": 32.99, "lon": -106.96, "alt_m": 2400.0}, SITE)
+    az, el, _ = look_angles({"lat": lat, "lon": lon + 0.01, "alt_m": alt + 900.0}, SITE)
     assert az == pytest.approx(90, abs=0.1) and 40 < el < 50
-    az, _, _ = look_angles({"lat": 32.99, "lon": -106.98, "alt_m": 1400.0}, SITE)
+    az, _, _ = look_angles({"lat": lat, "lon": lon - 0.01, "alt_m": alt}, SITE)
     assert az == pytest.approx(270, abs=0.1)
 
 

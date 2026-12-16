@@ -116,3 +116,39 @@ def test_sim_stages_identical_until_separation_then_diverge():
     assert b.at(b.t_landed + 1).phase == "landed"
     phases = {s.at(t / 10).phase for t in range(0, int(s.t_landed * 10), 5)}
     assert {"boost", "coast", "drogue", "main"} <= phases
+
+
+def test_shared_stages_loop_together():
+    from helios_gs.sim import flight
+
+    flight.reset_shared_profile(None)
+    try:
+        flight.configure(preset="demo")
+        s, b = flight.shared_profile("sustainer"), flight.shared_profile("booster")
+        assert s.period == b.period and s.start == b.start
+        assert b.t_landed < s.t_landed  # booster lands first, then waits for the next loop
+        assert b.at(s.pad_s + s.t_landed - 1).phase == "landed"
+    finally:
+        flight.configure()
+        flight.reset_shared_profile(None)
+
+
+def test_far80k_profile_is_realistic():
+    from helios_gs.sim.flight import FAR_SITE, FlightProfile
+
+    s = FlightProfile(stage="sustainer", preset="far80k")
+    b = FlightProfile(stage="booster", preset="far80k")
+    assert s.apogee / 0.3048 == pytest.approx(80_000, rel=0.03)
+    assert 1.5 < s.max_mach < 3.5 and b.apogee < s.apogee / 4
+    st = s.at(s.pad_s + s.t_apogee)
+    assert st.lat == pytest.approx(FAR_SITE[0], abs=0.3) and st.lon == pytest.approx(FAR_SITE[1], abs=0.3)
+    ev = s.events()
+    order = ["liftoff", "burnout", "ignition", "burnout2", "apogee", "main", "landing"]
+    assert [ev[k] for k in order] == sorted(ev[k] for k in order)
+    # Attitude: near-vertical off the rail, pitched over near apogee, inverted-ish under drogue.
+    assert s.at(s.pad_s + 1).tilt < 10
+    assert s.at(s.pad_s + s.t_apogee - 1).tilt > 45
+    assert s.at(s.pad_s + s.t_apogee + 20).tilt > 120
+    assert (s.at(s.pad_s + 2).roll != s.at(s.pad_s + 3).roll)  # spinning
+    with pytest.raises(ValueError):
+        FlightProfile(preset="nope")

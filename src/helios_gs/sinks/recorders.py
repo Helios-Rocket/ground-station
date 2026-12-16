@@ -69,7 +69,8 @@ class RawRecorder(Plugin):
 
 
 class JsonlRecorderOptions(BaseModel):
-    patterns: list[str] = ["telemetry.*", "position.*", "tracker.*", "cmd.*", "stream.*"]
+    patterns: list[str] = ["telemetry.*", "position.*", "attitude.*", "tracker.*", "cmd.*",
+                           "stream.*", "event.*", "mission.*"]
     filename: str = "telemetry.jsonl"
     flush_s: float = 1.0
 

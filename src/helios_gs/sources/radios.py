@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..core import attitude
 from ..core.plugin import State, register_plugin
 from ..protocols import altos, apro
 from ..protocols import e32_diversity as div
@@ -107,6 +108,11 @@ class AltosSource(SerialSource):
             self.count("filtered")
             return
         self.emit(pkt, altos.position_from_packet(pkt))
+        if pkt.get("orient_deg") is not None and pkt.get("crc_ok") is not False:
+            # TeleMega reports only the tilt from vertical: heading/roll unknown.
+            q = attitude.from_tilt(float(pkt["orient_deg"]), 0.0, 0.0)
+            self.publish("attitude", attitude.attitude_message(
+                q, "tilt", tilt_only=True, rates_dps=list(pkt.get("gyro_dps") or ()) or None))
 
     def handle_command(self, cmd: dict[str, Any]) -> None:
         if cmd.get("cmd") == "set_freq":
@@ -160,7 +166,13 @@ class AProSource(SerialSource):
             pos = {"lat": pkt["lat"], "lon": pkt["lon"],
                    "alt_m": pkt["height_m"] + (loc.alt_m if loc else 0.0), "fix": 3,
                    "vvel_mps": pkt["speed_mps"]}
-        self.emit(pkt, pos)
+        if pkt.get("type") == "attitude" and "q" in pkt:
+            self.publish("attitude", attitude.attitude_message(
+                pkt["q"], "imu", rates_dps=[round(r, 2) for r in pkt["rates_dps"]]))
+            self.count("packets")
+            self.mark_data()
+        else:
+            self.emit(pkt, pos)
         self.status.counters["crc_errors"] = self._framer.f.crc_errors
 
     def handle_command(self, cmd: dict[str, Any]) -> None:

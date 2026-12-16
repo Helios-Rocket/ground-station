@@ -166,6 +166,11 @@ class TeleBTSim(_PeriodicSim):
         rssi = -55 - s.alt_agl / 150
         self.feed_line(altos.make_telem_line(pkt, rssi_dbm=rssi))
         self.n += 1
+        if self.model == "mega" and self.n % 2 == 0:  # IMU packet: tilt + gyro
+            spin = self.profile.spin_dps if s.phase == "boost" else 0.0
+            imu = altos.build_mega_imu(self.serial, tick, s.tilt, accel_g=(0, 0, s.accel / 9.80665 + 1),
+                                       gyro_dps=(0.0, 0.0, spin))
+            self.feed_line(altos.make_telem_line(imu, rssi_dbm=rssi))
         if self.model == "mega" and self.n % int(max(1, self.rate)) == 0:
             loc = altos.build_location(self.serial, tick, s.lat, s.lon, s.alt_msl, nsats=10,
                                        climb_mps=s.vvel, speed_mps=s.hvel)
@@ -188,8 +193,9 @@ class AProSim(_PeriodicSim):
     def tick(self) -> None:
         s = self.profile.now()
         phase_idx = ["pad", "boost", "coast", "drogue", "main", "landed"].index(s.phase)
-        frame = apro.encode_telemetry(int(s.t * 1000) & 0xFFFFFFFF, s.alt_agl, s.vvel, s.accel,
-                                      s.lat, s.lon, phase_idx)
+        t_ms = int(s.t * 1000) & 0xFFFFFFFF
+        frame = apro.encode_telemetry(t_ms, s.alt_agl, s.vvel, s.accel, s.lat, s.lon, phase_idx)
+        frame += apro.encode_attitude(t_ms, s.q, (0.0, 0.0, 0.0))
         if self.noise:
             frame = bytes(self.rng.randrange(256) for _ in range(self.noise)) + frame
         self.feed(frame)

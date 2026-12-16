@@ -13,10 +13,10 @@ from helios_gs.sim.flight import FlightProfile, reset_shared_profile
 def make_station(tmp_path):
     stations = []
 
-    def _make(plugins, **station):
+    def _make(plugins, sim=None, **station):
         cfg = AppConfig.model_validate(
             {"station": {"recording_dir": str(tmp_path), "status_period": 0.2, **station},
-             "plugins": plugins})
+             "plugins": plugins, "sim": sim or {}})
         gs = GroundStation(cfg, session_name="test")
         stations.append(gs)
         return gs

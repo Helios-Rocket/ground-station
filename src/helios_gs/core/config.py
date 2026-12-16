@@ -98,6 +98,17 @@ class SimSettings(BaseModel):
     #: Packet rate (Hz) for every simulated flight radio (featherweight, telebt,
     #: apro). Overrides their ``?rate=``. ``None`` = each port's own rate.
     rate_hz: float | None = Field(None, gt=0, le=10_000)
+    #: Flight profile: ``far80k`` (~80,000 ft two-stage flight from FAR) or ``demo``
+    #: (short, a few km).
+    flight: Literal["far80k", "demo"] = "far80k"
+    #: Speed up the simulated flight (2 = twice as fast). Data rates are unchanged.
+    time_scale: float = Field(1.0, gt=0, le=100)
+    #: Seconds on the pad before liftoff (each loop). ``None`` = the profile's default.
+    pad_s: float | None = Field(None, ge=0)
+    #: Launch pad position. ``None`` = Friends of Amateur Rocketry.
+    pad: GeoPoint | None = None
+    #: Launch rail azimuth (deg true); the rail leans this way by a few degrees.
+    launch_az_deg: float = 300.0
 
 
 class AppConfig(BaseModel):

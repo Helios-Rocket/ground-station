@@ -15,6 +15,9 @@ Payload type 0x01 ("telemetry") is a placeholder layout::
 
     <I fff ff B : time_ms, height_m (AGL), speed_mps (vertical), accel_mps2, lat, lon (f32), state
 
+Type 0x02 ("attitude"): ``<I 4f 3f``: time_ms, quaternion (w, x, y, z, body ->
+ENU as defined in :mod:`helios_gs.core.attitude`), body rates (deg/s).
+
 When the real spec lands, update :data:`DECODERS` (and the framer, if needed).
 """
 
@@ -103,7 +106,22 @@ def encode_telemetry(t_ms: int, alt: float, vel: float, acc: float, lat: float, 
     return encode_frame(0x01, TELEM.pack(t_ms, alt, vel, acc, lat, lon, state))
 
 
-DECODERS = {0x01: ("telemetry", decode_telemetry)}
+#: Placeholder attitude message (0x02): <I 4f 3f> time_ms, quaternion w x y z
+#: (body -> ENU, see core.attitude), body rates x y z (deg/s).
+ATTITUDE = struct.Struct("<I4f3f")
+
+
+def decode_attitude(payload: bytes) -> dict[str, Any]:
+    t, qw, qx, qy, qz, gx, gy, gz = ATTITUDE.unpack_from(payload)
+    return {"time_ms": t, "q": [qw, qx, qy, qz], "rates_dps": [gx, gy, gz]}
+
+
+def encode_attitude(t_ms: int, q: tuple[float, float, float, float],
+                    rates_dps: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> bytes:
+    return encode_frame(0x02, ATTITUDE.pack(t_ms, *q, *rates_dps))
+
+
+DECODERS = {0x01: ("telemetry", decode_telemetry), 0x02: ("attitude", decode_attitude)}
 
 
 def decode(ptype: int, payload: bytes) -> dict[str, Any]:

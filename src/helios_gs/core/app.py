@@ -54,9 +54,16 @@ class GroundStation:
         )
         self.plugins: dict[str, Plugin] = {}
         # Simulators read this when their port opens (sim:// only; harmless otherwise).
+        from ..sim import flight as sim_flight
         from ..sim.devices import set_rate_override
 
-        set_rate_override(config.sim.rate_hz)
+        sim = config.sim
+        set_rate_override(sim.rate_hz)
+        pad = sim.pad
+        sim_flight.configure(preset=sim.flight, time_scale=sim.time_scale, pad_s=sim.pad_s,
+                             launch_az_deg=sim.launch_az_deg,
+                             lat0=pad.lat if pad else None, lon0=pad.lon if pad else None,
+                             alt0=pad.alt_m if pad else None)
         self._status_thread: threading.Thread | None = None
         self._stop_evt = threading.Event()
         self._log_handler = BusLogHandler(self.bus)

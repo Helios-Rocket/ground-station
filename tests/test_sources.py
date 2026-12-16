@@ -33,7 +33,7 @@ def test_featherweight_sim_end_to_end(make_station):
     assert wait_for(lambda: len(pos) >= 5 and len(gs_pos) >= 1)
     assert wait_for(lambda: gs.plugin("fw").status.state is State.OK)
     p = pos.drain()[-1].data
-    assert 32 < p["lat"] < 33.1 and p["fix"] == 3
+    assert 35.2 < p["lat"] < 35.5 and p["fix"] == 3  # FAR
     gs.stop()
     recs = read_jsonl(gs.session_dir / "telemetry.jsonl")
     assert any(r["topic"] == "telemetry.fw" and r["data"]["type"] == "GPS_STAT" for r in recs)

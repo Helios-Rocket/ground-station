@@ -19,8 +19,9 @@
 station:
   name: Helios Ground Station
   recording_dir: recordings
-  # Pad / ground-station location. TODO: survey on the day (or use location_topic below).
-  location: {lat: 32.990254, lon: -106.975359, alt_m: 1401}
+  # Ground-station location at Friends of Amateur Rocketry (pad: 35.35333, -117.80717).
+  # TODO: survey on the day (or use location_topic below). Elevation: verify (~620 m).
+  location: {lat: 35.3507, lon: -117.8050, alt_m: 620}
   log_level: INFO
 ui: qt
 
@@ -136,6 +137,29 @@ plugins:
     sources: [position.booster_telemega]
     rate_hz: 5
     lead_s: 0.5
+
+  # ================================================================ FLIGHT STATE
+  # Fuses every radio per stage into vehicle.<stage>, detects flight events
+  # (liftoff, Mach 1, Max-Q, burnout, separation, ignition, apogee, main,
+  # landing) and runs the mission clock (T-0 / countdown / hold).
+  - name: flight
+    vehicle: ground
+    type: flight_state
+    rate_hz: 20
+    # Planned timeline (seconds after T-0), shown on the timeline and livestream.
+    # TODO: replace with your OpenRocket/RASAero predictions (these are the simulator's).
+    plan:
+      - {event: liftoff, t: 0}
+      - {event: burnout, t: 4.5, vehicle: booster}
+      - {event: separation, t: 4.5}
+      - {event: ignition, t: 6.5, vehicle: sustainer}
+      - {event: burnout2, t: 14.0, vehicle: sustainer}
+      - {event: apogee, t: 22.8, vehicle: booster}
+      - {event: apogee, t: 71.6, vehicle: sustainer}
+      - {event: main, t: 108.9, vehicle: booster}
+      - {event: landing, t: 174.5, vehicle: booster}
+      - {event: main, t: 488.1, vehicle: sustainer}
+      - {event: landing, t: 553.8, vehicle: sustainer}
 
   # =================================================================== LIVESTREAM
   - {name: overlay, type: overlay, host: 127.0.0.1, port: 8765, vehicle: ground}
