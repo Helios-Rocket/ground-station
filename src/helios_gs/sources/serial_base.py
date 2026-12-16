@@ -201,7 +201,9 @@ class SerialSource(Plugin):
         self.count("packets")
         if packet.get("crc_ok") is False:
             self.count("crc_errors")
+        elif "parse_error" in packet:
+            self.count("parse_errors")
         else:
-            self.mark_data()
+            self.mark_data()  # only clean packets count towards "healthy"
         if position is not None:
             self.publish("position", position, sub=position_sub)

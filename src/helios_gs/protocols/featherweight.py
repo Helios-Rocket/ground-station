@@ -26,6 +26,7 @@ because a ground station must keep going on garbled radio data.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 FT_TO_M = 0.3048
@@ -39,6 +40,8 @@ _LABELS = {
 }
 
 FIX_TYPES = {0: "none", 2: "2D", 3: "3D"}
+RESPONSE_PREFIXES = ("+state", "+save", "+DT4")
+_TYPE_RE = re.compile(r"[A-Z][A-Z0-9_]{2,15}")
 
 
 def _crc16_table() -> list[int]:
@@ -105,23 +108,23 @@ def parse_line(line: str) -> dict[str, Any] | None:
     line = line.strip()
     if not line or line.startswith("FWT"):
         return None
-    if line.startswith("+"):
-        # Command responses ('+state', '+save', '+DT4 ...').
+    if line.startswith(RESPONSE_PREFIXES):
+        # Documented command responses only; anything else starting with '+'
+        # is noise (a binary glitch must not become a "packet").
         return {"type": "RESPONSE", "text": line, "crc_ok": None}
     if not line.startswith("@"):
         return None
 
     toks = line.split()
-    if len(toks) < 2:
+    # Header: @ TYPE LEN YEAR MONTH DAY TIME. Anything else is noise, not a packet.
+    if len(toks) < 7 or not _TYPE_RE.fullmatch(toks[1]):
         return None
-    out: dict[str, Any] = {"type": toks[1], "crc_ok": check_crc(line)}
     try:
-        out["length"] = int(toks[2])
-        out["date"] = f"{int(toks[3]):04d}-{int(toks[4]):02d}-{int(toks[5]):02d}"
-        out["time"] = toks[6]
-    except (IndexError, ValueError):
-        out["parse_error"] = "bad header"
-        return out
+        length, y, mo, d = int(toks[2]), int(toks[3]), int(toks[4]), int(toks[5])
+    except ValueError:
+        return None
+    out: dict[str, Any] = {"type": toks[1], "crc_ok": check_crc(line), "length": length,
+                           "date": f"{y:04d}-{mo:02d}-{d:02d}", "time": toks[6]}
 
     body = toks[7:]
     if "CRC:" in body:

@@ -1,0 +1,105 @@
+# Launch-day configuration TEMPLATE for real hardware.
+#   uv run helios-gs config/launch.yaml
+#
+# Ports: run `uv run helios-gs --list-ports` with everything plugged in, then
+# either use the device path, or (recommended, cross-platform) a pyserial
+# "hwgrep://<regex>" URL that matches the description/VID:PID shown there:
+#   macOS   /dev/cu.usbmodem1101      (use cu.*, not tty.*)
+#   Linux   /dev/serial/by-id/usb-...  (stable across reboots; add user to 'dialout')
+#   Windows COM5
+#   any     hwgrep://TeleBT            (first port whose description matches)
+#
+# TODO markers = things to confirm with the hardware teams.
+
+station:
+  name: Helios Ground Station
+  recording_dir: recordings
+  # Pad / ground-station location. TODO: survey on the day (or use location_topic below).
+  location: {lat: 32.990254, lon: -106.975359, alt_m: 1401}
+  log_level: INFO
+ui: qt
+
+plugins:
+  # ------------------------------------------------------------------ recording
+  - {name: raw, type: raw_recorder}
+  - {name: rec, type: jsonl_recorder}
+
+  # ------------------------------------------------------------------ sustainer
+  - name: fw_nose                    # Featherweight GPS tracker ground station (USB)
+    type: featherweight
+    port: hwgrep://CP210|FT232|Featherweight   # TODO: confirm USB-serial chip
+    baudrate: 115200
+    # flight_state: 8                # 8 = monitor without acks (see protocols doc)
+
+  - name: winter                     # WINTER via diversity receiver MCU (APro)
+    type: apro
+    port: COM_TBD                    # TODO: set once the MCU enumerates
+    publish_frames: false            # high rate binary; keep the debug console usable
+
+  - name: eos_link                   # Eos basic telemetry & control (OTA protocol TBD)
+    type: serial_lines               # raw capture until the protocol exists
+    port: COM_TBD
+    enabled: false
+
+  - name: telemini                   # Altus TeleMini via TeleBT
+    type: altos
+    port: hwgrep://TeleBT            # TODO: two TeleBTs -> use full device paths instead
+    frequency_khz: 434550            # TODO: confirm channel per vehicle
+    # serials: [1234]                # optional: only accept this flight computer
+
+  - name: eos_cam1                   # Eos digital video (UVC) #1
+    type: video
+    device: 0                        # camera index; see docs/OPERATIONS.md to find it
+    width: 1280
+    height: 720
+    fps: 30
+    fourcc: MJPG
+  - name: eos_cam2                   # Eos digital video (UVC) #2
+    type: video
+    device: 1
+    width: 1280
+    height: 720
+    fps: 30
+    fourcc: MJPG
+
+  # -------------------------------------------------------------------- booster
+  - name: telemega                   # Altus TeleMega via second TeleBT
+    type: altos
+    port: COM_TBD                    # TODO
+    frequency_khz: 435550            # TODO
+  - name: booster_cam                # analog video via capture card (UVC)
+    type: video
+    device: 2
+    width: 720
+    height: 480
+    fps: 30
+
+  # ------------------------------------------------------------------- trackers
+  - name: tracker_a
+    type: tracker
+    port: COM_TBD                    # TODO
+    codec: default                   # placeholder protocol; see docs/PROTOCOLS.md
+    # location_topic: position.fw_nose.gs   # use the Featherweight GS GPS as location
+    az_offset: 0.0                   # mechanical alignment correction (deg)
+    el_min: 0
+    el_max: 90
+  - name: tracker_b
+    type: tracker
+    port: COM_TBD                    # TODO
+  - name: autoaim
+    type: autoaim
+    trackers: [tracker_a, tracker_b]
+    # Priority order when several fixes are equally fresh.
+    sources: [position.fw_nose, position.telemega, position.telemini, position.winter]
+    rate_hz: 5
+    lead_s: 0.5
+
+  # ----------------------------------------------------------------- livestream
+  - {name: overlay, type: overlay, host: 127.0.0.1, port: 8765}
+  - name: obs
+    type: obs
+    host: localhost
+    port: 4455
+    password: ""                     # TODO: from OBS Tools -> WebSocket Server Settings
+    videos: [eos_cam1, booster_cam]
+    # stream_key: "xxxx-xxxx-xxxx-xxxx"   # or set it in OBS directly (safer: not in git)

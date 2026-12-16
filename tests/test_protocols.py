@@ -69,6 +69,11 @@ def test_featherweight_malformed_never_raises(line):
     fw.parse_line(line)
 
 
+def test_featherweight_bad_header_is_not_a_packet():
+    assert fw.parse_line("@ GPS_STAT x y z 1 2") is None
+    assert fw.parse_line("@ \x01\x02 1 2 3 4 5") is None
+
+
 def test_featherweight_truncated_gps_stat_reports_error():
     p = fw.parse_line("@ GPS_STAT 203 2020 11 15 16:49:43.094 CRC_OK TRK id Alt 100 lt")
     assert "parse_error" in p
@@ -233,3 +238,9 @@ def test_altos_builders_saturate_out_of_range_values():
     p = altos.parse_telem_line(altos.make_telem_line(
         altos.build_mega_kalman(1, 1, "boost", 40_000, 3000, -3000)))
     assert p["height_m"] == 32767 and p["speed_mps"] == pytest.approx(32767 / 16)
+
+
+def test_featherweight_only_documented_responses():
+    assert fw.parse_line("+state")["type"] == "RESPONSE"
+    assert fw.parse_line("+DT4 Nov 7 2020")["type"] == "RESPONSE"
+    assert fw.parse_line("+\x13garbage") is None
