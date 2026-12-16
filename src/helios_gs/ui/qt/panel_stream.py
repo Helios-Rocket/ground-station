@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -81,6 +82,7 @@ class StreamPanel(Panel):
             row.addWidget(b)
         row.addStretch()
         lay.addWidget(self.buttons)
+        self.buttons.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
         # ---- director: program / pip rows
         self.director_box = QGroupBox("Broadcast director")
@@ -99,10 +101,8 @@ class StreamPanel(Panel):
         self.pip_group = QButtonGroup(self)
         dl.addWidget(self._caption("PROGRAM"), 0, 0)
         dl.addLayout(self.program_row, 0, 1)
-        dl.addWidget(self.auto, 0, 2)
         dl.addWidget(self._caption("PIP"), 1, 0)
         dl.addLayout(self.pip_row, 1, 1)
-        dl.addWidget(self.swap, 1, 2)
         # layout / theme / units
         self.layout_box = QComboBox()
         for v, label in (("full", "Full screen"), ("pip", "Picture in picture"), ("split", "Split screen")):
@@ -117,10 +117,10 @@ class StreamPanel(Panel):
             self.units_box.addItem(label, v)
         self.units_box.activated.connect(lambda _i: self._combo("set_units", "units", self.units_box))
         sel = QHBoxLayout()
-        for w in (self.layout_box, self.theme_box, self.units_box):
+        for w in (self.auto, self.swap, self.layout_box, self.theme_box, self.units_box):
             sel.addWidget(w)
         sel.addStretch()
-        dl.addLayout(sel, 2, 0, 1, 3)
+        dl.addLayout(sel, 2, 0, 1, 2)
         # elements
         self.elements = QWidget()
         eg = QGridLayout(self.elements)
@@ -131,8 +131,8 @@ class StreamPanel(Panel):
             cb.setChecked(True)
             cb.clicked.connect(lambda on, k=key: self._send("show", element=k, on=on))
             self.element_boxes[key] = cb
-            eg.addWidget(cb, i // 5, i % 5)
-        dl.addWidget(self.elements, 3, 0, 1, 3)
+            eg.addWidget(cb, i // 4, i % 4)
+        dl.addWidget(self.elements, 3, 0, 1, 2)
         # lower third
         self.msg_text = QLineEdit()
         self.msg_text.setPlaceholderText("Lower third, e.g. Recovery team rolling")
@@ -146,14 +146,19 @@ class StreamPanel(Panel):
         clear = QPushButton("Clear")
         clear.clicked.connect(lambda: self._send("clear_message"))
         ml = QHBoxLayout()
-        for w in (self.msg_text, self.msg_sub, self.msg_secs, show, clear):
-            ml.addWidget(w)
-        ml.setStretch(0, 3)
-        ml.setStretch(1, 2)
-        dl.addLayout(ml, 4, 0, 1, 3)
+        ml.addWidget(self.msg_text, 3)
+        ml.addWidget(self.msg_sub, 2)
+        dl.addLayout(ml, 4, 0, 1, 2)
+        ml2 = QHBoxLayout()
+        for w in (self.msg_secs, show, clear):
+            ml2.addWidget(w)
+        ml2.addStretch()
+        dl.addLayout(ml2, 5, 0, 1, 2)
         self.last_cut = QLabel("")
         self.last_cut.setStyleSheet("color: gray")
-        dl.addWidget(self.last_cut, 5, 0, 1, 3)
+        self.last_cut.setWordWrap(True)
+        dl.addWidget(self.last_cut, 6, 0, 1, 2)
+        dl.setColumnStretch(1, 1)
         self.director_box.setEnabled(self.overlay is not None)
         lay.addWidget(self.director_box)
 
