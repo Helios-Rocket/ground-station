@@ -260,75 +260,96 @@ class FloodSim(_PeriodicSim):
 
 
 class E32DiversitySim(_PeriodicSim):
-    """Control port of the Teensy dual-E32 diversity receiver.
+    """Control port of the Teensy dual-E32 diversity receiver, mimicking
+    ``firmware/E32_Diversity_Receiver`` (status format, replies, CFG report,
+    link-quality EMA starting at 0, AUTO switching with 10-point hysteresis).
 
-    Params: ``rate`` (status lines/s, 2), ``loss_a`` / ``loss_b`` (packet loss
-    fraction per radio, 0.02 / 0.08), ``pkt_rate`` (packets/s heard, 10),
-    ``cfgfail`` (``a`` or ``b``: flag that radio's config read-back as failed).
+    Params: ``rate`` (status lines/s, 2 like the firmware), ``loss_a`` / ``loss_b``
+    (packet loss fraction per radio, 0.02 / 0.08), ``pkt_rate`` (packets/s heard,
+    10), ``cfgfail`` (``a`` or ``b``: that radio's config read-back fails).
     """
 
     def __init__(self, params: dict[str, str], timeout: float):
         self.loss = {"A": float(params.get("loss_a", 0.02)), "B": float(params.get("loss_b", 0.08))}
         self.pkt_rate = float(params.get("pkt_rate", 10))
         self.cfgfail = params.get("cfgfail", "").upper()
-        self.mode, self.sel = "AUTO", "A"
+        self.auto, self.sel = True, "A"
         self.t0 = time.monotonic()
         self._lock = threading.Lock()
         self._rx = b""
         self._reset()
         super().__init__(params, timeout, default_rate=2.0)
-        self.feed_line("E32 diversity receiver ready")
+        self._print_config()  # the firmware prints its config report at boot
 
     def _reset(self) -> None:
-        self.stats = {r: {"rx": 0, "miss": 0, "q": 100.0, "last": None} for r in "AB"}
+        # resetStats(): quality back to 0, counters cleared, never received.
+        self.stats = {r: {"rx": 0, "miss": 0, "q": 0.0, "last": None} for r in "AB"}
+
+    def _now_ms(self) -> int:
+        return int((time.monotonic() - self.t0) * 1000)
 
     def _status(self) -> str:
-        now_ms = int((time.monotonic() - self.t0) * 1000)
-        radios = {r: {"q": st["q"], "rx": st["rx"], "miss": st["miss"],
+        now_ms = self._now_ms()
+        radios = {r: {"q": st["q"] * 100, "rx": st["rx"], "miss": st["miss"],
                       "last_ms": None if st["last"] is None else now_ms - st["last"],
                       "cfg_error": r == self.cfgfail} for r, st in self.stats.items()}
-        return div.format_status(now_ms, self.mode, self.sel, radios)
+        return div.format_status(now_ms, "AUTO" if self.auto else "FORCED", self.sel, radios)
+
+    def _print_config(self) -> None:
+        for r, base in (("A", 862), ("B", 900)):
+            chan = 915 - base
+            sent = bytes([0x00, 0x00, 0x3A, chan, 0x44])
+            ok = r != self.cfgfail
+            self.feed_line(div.format_config(r, ok, 915, chan, sent,
+                                             b"\xc0" + sent if ok else None))
+
+    def _auto_select(self) -> None:
+        other = "B" if self.sel == "A" else "A"
+        if self.auto and self.stats[other]["q"] > self.stats[self.sel]["q"] + 0.10:
+            self.sel = other
 
     def tick(self) -> None:
-        now_ms = int((time.monotonic() - self.t0) * 1000)
+        now_ms = self._now_ms()
         with self._lock:
             for _ in range(max(1, int(self.pkt_rate / self.rate))):
                 for r, st in self.stats.items():
                     got = self.rng.random() >= self.loss[r]
                     st["rx" if got else "miss"] += 1
-                    st["q"] = 0.9 * st["q"] + 0.1 * (100.0 if got else 0.0)
+                    st["q"] += 0.10 * ((1.0 if got else 0.0) - st["q"])
                     if got:
                         st["last"] = now_ms
-            if self.mode == "AUTO":
-                other = "B" if self.sel == "A" else "A"
-                if self.stats[other]["q"] >= self.stats[self.sel]["q"] + 10:
-                    self.sel = other
+                self._auto_select()
             line = self._status()
         self.feed_line(line)
 
     def on_write(self, data: bytes) -> None:
-        self._rx += data
+        self._rx += data.replace(b"\r", b"\n")
         *lines, self._rx = self._rx.split(b"\n")
         for raw in lines:
             cmd = raw.decode(errors="replace").strip().upper()
             with self._lock:
-                if cmd in ("A", "B"):
-                    self.mode, self.sel = "MANUAL", cmd
-                elif cmd == "AUTO":
-                    self.mode = "AUTO"
+                if cmd in ("A", "1", "B", "2"):
+                    self.auto, self.sel = False, "A" if cmd in ("A", "1") else "B"
+                    reply = f"OK forced {self.sel}"
+                elif cmd in ("AUTO", "0"):
+                    self.auto = True
+                    self._auto_select()
+                    reply = "OK auto"
+                elif cmd in ("?", "STATUS"):
+                    reply = self._status()
+                elif cmd == "CFG":
+                    reply = None
                 elif cmd == "RESET":
                     self._reset()
-                elif cmd == "CFG":
-                    for r in "AB":
-                        ok = "FAIL (cfg!)" if r == self.cfgfail else "OK"
-                        self.feed_line(f"CFG radio {r}: 115200 baud, 915.0 MHz, addr 0x0000, "
-                                       f"air 2.4k, FEC on: {ok}")
+                    reply = "OK stats cleared"
+                elif cmd:
+                    reply = "ERR commands: A, B, AUTO, ?, CFG, RESET"
+                else:
                     continue
-                elif cmd != "?":
-                    self.feed_line(f"unknown command: {cmd}")
-                    continue
-                line = self._status()
-            self.feed_line(line)
+            if cmd == "CFG":
+                self._print_config()
+            else:
+                self.feed_line(reply)
 
 
 SIM_DEVICES: dict[str, Callable[[dict[str, str], float], FakeSerial]] = {

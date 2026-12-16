@@ -67,56 +67,70 @@ The framer resynchronises on garbage and on split or corrupt frames (tested byte
 lat, lon, state`. **When the real spec exists**, update `DECODERS` and, if the framing differs,
 `AProFramer`.
 
-## Teensy dual-E32 diversity receiver (WINTER link): ⚠️
+## Teensy dual-E32 diversity receiver (WINTER link): ✅
 
-Code: [protocols/e32_diversity.py](../src/helios_gs/protocols/e32_diversity.py), plugin
-`e32_diversity`. Hardware: a Teensy 3.2 with two Ebyte E32 LoRa modules (E32-900T20D and
-E32-915T20D), in Teensyduino **Dual Serial** USB mode, so it appears as **two serial ports**:
+Firmware: [firmware/E32_Diversity_Receiver/E32_Diversity_Receiver.ino](../firmware/E32_Diversity_Receiver/E32_Diversity_Receiver.ino).
+Parser: [protocols/e32_diversity.py](../src/helios_gs/protocols/e32_diversity.py), plugin
+`e32_diversity`. The parser and the simulator (`sim://e32div`) follow the firmware's
+`printStatus` / `printConfig` / `handleCommand` exactly. **If you change those functions,
+update the parser and its tests too.**
+
+Hardware: a Teensy 3.2 with two Ebyte E32 LoRa modules (A = E32-900T20D on Serial1, B =
+E32-915T20D on Serial2). In Teensyduino **Dual Serial** USB mode it appears as **two serial
+ports**:
 
 | Port | Content | Plugin |
 |---|---|---|
-| #1 data | Over-the-air packets. The selected radio's copy goes out immediately; the other radio's copy goes out after a 40 ms window if the selected one missed it. | payload protocol, e.g. `apro` |
-| #2 control | Status about twice a second, plus text commands | `e32_diversity` |
+| #1 `Serial` (data) | Over-the-air packets. The selected radio's copy goes out immediately; the other radio's copy goes out when the 40 ms match window closes, if the selected radio missed it. | payload protocol, e.g. `apro` |
+| #2 `SerialUSB1` (control) | Status every 500 ms, the config report, command replies | `e32_diversity` |
 
-Status line (as described for the firmware):
+Control-port output (lines end `\r\n`):
 
 ```
-ms=12345 mode=AUTO sel=A | A q=98.5% rx=120 miss=2 last=350ms | B q=91.0% rx=114 miss=8 last=350ms
+ms=12345 mode=AUTO sel=A | A q=98.5% rx=120 miss=2 last=350ms | B(cfg!) q=0.0% rx=0 miss=7 last=-
+CFG A OK 915MHz chan=53 sent: 00 00 3A 35 44  read: C0 00 00 3A 35 44
+CFG B FAIL 915MHz chan=15 sent: 00 00 3A 0F 44  read: (no reply)
+CFG B FAIL: 960 MHz is outside this module's range, not written
+OK forced A        OK auto        OK stats cleared        ERR commands: A, B, AUTO, ?, CFG, RESET
 ```
 
-`q` is **link quality**, not RSSI: E32 modules can't report RSSI over UART, so it's the running
-percentage of packets that radio caught out of all packets either radio heard. `(cfg!)` after a
-radio means its startup configuration read-back failed, which the Health tab shows as ERROR.
-In AUTO mode the receiver switches when the other radio's quality is 10 points better.
+- `mode` is `AUTO` or `FORCED`.
+- `(cfg!)` after a radio's letter means its startup configuration read-back failed. The plugin
+  marks this as ERROR (NO-GO), and the radio's stats are still shown.
+- `q` is **link quality**, not RSSI (E32 modules can't report RSSI over UART). It's a moving
+  average (α = 0.1) of whether that radio caught each packet that either radio heard. It
+  **starts at 0 %** after boot or RESET, so expect WAITING ("low link quality") until packets
+  flow.
+- `last=-` means the radio has never received a packet.
+- AUTO switches radios when the other one is more than 10 points better.
 
-| Plugin command | Wire | |
+| Plugin command | Wire | Reply |
 |---|---|---|
-| `select_a` / `select_b` | `A` / `B` | force a radio |
-| `auto` | `AUTO` | automatic selection |
-| `status` | `?` | immediate status line |
-| `reset` | `RESET` | clear statistics |
-| `config` | `CFG` | re-print the startup configuration result (sent automatically on connect) |
+| `select_a` / `select_b` | `A` / `B` | `OK forced A` / `OK forced B` |
+| `auto` | `AUTO` | `OK auto` |
+| `status` | `?` | a status line |
+| `reset` | `RESET` | `OK stats cleared` |
+| `config` | `CFG` | two `CFG …` lines (also printed at boot, and requested on connect) |
 
-Any non-status line (boot banner, CFG report) is published as `type: message` and shown in the
-Radios tab.
-
-⚠️ This was implemented from a *description* of the firmware's output, not the source:
-1. The `mode=` value when a radio is forced is unknown (the simulator uses `MANUAL`). The parser
-   accepts any value.
-2. The exact CFG report text is unknown and isn't parsed, only displayed. Lines containing
-   `cfg!` or `FAIL` raise the `cfg_errors` counter.
-3. The command line ending is assumed to be `\n` (option `eol`).
+The firmware also accepts `1`/`2`/`0` and `STATUS`, is case-insensitive, and ends a command at
+`\r` or `\n`.
 
 **Constraints this link puts on the payload protocol (APro):**
-- The E32 sends at most **58 bytes** per transmission, so keep each APro frame ≤ 58 bytes. The
-  placeholder telemetry frame is 32 bytes.
-- The firmware splits packets on 3 ms of UART silence, and USB serial doesn't preserve packet
-  boundaries. The payload must be **self-framing** (sync + length + CRC, as APro is). Leave
-  more than 5 ms between packets on the transmitter.
-- The E32 checks packets internally, so APro's CRC mostly protects against UART/USB glitches
-  and packet merging.
-- Both radios and the transmitter must match: the same actual frequency (channel numbers differ
-  between the 900T20D and 915T20D), address, air data rate and FEC setting.
+- The E32 sends at most **58 bytes** per over-the-air packet, so keep each APro frame ≤ 58 bytes.
+  The placeholder telemetry frame is 32 bytes.
+- The firmware ends a packet after **2 ms** of UART silence (`PACKET_GAP_US`), and USB serial
+  doesn't preserve packet boundaries. The payload must be **self-framing** (sync + length + CRC,
+  as APro is).
+- **Packets must be more than 40 ms apart** (`MATCH_WINDOW_MS`). Copies from the two radios
+  that arrive within 40 ms are treated as the same packet. If packets are closer together, a
+  packet that only the non-selected radio caught can be paired with the wrong packet and
+  dropped. At the default 2.4 kbps air rate this happens naturally: a 32-byte frame takes
+  roughly 100–150 ms of airtime, which also caps the link at **roughly 5–8 packets/s**. If you
+  raise `OTA_AIR_RATE` (e.g. to 19.2k), check that packet spacing stays above 40 ms or reduce
+  `MATCH_WINDOW_MS`.
+- Both radios and the transmitter must match: the same actual frequency (the sketch derives
+  each module's channel from `FREQ_BASE_MHZ`; verify against the datasheets), address, air data
+  rate and FEC setting.
 
 ## Antenna tracker: 🚧
 
@@ -142,8 +156,7 @@ command.
 
 1. Tracker wire protocol, feedback rate, soft limits, and what "Reset" does.
 2. APro framing and message set (WINTER and Eos), plus the Eos OTA telemetry/control protocol.
-   Diversity receiver: forced-mode `mode=` text, CFG report format, command line ending; and
-   put the Teensy sketch (`E32_Diversity_Receiver.ino`) in this repo so it's versioned with the parser.
+   Diversity receiver: confirm the `FREQ_BASE_MHZ` channel bases (862 / 900 MHz) against the E32 datasheets.
 3. Which USB-serial chip each device uses (for stable `hwgrep://` names), and which TeleBT
    listens to which vehicle.
 4. Radio frequencies per vehicle (TeleMini, TeleMega, Featherweight).

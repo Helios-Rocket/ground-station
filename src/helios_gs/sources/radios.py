@@ -201,7 +201,9 @@ class E32DiversityControl(SerialSource):
     def __init__(self, *a: Any, **kw: Any):
         super().__init__(*a, **kw)
         self.latest: dict[str, Any] | None = None
-        self.messages: list[str] = []  # recent non-status lines (CFG report, boot banner)
+        self.messages: list[str] = []  # recent non-status lines (CFG report, replies)
+        #: Latest CFG report per radio ("A"/"B"), see protocols/e32_diversity.py.
+        self.config: dict[str, dict[str, Any]] = {}
 
     def on_connect(self) -> None:
         super().on_connect()
@@ -214,11 +216,15 @@ class E32DiversityControl(SerialSource):
         pkt = div.parse_line(frame.decode("ascii", "replace"))
         if pkt is None:
             return
-        if pkt["type"] == "message":
+        if pkt["type"] != "status":  # config report, command reply, other text
             self.messages = (self.messages + [pkt["text"]])[-20:]
+            if pkt["type"] == "config":
+                self.config[pkt["radio"]] = pkt
             if pkt["cfg_error"]:
                 self.count("cfg_errors")
                 self.log.warning("diversity receiver: %s", pkt["text"])
+            elif pkt["type"] == "response" and not pkt["ok"]:
+                self.log.warning("diversity receiver rejected command: %s", pkt["text"])
             self.publish("telemetry", pkt)
             return
         self.latest = pkt
