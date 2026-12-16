@@ -426,9 +426,10 @@ class TelemetryPanel(Panel):
         if not self.plot_items:
             return
         if self.window_s > 0:
+            # Always end at "now" and look back the whole window, even when there is
+            # less history than that (the left part is then empty, never "the future").
             now = time.time() - self.t0
-            self.plot_items[0].setXRange(max(0.0, now - self.window_s), max(now, self.window_s),
-                                         padding=0)
+            self.plot_items[0].setXRange(now - self.window_s, now, padding=0)
         else:
             for p in self.plot_items:
                 p.enableAutoRange(x=True)

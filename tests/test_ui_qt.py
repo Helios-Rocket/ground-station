@@ -321,6 +321,29 @@ def test_plot_reset_window_and_field_choice(qtbot, window):
     assert x1 - x0 == pytest.approx(10, abs=0.5)
     tel.set_window(0)
 
+    # Widening the window looks further back; it never shows time after "now".
+    # Fake 5 minutes of history, then go 10 s -> 2 min.
+    alt.clear()
+    tel.t0 = time.time() - 300
+    for i in range(2990):
+        alt.append(i / 10, float(i))
+    for secs in (10, 120):
+        tel.set_window(secs)
+        pump(qtbot, 0.2)
+        now = time.time() - tel.t0
+        (x0, x1), _ = tel.plot_items[0].viewRange()
+        assert x1 == pytest.approx(now, abs=0.5) and x0 == pytest.approx(now - secs, abs=0.5)
+        curve = tel.curves[(0, "telemetry.booster_telemega", "height_m")]
+        xs, _ys = curve.getData()  # what is actually drawn (after clip-to-view)
+        assert xs.min() <= now - secs + 1  # history fills the window back to its start
+    # Short history + long window: still ends at now (left side empty).
+    tel.reset_plots()
+    tel.set_window(120)
+    pump(qtbot, 0.3)
+    (x0, x1), _ = tel.plot_items[0].viewRange()
+    assert x1 == pytest.approx(time.time() - tel.t0, abs=0.5) and x0 < 0
+    tel.set_window(0)
+
     # Choose fields: add a non-default field, remove a default one.
     key = "telemetry.booster_telemega"
     assert "v_batt" in tel.numeric[key]
