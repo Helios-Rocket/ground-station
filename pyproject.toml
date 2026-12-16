@@ -1,0 +1,43 @@
+[project]
+name = "helios-gs"
+version = "0.1.0"
+description = "Helios rocket ground station: telemetry ingest, recording, tracker control, livestream"
+readme = "README.md"
+authors = [
+    { name = "Will Scheirey", email = "williamscheirey@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "aiohttp>=3.14.5",
+    "numpy>=2.5.5",
+    "obsws-python>=1.8.1",
+    "opencv-python-headless>=5.1.0.95",
+    "pydantic>=2.14.4",
+    "pyqtgraph>=0.14.0",
+    "pyserial>=3.5",
+    "pyside6>=6.12.1",
+    "pyyaml>=6.0.5",
+]
+
+[project.scripts]
+helios-gs = "helios_gs:main"
+
+[build-system]
+requires = ["uv_build>=0.13.15,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-qt>=4.5.0",
+    "pytest-timeout>=2.4.0",
+    "ruff>=0.17.7",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+timeout = 60
+markers = ["stress: high-rate / long-running stress tests"]
+
+[tool.ruff]
+line-length = 100
