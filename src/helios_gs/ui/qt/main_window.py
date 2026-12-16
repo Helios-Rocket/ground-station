@@ -42,13 +42,13 @@ from ..api import StationAPI
 from . import setups, theme
 from .header import HeaderBar
 from .options import OptionsDialog
+from .panel_stream import StreamPanel
 from .panels import (
     VEHICLE_COLORS,
     DebugPanel,
     HealthPanel,
     Panel,
     RadiosPanel,
-    StreamPanel,
     TelemetryPanel,
     TrackerPanel,
     VideoPanel,

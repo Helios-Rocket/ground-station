@@ -366,6 +366,10 @@ class OverlayServer(Plugin):
         await runner.setup()
         site = web.TCPSite(runner, self.opts.host, self.opts.port)
         await site.start()
+        if self.opts.port == 0:  # bound to any free port: report the real one
+            server = getattr(site, "_server", None)
+            if server is not None and server.sockets:
+                self.url = f"http://{self.opts.host}:{server.sockets[0].getsockname()[1]}"
         self.set_state(State.OK, self.url)
         self.log.info("overlay at %s/", self.url)
         self._ready.set()

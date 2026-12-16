@@ -158,7 +158,7 @@ def test_obs_commands_and_status(make_station, fake_obs):
     assert wait_for(lambda: any(m.data.get("streaming") for m in st.drain()))
     kinds = [c for c in client.calls if isinstance(c, tuple)]
     creates = [c for c in kinds if c[0] == "create_input"]
-    assert len(creates) == 1 and creates[0][2].endswith("/?video=cam")
+    assert len(creates) == 1 and creates[0][2].endswith("/")
     assert any(c[0] == "set_input_settings" for c in kinds)
     assert ("scene", "Helios") in kinds
 

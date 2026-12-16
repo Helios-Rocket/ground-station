@@ -1,0 +1,344 @@
+"""Stream panel: the livestream director console (a small vision mixer) plus OBS control.
+
+* **Program / PiP** rows: one button per camera. Program is what fills the
+  broadcast; PiP is the inset (or the right half in *split*). Picking a camera
+  by hand turns the automatic director off; **AUTO** turns it back on.
+* Layout, theme and units of the broadcast page; which overlay elements show.
+* Lower-third messages ("Recovery team rolling").
+* Optional live preview of the exact page OBS shows (QtWebEngine), and the OBS
+  stream/record buttons with status.
+
+Everything goes through the overlay plugin's commands, so the same controls
+work from scripts (``api.send("overlay", "set_program", camera=...)``).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QFont
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import theme
+from .options import Opt
+from .panels import VEHICLE_COLORS, Panel
+
+ELEMENT_LABELS = {"clock": "Clock", "timeline": "Timeline", "stages": "Stage data", "map": "Mini-map",
+                  "attitude": "Attitude", "callouts": "Event callouts", "countdown": "Final countdown",
+                  "brand": "Branding", "live": "LIVE badge", "lower_third": "Lower third"}
+
+
+def webengine_available() -> bool:
+    try:
+        import PySide6.QtWebEngineWidgets  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+class StreamPanel(Panel):
+    title = "Stream"
+
+    def __init__(self, api: Any):
+        super().__init__(api)
+        self.sub = api.subscribe("stream.*", "director.*")
+        self.obs = api.plugin_names("obs")
+        overlays = api.plugin_names("overlay")
+        self.overlay = overlays[0] if overlays else None
+        self.url = api.overlay_url()
+        self.director: dict[str, Any] = {}
+        self._cams: list[str] = []
+        self.preview: Any = None
+        lay = QVBoxLayout(self)
+        lay.setSpacing(8)
+
+        # ---- OBS status + buttons
+        self.status = QLabel("OBS: not configured" if not self.obs else "OBS: connecting…")
+        lay.addWidget(self.status)
+        self.buttons = QWidget()
+        row = QHBoxLayout(self.buttons)
+        row.setContentsMargins(0, 0, 0, 0)
+        for label, cmd in (("Setup scene", "setup_scene"), ("Start stream", "start_stream"),
+                           ("Stop stream", "stop_stream"), ("Start record", "start_record"),
+                           ("Stop record", "stop_record")):
+            b = QPushButton(label)
+            b.setEnabled(bool(self.obs))
+            b.clicked.connect(lambda _=False, c=cmd: self._send_obs(c))
+            row.addWidget(b)
+        row.addStretch()
+        lay.addWidget(self.buttons)
+
+        # ---- director: program / pip rows
+        self.director_box = QGroupBox("Broadcast director")
+        dl = QGridLayout(self.director_box)
+        dl.setHorizontalSpacing(8)
+        self.auto = QPushButton("AUTO")
+        self.auto.setCheckable(True)
+        self.auto.setToolTip("Automatic director: cut cameras on flight events (liftoff, separation, ...)")
+        self.auto.clicked.connect(lambda on: self._send("auto", on=on))
+        self.swap = QPushButton("Swap ⇄")
+        self.swap.setToolTip("Swap program and picture-in-picture")
+        self.swap.clicked.connect(lambda: self._send("swap"))
+        self.program_row = QHBoxLayout()
+        self.pip_row = QHBoxLayout()
+        self.program_group = QButtonGroup(self)
+        self.pip_group = QButtonGroup(self)
+        dl.addWidget(self._caption("PROGRAM"), 0, 0)
+        dl.addLayout(self.program_row, 0, 1)
+        dl.addWidget(self.auto, 0, 2)
+        dl.addWidget(self._caption("PIP"), 1, 0)
+        dl.addLayout(self.pip_row, 1, 1)
+        dl.addWidget(self.swap, 1, 2)
+        # layout / theme / units
+        self.layout_box = QComboBox()
+        for v, label in (("full", "Full screen"), ("pip", "Picture in picture"), ("split", "Split screen")):
+            self.layout_box.addItem(label, v)
+        self.layout_box.activated.connect(lambda _i: self._combo("set_layout", "layout", self.layout_box))
+        self.theme_box = QComboBox()
+        for v, label in (("orbit", "Orbit (cinematic)"), ("hud", "HUD (data-rich)"), ("minimal", "Minimal")):
+            self.theme_box.addItem(label, v)
+        self.theme_box.activated.connect(lambda _i: self._combo("set_theme", "theme", self.theme_box))
+        self.units_box = QComboBox()
+        for v, label in (("", "Units: as station"), ("imperial", "Imperial"), ("metric", "Metric")):
+            self.units_box.addItem(label, v)
+        self.units_box.activated.connect(lambda _i: self._combo("set_units", "units", self.units_box))
+        sel = QHBoxLayout()
+        for w in (self.layout_box, self.theme_box, self.units_box):
+            sel.addWidget(w)
+        sel.addStretch()
+        dl.addLayout(sel, 2, 0, 1, 3)
+        # elements
+        self.elements = QWidget()
+        eg = QGridLayout(self.elements)
+        eg.setContentsMargins(0, 0, 0, 0)
+        self.element_boxes: dict[str, QCheckBox] = {}
+        for i, (key, label) in enumerate(ELEMENT_LABELS.items()):
+            cb = QCheckBox(label)
+            cb.setChecked(True)
+            cb.clicked.connect(lambda on, k=key: self._send("show", element=k, on=on))
+            self.element_boxes[key] = cb
+            eg.addWidget(cb, i // 5, i % 5)
+        dl.addWidget(self.elements, 3, 0, 1, 3)
+        # lower third
+        self.msg_text = QLineEdit()
+        self.msg_text.setPlaceholderText("Lower third, e.g. Recovery team rolling")
+        self.msg_sub = QLineEdit()
+        self.msg_sub.setPlaceholderText("Second line (optional)")
+        self.msg_secs = QDoubleSpinBox(minimum=0, maximum=3600, value=15, suffix=" s")
+        self.msg_secs.setToolTip("How long to show it (0 = until cleared)")
+        show = QPushButton("Show")
+        show.clicked.connect(self._show_message)
+        self.msg_text.returnPressed.connect(self._show_message)
+        clear = QPushButton("Clear")
+        clear.clicked.connect(lambda: self._send("clear_message"))
+        ml = QHBoxLayout()
+        for w in (self.msg_text, self.msg_sub, self.msg_secs, show, clear):
+            ml.addWidget(w)
+        ml.setStretch(0, 3)
+        ml.setStretch(1, 2)
+        dl.addLayout(ml, 4, 0, 1, 3)
+        self.last_cut = QLabel("")
+        self.last_cut.setStyleSheet("color: gray")
+        dl.addWidget(self.last_cut, 5, 0, 1, 3)
+        self.director_box.setEnabled(self.overlay is not None)
+        lay.addWidget(self.director_box)
+
+        # ---- preview + URLs
+        self.urls = QWidget()
+        ul = QHBoxLayout(self.urls)
+        ul.setContentsMargins(0, 0, 0, 0)
+        if self.url:
+            u = QLabel(f"Broadcast page: <a href='{self.url}'>{self.url}</a>"
+                       "  (OBS browser source, 1920×1080)")
+            u.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+            u.setOpenExternalLinks(True)
+            ul.addWidget(u)
+            ob = QPushButton("Open in browser")
+            ob.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self.url)))
+            ul.addWidget(ob)
+        else:
+            ul.addWidget(QLabel("No overlay plugin configured (type: overlay)."))
+        ul.addStretch()
+        self.preview_toggle = QCheckBox("Live preview")
+        self.preview_toggle.setEnabled(bool(self.url) and webengine_available())
+        self.preview_toggle.setToolTip("Show the broadcast page here (uses some CPU/GPU)"
+                                       if webengine_available() else "QtWebEngine is not installed")
+        self.preview_toggle.toggled.connect(lambda on: self.set_options({"preview": on}))
+        ul.addWidget(self.preview_toggle)
+        lay.addWidget(self.urls)
+        self.preview_holder = QVBoxLayout()
+        lay.addLayout(self.preview_holder, 1)
+        self.msg = QLabel("")
+        lay.addWidget(self.msg)
+        self.apply_options()
+
+    @staticmethod
+    def _caption(text: str) -> QLabel:
+        lab = QLabel(text)
+        f = QFont()
+        f.setBold(True)
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.5)
+        f.setPointSize(8)
+        lab.setFont(f)
+        return lab
+
+    def options(self) -> list[Opt]:
+        return [
+            Opt("status_pt", "Status font size (pt)", 13, minimum=8, maximum=72),
+            Opt("show_buttons", "Show OBS buttons", True),
+            Opt("show_director", "Show the broadcast director", True),
+            Opt("show_elements", "Show element toggles", True),
+            Opt("show_urls", "Show page link", True),
+            Opt("preview", "Live preview of the broadcast", False,
+                tip="Embedded browser showing exactly what OBS shows"),
+        ]
+
+    def apply_options(self) -> None:
+        f = QFont()
+        f.setPointSize(self.opts["status_pt"])
+        f.setBold(True)
+        self.status.setFont(f)
+        self.buttons.setVisible(self.opts["show_buttons"])
+        self.director_box.setVisible(self.opts["show_director"])
+        self.elements.setVisible(self.opts["show_elements"])
+        self.urls.setVisible(self.opts["show_urls"])
+        want = bool(self.opts["preview"] and self.url and webengine_available())
+        if self.preview_toggle.isChecked() != want:
+            self.preview_toggle.blockSignals(True)
+            self.preview_toggle.setChecked(want)
+            self.preview_toggle.blockSignals(False)
+        if want and self.preview is None:
+            from PySide6.QtWebEngineWidgets import QWebEngineView
+
+            self.preview = QWebEngineView()
+            self.preview.setMinimumHeight(180)
+            self.preview.load(QUrl(self.url))
+            self.preview_holder.addWidget(self.preview)
+        elif not want and self.preview is not None:
+            self.preview.setParent(None)
+            self.preview.page().deleteLater()
+            self.preview.deleteLater()
+            self.preview = None
+
+    # ------------------------------------------------------------- commands
+    def _send(self, cmd: str, **kw: Any) -> None:
+        if not self.overlay:
+            return
+        try:
+            self.api.send(self.overlay, cmd, **kw)
+        except Exception as e:  # noqa: BLE001
+            self.msg.setText(f"error: {e}")
+
+    def _combo(self, cmd: str, key: str, box: QComboBox) -> None:
+        self._send(cmd, **{key: box.currentData()})
+
+    def _send_obs(self, cmd: str) -> None:
+        try:
+            self.api.send(self.obs[0], cmd)
+            self.msg.setText(f"sent {cmd}")
+        except Exception as e:  # noqa: BLE001
+            self.msg.setText(f"error: {e}")
+
+    def _show_message(self) -> None:
+        text = self.msg_text.text().strip()
+        if text:
+            self._send("message", text=text, sub=self.msg_sub.text().strip(), seconds=self.msg_secs.value())
+
+    # --------------------------------------------------------------- update
+    def _rebuild_cameras(self, cams: list[dict[str, Any]]) -> None:
+        names = [c["name"] for c in cams]
+        if names == self._cams:
+            return
+        self._cams = names
+        for group, row in ((self.program_group, self.program_row), (self.pip_group, self.pip_row)):
+            for b in group.buttons():
+                group.removeButton(b)
+                b.setParent(None)
+                b.deleteLater()
+            while row.count():
+                item = row.takeAt(0)
+                if item.widget():
+                    item.widget().deleteLater()
+        for c in cams:
+            col = VEHICLE_COLORS.get(c.get("vehicle") or "", "#9aa5b1")
+            for group, row, cmd in ((self.program_group, self.program_row, "set_program"),
+                                    (self.pip_group, self.pip_row, "set_pip")):
+                b = QPushButton(c.get("label") or c["name"])
+                b.setCheckable(True)
+                b.setProperty("camera", c["name"])
+                b.setToolTip(f"{c['name']} ({c.get('vehicle') or 'no stage'})")
+                b.setStyleSheet(f"QPushButton {{ border-left: 4px solid {col}; }}")
+                b.clicked.connect(lambda _=False, n=c["name"], cmd=cmd: self._send(cmd, camera=n))
+                group.addButton(b)
+                row.addWidget(b)
+        none = QPushButton("None")
+        none.setCheckable(True)
+        none.setProperty("camera", "")
+        none.clicked.connect(lambda: self._send("set_pip", camera=""))
+        self.pip_group.addButton(none)
+        self.pip_row.addWidget(none)
+        self.program_row.addStretch()
+        self.pip_row.addStretch()
+
+    def _apply_director(self, d: dict[str, Any]) -> None:
+        self.director = d
+        self._rebuild_cameras(d.get("cameras") or [])
+        t = theme.current()
+        for b in self.program_group.buttons():
+            on = b.property("camera") == d.get("program")
+            b.setChecked(on)
+            col = VEHICLE_COLORS.get(next((c.get("vehicle") for c in d.get("cameras") or []
+                                           if c["name"] == b.property("camera")), "") or "", "#9aa5b1")
+            live = f"QPushButton:checked {{ background: {t.bad}; color: white; border-color: {t.bad}; }}"
+            b.setStyleSheet(f"QPushButton {{ border-left: 4px solid {col}; }}" + (live if on else ""))
+        for b in self.pip_group.buttons():
+            b.setChecked((b.property("camera") or None) == d.get("pip"))
+        self.auto.setChecked(bool(d.get("auto")))
+        self.auto.setStyleSheet(f"QPushButton:checked {{ background: {t.ok}; color: white; }}")
+        for box, key in ((self.layout_box, "layout"), (self.theme_box, "theme"), (self.units_box, "units")):
+            i = box.findData(d.get(key) or "")
+            if i >= 0 and i != box.currentIndex():
+                box.setCurrentIndex(i)
+        for k, cb in self.element_boxes.items():
+            cb.setChecked(bool((d.get("show") or {}).get(k, True)))
+        cut = d.get("last_cut")
+        msg = d.get("message")
+        bits = []
+        if cut:
+            bits.append(f"last cut: {cut.get('why', '')}")
+        if msg and msg.get("text"):
+            bits.append(f"on air: “{msg['text']}”")
+        self.last_cut.setText("   ·   ".join(bits))
+
+    def tick(self, visible: bool) -> None:
+        msgs = self.sub.drain()
+        if not msgs:
+            return
+        latest: dict[str, Any] = {}
+        for m in msgs:
+            latest[m.topic.partition(".")[0]] = m.data
+        if "director" in latest:
+            self._apply_director(latest["director"])
+        s = latest.get("stream")
+        if s is None:
+            return
+        if not s.get("connected"):
+            self.status.setText("OBS: not connected")
+            return
+        live = "● LIVE " + s.get("stream_timecode", "") if s.get("streaming") else "not streaming"
+        rec = "⏺ REC " + s.get("record_timecode", "") if s.get("recording") else "not recording"
+        self.status.setText(f"OBS: {live}   |   {rec}")

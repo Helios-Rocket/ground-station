@@ -9,8 +9,8 @@ accepts commands:
 
 * ``start_stream`` / ``stop_stream`` / ``start_record`` / ``stop_record``
 * ``set_scene`` (scene)
-* ``setup_scene``: create a scene (default "Helios") with a Browser Source
-  pointing at the overlay server, including video tiles. Idempotent.
+* ``setup_scene``: create a scene (default "Helios") with one full-canvas
+  Browser Source showing the broadcast page (cameras + overlays). Idempotent.
 * ``set_stream_key`` (key[, server]): configure a custom RTMP target, e.g.
   YouTube ``rtmp://a.rtmp.youtube.com/live2``.
 """
@@ -42,7 +42,8 @@ class ObsOptions(BaseModel):
     scene: str = "Helios"
     #: Overlay URL for setup_scene; default derived from an ``overlay`` plugin.
     overlay_url: str | None = None
-    #: Video plugin names to show as tiles in the overlay browser source.
+    #: Deprecated (ignored): the broadcast page shows the cameras the overlay's
+    #: director picks; choose them in the Stream panel.
     videos: list[str] = []
     canvas: tuple[int, int] = (1920, 1080)
     #: Optionally set the stream key on connect (else use what OBS has).
@@ -151,8 +152,6 @@ class ObsControl(Plugin):
                 if p.type_name == "overlay":
                     base = p.url + "/"
                     break
-        if self.opts.videos:
-            base += "?video=" + ",".join(self.opts.videos)
         return base
 
     def _setup_scene(self) -> None:

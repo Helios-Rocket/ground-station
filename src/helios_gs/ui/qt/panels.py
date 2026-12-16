@@ -15,8 +15,8 @@ from typing import Any
 
 import numpy as np
 import pyqtgraph as pg  # noqa: E402  (after PySide6 so pyqtgraph picks the binding)
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QPixmap
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QFont, QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -965,86 +965,6 @@ class VideoPanel(Panel):
 
 
 # ----------------------------------------------------------------------- stream
-class StreamPanel(Panel):
-    title = "Stream"
-
-    def __init__(self, api: StationAPI):
-        super().__init__(api)
-        self.sub = api.subscribe("stream.*")
-        self.obs = api.plugin_names("obs")
-        lay = QVBoxLayout(self)
-        self.status = QLabel("OBS: not configured" if not self.obs else "OBS: connecting…")
-        f = QFont()
-        f.setPointSize(16)
-        self.status.setFont(f)
-        lay.addWidget(self.status)
-        self.buttons = QWidget()
-        row = QHBoxLayout(self.buttons)
-        row.setContentsMargins(0, 0, 0, 0)
-        for label, cmd in (("Setup scene", "setup_scene"), ("Start stream", "start_stream"),
-                           ("Stop stream", "stop_stream"), ("Start record", "start_record"),
-                           ("Stop record", "stop_record")):
-            b = QPushButton(label)
-            b.setEnabled(bool(self.obs))
-            b.clicked.connect(lambda _=False, c=cmd: self._send(c))
-            row.addWidget(b)
-        lay.addWidget(self.buttons)
-        self.urls = QWidget()
-        ul = QVBoxLayout(self.urls)
-        ul.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.urls)
-        url = api.overlay_url()
-        if url:
-            r2 = QHBoxLayout()
-            r2.addWidget(QLabel(f"Overlay: {url}"))
-            ob = QPushButton("Open in browser")
-            ob.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(url)))
-            r2.addWidget(ob)
-            r2.addStretch()
-            ul.addLayout(r2)
-            for v in api.plugin_names("video"):
-                lbl = QLabel(f"Video {v}: {url}video/{v}.mjpg")
-                lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-                ul.addWidget(lbl)
-        self.msg = QLabel("")
-        lay.addWidget(self.msg)
-        lay.addStretch()
-        self.apply_options()
-
-    def options(self) -> list[Opt]:
-        return [
-            Opt("status_pt", "Status font size (pt)", 16, minimum=8, maximum=72),
-            Opt("show_buttons", "Show OBS buttons", True),
-            Opt("show_urls", "Show overlay/video URLs", True),
-        ]
-
-    def apply_options(self) -> None:
-        f = QFont()
-        f.setPointSize(self.opts["status_pt"])
-        self.status.setFont(f)
-        self.buttons.setVisible(self.opts["show_buttons"])
-        self.urls.setVisible(self.opts["show_urls"])
-
-    def _send(self, cmd: str) -> None:
-        try:
-            self.api.send(self.obs[0], cmd)
-            self.msg.setText(f"sent {cmd}")
-        except Exception as e:  # noqa: BLE001
-            self.msg.setText(f"error: {e}")
-
-    def tick(self, visible: bool) -> None:
-        msgs = self.sub.drain()
-        if not msgs:
-            return
-        s = msgs[-1].data
-        if not s.get("connected"):
-            self.status.setText("OBS: not connected")
-            return
-        live = "🔴 LIVE " + s.get("stream_timecode", "") if s.get("streaming") else "not streaming"
-        rec = "⏺ REC " + s.get("record_timecode", "") if s.get("recording") else "not recording"
-        self.status.setText(f"OBS: {live}   |   {rec}")
-
-
 # ----------------------------------------------------------------------- health
 class HealthPanel(Panel):
     """Pre-flight verification: every plugin's state, data age and counters."""
