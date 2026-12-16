@@ -540,12 +540,20 @@ class DebugPanel(Panel):
         self.src.addItems(["All", "Log only"] + api.plugin_names())
         self.filter = QLineEdit(placeholderText="filter text…")
         self.pause = QCheckBox("Pause")
+        # Checkable button: when off, new lines still arrive but the view stays put.
+        self.autoscroll = QPushButton("Auto-scroll: ON")
+        self.autoscroll.setCheckable(True)
+        self.autoscroll.setChecked(True)
+        self.autoscroll.setToolTip("Keep the newest line in view. Turn off to read back "
+                                   "through history while data keeps arriving.")
+        self.autoscroll.toggled.connect(self._autoscroll_toggled)
         clear = QPushButton("Clear")
         top = QHBoxLayout()
         top.addWidget(QLabel("Source"))
         top.addWidget(self.src)
         top.addWidget(self.filter, 1)
         top.addWidget(self.pause)
+        top.addWidget(self.autoscroll)
         top.addWidget(clear)
 
         self.text = QPlainTextEdit(readOnly=True)
@@ -582,7 +590,7 @@ class DebugPanel(Panel):
             self.api.send(self.target.currentText(), "raw", text=self.cmd.text() + eol)
             self.cmd.clear()
         except Exception as e:  # noqa: BLE001
-            self.text.appendPlainText(f"!! send failed: {e}")
+            self._append(f"!! send failed: {e}")
 
     def tick(self, visible: bool) -> None:
         msgs = self.sub.drain()
@@ -609,4 +617,27 @@ class DebugPanel(Panel):
             lines = [f"… {skipped} lines not shown (rate too high; use filter) …"] + \
                 lines[-self.MAX_LINES_PER_TICK:]
         if lines:
-            self.text.appendPlainText("\n".join(lines))
+            self._append("\n".join(lines))
+
+    def _autoscroll_toggled(self, on: bool) -> None:
+        self.autoscroll.setText(f"Auto-scroll: {'ON' if on else 'OFF'}")
+        if on:
+            sb = self.text.verticalScrollBar()
+            sb.setValue(sb.maximum())
+
+    def _append(self, text: str) -> None:
+        """Append, following the newest line only when auto-scroll is on."""
+        sb = self.text.verticalScrollBar()
+        if self.autoscroll.isChecked():
+            self.text.appendPlainText(text)
+            sb.setValue(sb.maximum())
+            return
+        # Keep the reader's place. When the 5000-line buffer is full, old lines
+        # are trimmed from the top; shift by the number removed so the text
+        # under the reader does not move.
+        before_blocks = self.text.blockCount()
+        pos = sb.value()
+        self.text.appendPlainText(text)
+        added = text.count("\n") + 1
+        trimmed = max(0, before_blocks + added - self.text.blockCount())
+        sb.setValue(max(0, pos - trimmed))
