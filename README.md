@@ -35,6 +35,7 @@ first use.
 |---|---|
 | `uv run helios-gs [config.yaml]` | Start the station (default `config/sim.yaml`) |
 | `uv run helios-gs config/launch.yaml` | Real hardware (edit the `TODO`s first) |
+| `uv run helios-gs config/sim.yaml --sim-rate 250` | Simulation with every flight radio at 250 Hz (default in `sim.yaml`: 100 Hz) |
 | `uv run helios-gs --ui headless` | No GUI: status lines on stdout (SSH, soak tests) |
 | `uv run helios-gs --list-ports` | Serial ports with descriptions (to fill in `port:`) |
 | `uv run helios-gs --list-plugins` | Available plugin types |

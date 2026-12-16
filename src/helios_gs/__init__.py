@@ -25,6 +25,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--session", help="session directory name (default: timestamp)")
     parser.add_argument("--list-plugins", action="store_true", help="list plugin types and exit")
     parser.add_argument("--list-ports", action="store_true", help="list serial ports and exit")
+    parser.add_argument("--sim-rate", type=float, metavar="HZ",
+                        help="packet rate for all simulated flight radios (overrides config)")
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     args = parser.parse_args(argv)
 
@@ -46,6 +48,8 @@ def main(argv: list[str] | None = None) -> int:
     from .ui.api import StationAPI, load_ui
 
     cfg = load_config(args.config)
+    if args.sim_rate:
+        cfg.sim.rate_hz = args.sim_rate
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else getattr(logging, cfg.station.log_level.upper()),
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")

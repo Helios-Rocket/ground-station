@@ -70,9 +70,31 @@ class PluginConfig(BaseModel):
         return dict(self.model_extra or {})
 
 
+class UiSettings(BaseModel):
+    """Display tuning. Rendering only: never affects what is received or recorded."""
+
+    #: UI timer rate (Hz): how often panels drain data and update widgets.
+    tick_hz: float = Field(30.0, gt=0, le=120)
+    #: How often plots redraw (Hz); capped by ``tick_hz``.
+    plot_hz: float = Field(30.0, gt=0, le=120)
+    #: Points kept per plot series (at 100 Hz, 20000 points = 200 s of history).
+    plot_points: int = Field(20_000, ge=100, le=1_000_000)
+
+
+class SimSettings(BaseModel):
+    """Simulator settings (only affect ``sim://`` ports)."""
+
+    #: Packet rate (Hz) for every simulated flight radio (featherweight, telebt,
+    #: apro). Overrides their ``?rate=``. ``None`` = each port's own rate.
+    rate_hz: float | None = Field(None, gt=0, le=10_000)
+
+
 class AppConfig(BaseModel):
     station: StationConfig = StationConfig()
+    #: UI backend: qt, headless, or module:function.
     ui: str = "qt"
+    ui_settings: UiSettings = UiSettings()
+    sim: SimSettings = SimSettings()
     plugins: list[PluginConfig] = []
 
     @field_validator("plugins")

@@ -33,7 +33,6 @@ from .panels import (
 #: Panels shown as tabs, in order. Add your own Panel subclass here.
 PANELS: list[type[Panel]] = [TelemetryPanel, TrackerPanel, RadiosPanel, VideoPanel, StreamPanel,
                              HealthPanel, DebugPanel]
-TICK_MS = 50
 
 
 class MainWindow(QMainWindow):
@@ -74,7 +73,7 @@ class MainWindow(QMainWindow):
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
-        self.timer.start(TICK_MS)
+        self.timer.start(max(1, int(1000 / api.ui_settings.tick_hz)))
         self.tick_cost_ms = 0.0
 
     def _tick(self) -> None:

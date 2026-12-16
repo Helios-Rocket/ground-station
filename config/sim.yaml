@@ -14,6 +14,19 @@ station:
   location: {lat: 32.987254, lon: -106.978359, alt_m: 1401}
 ui: qt
 
+# Display tuning (rendering only; never affects receiving or recording).
+ui_settings:
+  tick_hz: 30          # UI refresh
+  plot_hz: 30          # plot redraw rate
+  plot_points: 20000   # history per plot series
+
+# Simulated data rate for every flight radio below (Featherweight, TeleBT, APro).
+# Real hardware is far slower (Featherweight ~1 Hz, AltOS ~10 Hz, E32 link ~5 Hz);
+# this is for exercising the software. Override on the command line:
+#   uv run helios-gs config/sim.yaml --sim-rate 250
+sim:
+  rate_hz: 100
+
 plugins:
   # ======================================================================= GROUND
   - {name: raw, type: raw_recorder, vehicle: ground}
@@ -23,11 +36,11 @@ plugins:
   - name: sustainer_fw             # nosecone: Featherweight GPS tracker
     vehicle: sustainer
     type: featherweight
-    port: sim://featherweight?rate=2&id=sustainer&stage=sustainer
+    port: sim://featherweight?id=sustainer&stage=sustainer
   - name: sustainer_winter         # nosecone: WINTER packets (diversity rx USB port 1, APro)
     vehicle: sustainer
     type: apro
-    port: sim://apro?rate=20&stage=sustainer
+    port: sim://apro?stage=sustainer
     publish_frames: false
   - name: sustainer_winter_div     # nosecone: diversity rx USB port 2 (link quality, radio select)
     vehicle: sustainer
@@ -36,7 +49,7 @@ plugins:
   - name: sustainer_telemini       # main bay: Altus TeleMini via TeleBT #1
     vehicle: sustainer
     type: altos
-    port: sim://telebt?model=mini&rate=5&serial=2121&stage=sustainer
+    port: sim://telebt?model=mini&serial=2121&stage=sustainer
   - name: sustainer_eos_cam1       # main bay: Eos digital video
     vehicle: sustainer
     type: video
@@ -49,7 +62,7 @@ plugins:
   - name: booster_telemega         # main bay: Altus TeleMega via TeleBT #2
     vehicle: booster
     type: altos
-    port: sim://telebt?model=mega&rate=10&serial=4242&stage=booster
+    port: sim://telebt?model=mega&serial=4242&stage=booster
   - name: booster_cam              # main bay: analog video via capture card
     vehicle: booster
     type: video

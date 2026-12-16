@@ -8,7 +8,6 @@ not visible.
 from __future__ import annotations
 
 import time
-from collections import deque
 from typing import Any
 
 import numpy as np
@@ -56,6 +55,42 @@ def fmt_value(v: Any) -> str:
     return str(v)
 
 
+class RingSeries:
+    """Fixed-capacity (t, y) history with O(1) append and contiguous numpy views.
+
+    Uses the "double buffer" trick: arrays are 2x capacity; when the end is
+    reached the newest ``capacity`` points are copied to the front. Views
+    handed to pyqtgraph are therefore always contiguous, with no per-frame copy.
+    """
+
+    def __init__(self, capacity: int):
+        self.cap = capacity
+        self.t = np.empty(2 * capacity)
+        self.y = np.empty(2 * capacity)
+        self.start = 0
+        self.end = 0
+        self.dirty = False
+
+    def append(self, t: float, y: float) -> None:
+        if self.end == 2 * self.cap:
+            keep = self.end - self.start
+            self.t[:keep] = self.t[self.start:self.end]
+            self.y[:keep] = self.y[self.start:self.end]
+            self.start, self.end = 0, keep
+        self.t[self.end] = t
+        self.y[self.end] = y
+        self.end += 1
+        if self.end - self.start > self.cap:
+            self.start += 1
+        self.dirty = True
+
+    def __len__(self) -> int:
+        return self.end - self.start
+
+    def view(self) -> tuple[np.ndarray, np.ndarray]:
+        return self.t[self.start:self.end], self.y[self.start:self.end]
+
+
 class Panel(QWidget):
     title = "Panel"
 
@@ -72,7 +107,6 @@ class TelemetryPanel(Panel):
     """Latest value of every field per source + altitude/velocity plots."""
 
     title = "Telemetry"
-    PLOT_POINTS = 5000
 
     def __init__(self, api: StationAPI):
         super().__init__(api)
@@ -82,7 +116,10 @@ class TelemetryPanel(Panel):
         self.items: dict[str, QTreeWidgetItem] = {}
         self.children: dict[str, dict[str, QTreeWidgetItem]] = {}
         self.t0 = time.time()
-        self.series: dict[tuple[str, str], deque] = {}
+        self.series: dict[tuple[str, str], RingSeries] = {}
+        ui = api.ui_settings
+        self.plot_period = 1.0 / ui.plot_hz
+        self.plot_points = ui.plot_points
         self.curves: dict[tuple[str, str], Any] = {}
         self._last_plot = 0.0
 
@@ -97,6 +134,10 @@ class TelemetryPanel(Panel):
         self.p_vel = self.plots.addPlot(row=1, col=0, title="Vertical speed (m/s)")
         for p in (self.p_alt, self.p_vel):
             p.showGrid(x=True, y=True, alpha=0.3)
+            # Only draw what's on screen, decimated to the pixel width: keeps
+            # 30 Hz redraws cheap even with long histories at high data rates.
+            p.setClipToView(True)
+            p.setDownsampling(auto=True, mode="peak")
             p.addLegend(offset=(5, 5))
             p.setLabel("bottom", "t (s)")
         self.p_vel.setXLink(self.p_alt)
@@ -113,13 +154,13 @@ class TelemetryPanel(Panel):
             return
         s = self.series.get(key)
         if s is None:
-            s = self.series[key] = deque(maxlen=self.PLOT_POINTS)
+            s = self.series[key] = RingSeries(self.plot_points)
             # Same colour order per series; booster dashed, sustainer solid.
             pen = pg.mkPen(pg.intColor(len(self.curves), hues=9), width=2,
                            style=Qt.PenStyle.DashLine if self.api.vehicle(key[0]) == "booster"
                            else Qt.PenStyle.SolidLine)
             self.curves[key] = plot.plot(name=f"{self.api.label(key[0])} {key[1]}", pen=pen)
-        s.append((t, float(v)))
+        s.append(t, float(v))
 
     def tick(self, visible: bool) -> None:
         for m in self.sub.drain():
@@ -164,12 +205,13 @@ class TelemetryPanel(Panel):
                     child.setText(1, text)
         self.dirty.clear()
         now = time.monotonic()
-        if now - self._last_plot > 0.2:  # 5 Hz plot refresh is plenty
+        if now - self._last_plot >= self.plot_period:
             self._last_plot = now
             for key, s in self.series.items():
-                if s:
-                    a = np.asarray(s)
-                    self.curves[key].setData(a[:, 0], a[:, 1])
+                if s.dirty:
+                    s.dirty = False
+                    x, y = s.view()
+                    self.curves[key].setData(x, y, skipFiniteCheck=True)
 
 
 # --------------------------------------------------------------------- trackers

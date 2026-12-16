@@ -41,13 +41,30 @@ M_TO_FT = 1 / 0.3048
 log = logging.getLogger(__name__)
 
 
+#: Global rate override for flight-data simulators (config ``sim.rate_hz`` /
+#: CLI ``--sim-rate``). Set by :func:`set_rate_override`.
+RATE_OVERRIDE: float | None = None
+
+
+def set_rate_override(rate_hz: float | None) -> None:
+    """Make every flight-data simulator opened from now on run at ``rate_hz``."""
+    global RATE_OVERRIDE
+    RATE_OVERRIDE = rate_hz
+
+
 class _PeriodicSim(FakeSerial):
     """Runs ``tick()`` at ``rate`` Hz on a background thread while open."""
+
+    #: True for simulators of flight radios; they obey the global rate override.
+    flight_data = False
 
     def __init__(self, params: dict[str, str], timeout: float, default_rate: float):
         super().__init__(timeout=timeout)
         self.params = params
-        self.rate = float(params.get("rate", default_rate))
+        if self.flight_data and RATE_OVERRIDE:
+            self.rate = RATE_OVERRIDE
+        else:
+            self.rate = float(params.get("rate", default_rate))
         self.corrupt = float(params.get("corrupt", 0.0))
         self.rng = random.Random(params.get("seed", 1))
         #: Which stage this simulated device rides on: ``?stage=sustainer|booster``.
@@ -85,6 +102,8 @@ class _PeriodicSim(FakeSerial):
 
 
 class FeatherweightSim(_PeriodicSim):
+    flight_data = True
+
     def __init__(self, params: dict[str, str], timeout: float):
         self.id = params.get("id", "simTrk")
         self.n = 0
@@ -124,6 +143,8 @@ class FeatherweightSim(_PeriodicSim):
 
 
 class TeleBTSim(_PeriodicSim):
+    flight_data = True
+
     def __init__(self, params: dict[str, str], timeout: float):
         self.model = params.get("model", "mega")
         self.serial = int(params.get("serial", 4242 if self.model == "mega" else 2121))
@@ -158,6 +179,8 @@ class TeleBTSim(_PeriodicSim):
 
 
 class AProSim(_PeriodicSim):
+    flight_data = True
+
     def __init__(self, params: dict[str, str], timeout: float):
         self.noise = int(params.get("noise", 0))
         super().__init__(params, timeout, default_rate=50.0)

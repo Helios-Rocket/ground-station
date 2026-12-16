@@ -65,10 +65,37 @@ To preview the overlay in a browser: <http://127.0.0.1:8765/?video=eos_cam1,boos
 - Close the window (or press Ctrl+C) and wait for "stopped cleanly". Recorders flush on exit.
 - Copy `recordings/<session>/` somewhere safe.
 
+## Two stages, display and simulation settings
+
+Every plugin in the config has `vehicle: sustainer | booster | ground`, and names are prefixed
+the same way (`sustainer_fw`, `booster_telemega`, …). The vehicle is shown in every tab (blue
+for sustainer, orange for booster, dashed booster plot lines), in the overlay and the Health
+table, and in `manifest.json` in each recording. There is **one tracker per stage**
+(`tracker_sustainer`, `tracker_booster`), each driven by its own auto-aim (`aim_sustainer`,
+`aim_booster`) that listens only to that stage's positions. If you point an auto-aim at the
+other stage's radio, the log and the Health tab warn you.
+
+Top-level config blocks:
+
+```yaml
+ui_settings:          # rendering only: never affects receiving or recording
+  tick_hz: 30         # how often the UI refreshes
+  plot_hz: 30         # plot redraw rate
+  plot_points: 20000  # history per plot series (200 s at 100 Hz)
+
+sim:                  # only affects sim:// ports
+  rate_hz: 100        # every simulated flight radio; or `--sim-rate HZ` on the command line
+```
+
+The real links are much slower than 100 Hz: Featherweight about 1 Hz, AltOS about 10 Hz, and
+the E32 diversity link about 5–8 packets/s at 2.4 kbps. The high simulator rate is for
+exercising the software.
+
 ## Recordings
 
 ```
 recordings/20261215-093012/
+  manifest.json                which plugin/file is which vehicle + settings (secrets masked)
   groundstation.log            everything logged during the session
   telemetry.jsonl              parsed telemetry, positions, tracker states, commands, OBS status
   raw/<source>.hgsraw          lossless raw bytes with timestamps (one per serial source)

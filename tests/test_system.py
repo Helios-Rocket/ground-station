@@ -203,3 +203,34 @@ def test_export_tool(make_station):
     rows = list(_csv.DictReader(open(out / "position.fw.csv")))
     assert rows and {"t", "lat", "lon", "alt_m"} <= set(rows[0])
     assert (out / "raw" / "fw.bin").read_bytes().count(b"@ GPS_STAT") >= 10
+
+
+def test_sim_rate_override(make_station):
+    from helios_gs.core.app import GroundStation
+    from helios_gs.sim import devices
+
+    cfg = AppConfig.model_validate({"sim": {"rate_hz": 200}, "plugins": [
+        {"name": "fw", "type": "featherweight", "port": "sim://featherweight?rate=1"},
+        {"name": "trk", "type": "tracker", "port": "sim://tracker?rate=10"}]})
+    gs = GroundStation(cfg)
+    assert devices.RATE_OVERRIDE == 200
+    gs2 = make_station([{"name": "x", "type": "serial_lines", "port": "loop://"}])
+    assert gs2 and devices.RATE_OVERRIDE is None  # a new station resets it
+    def rate(name, params):
+        dev = devices.create_sim_device(name, params)
+        dev.close()  # stops the simulator thread
+        return dev.rate
+
+    devices.set_rate_override(200)
+    assert rate("featherweight", {"rate": "1"}) == 200
+    assert rate("tracker", {"rate": "10"}) == 10  # not flight data: unaffected
+    devices.set_rate_override(None)
+    assert rate("featherweight", {"rate": "1"}) == 1
+    del gs
+
+
+def test_ui_and_sim_settings_validated():
+    with pytest.raises(ValidationError):
+        AppConfig.model_validate({"ui_settings": {"plot_hz": 0}})
+    with pytest.raises(ValidationError):
+        AppConfig.model_validate({"sim": {"rate_hz": -5}})

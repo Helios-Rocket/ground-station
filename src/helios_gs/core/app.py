@@ -53,6 +53,10 @@ class GroundStation:
             bus=self.bus, session_dir=self.session_dir, station=config.station, app=self
         )
         self.plugins: dict[str, Plugin] = {}
+        # Simulators read this when their port opens (sim:// only; harmless otherwise).
+        from ..sim.devices import set_rate_override
+
+        set_rate_override(config.sim.rate_hz)
         self._status_thread: threading.Thread | None = None
         self._stop_evt = threading.Event()
         self._log_handler = BusLogHandler(self.bus)

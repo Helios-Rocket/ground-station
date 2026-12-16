@@ -77,6 +77,11 @@ class StationAPI:
         return None
 
     @property
+    def ui_settings(self) -> Any:
+        """:class:`~helios_gs.core.config.UiSettings` (tick/plot rates, history length)."""
+        return self._gs.config.ui_settings
+
+    @property
     def station_name(self) -> str:
         return self._gs.config.station.name
 

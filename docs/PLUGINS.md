@@ -69,7 +69,10 @@ Conventions that make a new source work with everything else automatically:
 
 - Put **`height_m`** (AGL) and **`speed_mps`** (vertical) in telemetry, and they appear in the plots.
 - Publish a **position** with `lat`, `lon`, `alt_m` (MSL) and it feeds the auto-aim, the overlay
-  and the plots.
+  and the plots. Set the class attribute `publishes_positions = True`, so auto-aim can check that
+  trackers only follow their own stage.
+- Give the config entry a **`vehicle:`** (`sustainer`, `booster` or `ground`). Your plugin
+  reads it as `self.vehicle`.
 - Set **`crc_ok: False`** on corrupted packets. They get counted and excluded from health.
 
 ## 3. Example: an output or processing plugin
