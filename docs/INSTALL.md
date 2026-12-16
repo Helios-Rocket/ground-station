@@ -217,7 +217,7 @@ git clone https://github.com/Helios-Rocket/ground-station.git helios-ground-stat
 cd helios-ground-station
 ```
 
-(The repository is private: GitHub will ask you to sign in. Use a
+(If the repository is private, GitHub will ask you to sign in. Use a
 [personal access token](https://github.com/settings/tokens) as the password, or run
 `gh auth login` if you have the GitHub CLI.)
 
