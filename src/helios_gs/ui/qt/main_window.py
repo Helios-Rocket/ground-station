@@ -20,14 +20,13 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QByteArray, QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QPalette
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QDockWidget,
     QFileDialog,
     QFrame,
     QInputDialog,
-    QLabel,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -40,7 +39,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..api import StationAPI
-from . import setups
+from . import setups, theme
+from .header import HeaderBar
 from .options import OptionsDialog
 from .panels import (
     VEHICLE_COLORS,
@@ -90,6 +90,10 @@ class MainWindow(QMainWindow):
         ui = api.ui_settings
         VEHICLE_COLORS.update(sustainer=getattr(ui, "sustainer_color", VEHICLE_COLORS["sustainer"]),
                               booster=getattr(ui, "booster_color", VEHICLE_COLORS["booster"]))
+        saved_units = self.settings.value("window/units")
+        if saved_units in ("imperial", "metric"):
+            ui.units = saved_units
+        self.set_theme(self.settings.value("window/theme") or None, save=False)
         self._build_header()
 
         self.panels = [cls(api) for cls in PANELS]
@@ -115,6 +119,7 @@ class MainWindow(QMainWindow):
         ui = api.ui_settings
         self.setups = setups.SetupStore(self.settings, getattr(ui, "setups_dir", None))
 
+        self._wire_header()
         self._build_menus()
         self.layout_dashboard()
         restored = self.restore_layout() if restore_layout else False
@@ -132,26 +137,55 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ header
     def _build_header(self) -> None:
-        big = QFont()
-        big.setPointSize(14)
-        big.setBold(True)
         bar = QToolBar("Header")
         bar.setObjectName("header")
         bar.setMovable(False)
         bar.setFloatable(False)
-        title = QLabel(f"  {self.api.station_name}")
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.go = QLabel()
-        self.clock = QLabel()
-        for w in (title, self.go, self.clock):
-            w.setFont(big)
-        bar.addWidget(title)
-        bar.addWidget(spacer)
-        bar.addWidget(self.go)
-        bar.addWidget(QLabel("     "))
-        bar.addWidget(self.clock)
+        bar.setStyleSheet("QToolBar { border: none; padding: 0; spacing: 0; }")
+        self.header = HeaderBar(self.api)
+        self.header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        bar.addWidget(self.header)
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, bar)
+
+    def _wire_header(self) -> None:
+        by_type = {type(p): p for p in self.panels}
+        self.header.on_click = {
+            "clock": lambda: self.show_panel(by_type[TimelinePanel]),
+            "go": lambda: self.show_panel(self.health),
+            "stage": lambda: self.show_panel(by_type[AttitudePanel]),
+        }
+
+    # ------------------------------------------------------------------ theme
+    def set_theme(self, name: str | None, save: bool = True) -> None:
+        """Apply a colour theme (``None`` = the configured ``ui.theme``)."""
+        chosen = name or getattr(self.api.ui_settings, "theme", "dark")
+        app = QApplication.instance()
+        if app is not None:
+            theme.apply(app, chosen)
+        if save:
+            if name:
+                self.settings.setValue("window/theme", name)
+            else:
+                self.settings.remove("window/theme")
+        for p in getattr(self, "panels", []):
+            p.on_theme()
+            p.update()
+        if hasattr(self, "header"):
+            self.header.update()
+
+    @property
+    def theme_name(self) -> str:
+        return theme.current().name
+
+    def set_units(self, units: str, save: bool = True) -> None:
+        """Switch display units (``imperial``/``metric``) everywhere; recordings stay SI."""
+        if units not in ("imperial", "metric"):
+            return
+        self.api.ui_settings.units = units
+        if save:
+            self.settings.setValue("window/units", units)
+        for p in self.panels:
+            p.on_units()
 
     # ------------------------------------------------------------------- menus
     def _build_menus(self) -> None:
@@ -172,6 +206,22 @@ class MainWindow(QMainWindow):
         self._action(view, "Larger text", lambda: self.set_font_pt(self.font_pt + 1), "Ctrl+=")
         self._action(view, "Smaller text", lambda: self.set_font_pt(self.font_pt - 1), "Ctrl+-")
         self._action(view, "Default text size", lambda: self.set_font_pt(None), "Ctrl+0")
+        view.addSeparator()
+        th = view.addMenu("Theme")
+        for name, label in (("dark", "Dark (mission control)"), ("light", "Light"),
+                            ("sunlight", "Sunlight (high contrast, outdoors)")):
+            a = self._action(th, label, lambda name=name: self.set_theme(name))
+            a.setCheckable(True)
+            a.setData(name)
+        th.aboutToShow.connect(lambda th=th: [a.setChecked(a.data() == self.theme_name)
+                                              for a in th.actions()])
+        un = view.addMenu("Units")
+        for name, label in (("imperial", "Imperial (ft, mph, mi)"), ("metric", "Metric (m, km/h, km)")):
+            a = self._action(un, label, lambda name=name: self.set_units(name))
+            a.setCheckable(True)
+            a.setData(name)
+        un.aboutToShow.connect(lambda un=un: [a.setChecked(a.data() == self.api.ui_settings.units)
+                                              for a in un.actions()])
 
         self.setups_menu = self.menuBar().addMenu("&Setups")
         self.setups_menu.aboutToShow.connect(self._fill_setups_menu)
@@ -523,11 +573,7 @@ class MainWindow(QMainWindow):
                 p.tick(self.panel_visible(p))
             except Exception as e:  # noqa: BLE001 - one broken panel must not freeze the UI
                 self.statusBar().showMessage(f"{p.title} panel error: {e}", 5000)
-        self.clock.setText(time.strftime("%H:%M:%S local  ") + time.strftime("%H:%M:%SZ  ",
-                                                                             time.gmtime()))
-        go = self.health.go
-        self.go.setText("GO" if go else "NO-GO")
-        self.go.setStyleSheet(f"color:{'#4caf50' if go else '#ef5350'}")
+        self.header.tick(self.health.go, self.health.banner.text())
         now = time.monotonic()
         if now - self._last_prune >= 0.5:
             self._last_prune = now
@@ -574,29 +620,13 @@ def scrollable(panel: Panel) -> QScrollArea:
 
 
 def dark_palette(app: QApplication) -> None:
-    app.setStyle("Fusion")
-    pal = QPalette()
-    base, text = QColor(30, 33, 38), QColor(225, 228, 232)
-    for role, color in [
-        (QPalette.ColorRole.Window, QColor(40, 44, 52)),
-        (QPalette.ColorRole.WindowText, text),
-        (QPalette.ColorRole.Base, base),
-        (QPalette.ColorRole.AlternateBase, QColor(45, 49, 58)),
-        (QPalette.ColorRole.Text, text),
-        (QPalette.ColorRole.Button, QColor(52, 57, 66)),
-        (QPalette.ColorRole.ButtonText, text),
-        (QPalette.ColorRole.Highlight, QColor(42, 130, 218)),
-        (QPalette.ColorRole.HighlightedText, QColor(255, 255, 255)),
-        (QPalette.ColorRole.ToolTipBase, base),
-        (QPalette.ColorRole.ToolTipText, text),
-    ]:
-        pal.setColor(role, color)
-    app.setPalette(pal)
+    """Back-compat alias: apply the dark theme."""
+    theme.apply(app, "dark")
 
 
 def run(api: StationAPI) -> int:
     app = QApplication.instance() or QApplication(sys.argv)
-    dark_palette(app)
+    theme.apply(app, getattr(api.ui_settings, "theme", "dark"))
     win = MainWindow(api)
     win.show()
     # Ctrl+C / SIGTERM close the window cleanly. Python only runs signal

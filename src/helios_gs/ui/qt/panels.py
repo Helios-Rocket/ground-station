@@ -170,6 +170,12 @@ class Panel(QWidget):
     def tick(self, visible: bool) -> None:  # pragma: no cover - overridden
         pass
 
+    def on_theme(self) -> None:
+        """The colour theme changed (custom-painted widgets repaint on their own)."""
+
+    def on_units(self) -> None:
+        """Display units changed; panels that cache unit-dependent widgets rebuild."""
+
     def save_state(self) -> dict[str, Any]:
         """JSON-able settings to keep across restarts and in saved setups.
 
@@ -362,6 +368,18 @@ class TelemetryPanel(Panel):
         self.set_window(o["window_s"])
 
     # ---------------------------------------------------------------- graphs
+    def on_theme(self) -> None:
+        from . import theme
+
+        t = theme.current()
+        self.plots.setBackground(t.plot_bg)
+        for p in self.plot_items:
+            for ax in ("left", "bottom"):
+                a = p.getAxis(ax)
+                a.setPen(t.faint)
+                a.setTextPen(t.muted)
+            p.setTitle(p.titleLabel.text, color=t.muted)
+
     def rebuild_graphs(self) -> None:
         """Recreate the plot items from :attr:`graphs` (after any graph change)."""
         self.plots.clear()
@@ -385,6 +403,7 @@ class TelemetryPanel(Panel):
             if self.plot_items:
                 p.setXLink(self.plot_items[0])
             self.plot_items.append(p)
+        self.on_theme()
         for key, fields in self.numeric.items():
             for fld in fields:
                 self._route(key, fld)

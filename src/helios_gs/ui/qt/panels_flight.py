@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import units as U
+from . import theme
 from .instruments import ArcGauge, NavballWidget, Rocket3DWidget
 from .mapview import MapView, find_maps, open_store
 from .options import Opt
@@ -439,6 +440,9 @@ class GaugesPanel(Panel):
         if not self.opts["columns"] and self.gauges and self.columns() != getattr(self, "_cols", 0):
             self.apply_options()
 
+    def on_units(self) -> None:
+        self.rebuild()
+
     def save_state(self) -> dict[str, Any]:
         return {**super().save_state(), "gauges": self.specs}
 
@@ -619,9 +623,9 @@ class TimelineWidget(QWidget):
         while k * step <= hi:
             t = k * step
             x = X(t)
-            p.setPen(QPen(QColor(255, 255, 255, 30 if t else 90), 1))
+            p.setPen(QPen(theme.color("faint") if t else theme.color("muted"), 1))
             p.drawLine(QPointF(x, 14), QPointF(x, h - 6))
-            p.setPen(QColor("#7d8a97"))
+            p.setPen(theme.color("muted"))
             lbl = f"T{'+' if t >= 0 else '−'}{abs(t) // 60:.0f}:{abs(t) % 60:02.0f}" if t else "T-0"
             p.drawText(QRectF(x - 30, 0, 60, 12), Qt.AlignmentFlag.AlignCenter, lbl)
             k += 1
@@ -631,7 +635,7 @@ class TimelineWidget(QWidget):
             p.setPen(col)
             p.drawText(QRectF(4, y - 8, left - 8, 16),
                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, v[:3].upper())
-            p.setPen(QPen(QColor(255, 255, 255, 50), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.setPen(QPen(theme.color("track"), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawLine(QPointF(left, y), QPointF(right, y))
             if now_t is not None:
                 p.setPen(QPen(col, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
@@ -665,7 +669,7 @@ class TimelineWidget(QWidget):
             v, t = ev["vehicle"], ev["t_plus"]
             x, y = X(t), lanes[v]
             self._hits.append((x, y, f"{v.upper()} {ev.get('label', ev['event'])}  T+{t:.1f} s"))
-            p.setPen(QPen(QColor("#ffffff"), 1.5))
+            p.setPen(QPen(theme.color("text"), 1.5))
             p.setBrush(vcolor(v))
             p.drawEllipse(QPointF(x, y), 6, 6)
             text = ev.get("label", ev["event"])
@@ -673,7 +677,7 @@ class TimelineWidget(QWidget):
             r = place(v, x, y, text, fm_bold, [9, 9 + hb, -8 - hb, 9 + 2 * hb, -8 - 2 * hb])
             if r is not None:
                 p.setFont(bold)
-                p.setPen(QColor("#ffffff"))
+                p.setPen(theme.color("text"))
                 p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
         if self.show_plan:
             p.setFont(small)
@@ -685,12 +689,12 @@ class TimelineWidget(QWidget):
                     label = ev.get("label") or ev["event"].replace("_", " ").title()
                     self._hits.append((x, y, f"{v.upper()} {label} (planned T+{ev['t']:.0f} s)"))
                     p.setPen(QPen(vcolor(v), 2))
-                    p.setBrush(QColor("#0f141a"))
+                    p.setBrush(theme.color("panel"))
                     p.drawEllipse(QPointF(x, y), 4.5, 4.5)
                     hs = fm_small.height() + 1
                     r = place(v, x, y, label, fm_small, [-7 - hs, 8, -7 - 2 * hs, 8 + hs])
                     if r is not None:
-                        p.setPen(QColor(255, 255, 255, 130))
+                        p.setPen(theme.color("muted"))
                         p.drawText(r, Qt.AlignmentFlag.AlignCenter, label)
         if now_t is not None and lo <= now_t <= hi:
             x = X(now_t)
@@ -792,7 +796,8 @@ class TimelinePanel(Panel):
         if m.get("t0") is not None and mode in ("flight", "countdown"):
             t_plus = time.time() - m["t0"]
         self.clock.setText(fmt_clock(t_plus))
-        colors = {"flight": "#69f0ae", "countdown": "#ffd54f", "hold": "#ff5252", "idle": "#9aa5b1"}
+        colors = {"flight": theme.current().ok, "countdown": theme.current().warn,
+                  "hold": theme.current().bad, "idle": theme.current().muted}
         self.mode.setText({"idle": "NO T-0", "hold": "HOLD"}.get(mode, mode.upper()))
         self.mode.setStyleSheet(f"font-weight:700;letter-spacing:2px;color:{colors.get(mode, '#fff')}")
         self.clock.setStyleSheet(f"color:{colors.get(mode, '#fff')}")

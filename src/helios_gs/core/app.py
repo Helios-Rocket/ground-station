@@ -68,6 +68,7 @@ class GroundStation:
         self._stop_evt = threading.Event()
         self._log_handler = BusLogHandler(self.bus)
         self.started = False
+        self.started_at: float | None = None
 
         for pc in config.plugins:
             if not pc.enabled:
@@ -100,6 +101,7 @@ class GroundStation:
         )
         self._status_thread.start()
         self.started = True
+        self.started_at = time.time()
 
     def stop(self) -> None:
         """Stop all plugins: producers first, then sinks, so recorders capture the tail."""

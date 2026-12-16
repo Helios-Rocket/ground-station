@@ -26,6 +26,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from ...core.attitude import q_matrix
+from . import theme
 
 # ----------------------------------------------------------------- navball
 _TEXTURE: np.ndarray | None = None
@@ -538,7 +539,7 @@ class ArcGauge(QWidget):
         rect = QRectF((self.width() - side) / 2 + thick / 2, (self.height() - side) / 2 + thick / 2,
                       side - thick, side - thick)
         start, span = 225.0, -270.0  # Qt angles: counter-clockwise from 3 o'clock
-        p.setPen(QPen(QColor(255, 255, 255, 28), thick, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setPen(QPen(theme.color("track"), thick, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawArc(rect, int(start * 16), int(span * 16))
         for thr, col in ((self.warn, QColor(255, 193, 7, 110)), (self.danger, QColor(244, 67, 54, 140))):
             if thr is None:
@@ -563,7 +564,7 @@ class ArcGauge(QWidget):
             a = math.radians(start + span * self._frac(self.peak))
             c = rect.center()
             r0, r1 = rect.width() / 2 - thick * 0.7, rect.width() / 2 + thick * 0.7
-            p.setPen(QPen(QColor("#ffffff"), 2))
+            p.setPen(QPen(theme.color("text"), 2))
             p.drawLine(QPointF(c.x() + math.cos(a) * r0, c.y() - math.sin(a) * r0),
                        QPointF(c.x() + math.cos(a) * r1, c.y() - math.sin(a) * r1))
         # Text
@@ -571,13 +572,13 @@ class ArcGauge(QWidget):
         big.setPixelSize(max(12, int(side * 0.2)))
         big.setBold(True)
         p.setFont(big)
-        p.setPen(QColor("#ffffff") if v is not None else QColor("#5f6b78"))
+        p.setPen(theme.color("text") if v is not None else theme.color("faint"))
         txt = "—" if v is None else f"{v:,.{self.decimals}f}"
         p.drawText(rect.adjusted(0, -side * 0.06, 0, 0), Qt.AlignmentFlag.AlignCenter, txt)
         small = QFont()
         small.setPixelSize(max(9, int(side * 0.085)))
         p.setFont(small)
-        p.setPen(QColor("#9aa5b1"))
+        p.setPen(theme.color("muted"))
         p.drawText(rect.adjusted(0, side * 0.22, 0, 0), Qt.AlignmentFlag.AlignCenter, self.unit)
         lab = QFont()
         lab.setPixelSize(max(9, int(side * 0.09)))
@@ -589,7 +590,7 @@ class ArcGauge(QWidget):
                    Qt.AlignmentFlag.AlignCenter, self.label.upper())
         if self.subtitle:
             p.setFont(small)
-            p.setPen(QColor("#6f7b88"))
+            p.setPen(theme.color("faint"))
             p.drawText(QRectF(0, rect.top() + side * 0.2, self.width(), side * 0.12),
                        Qt.AlignmentFlag.AlignCenter, self.subtitle)
         p.end()

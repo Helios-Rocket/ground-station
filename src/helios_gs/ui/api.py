@@ -12,6 +12,7 @@ cross-thread GUI calls entirely.
 from __future__ import annotations
 
 import importlib
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -104,6 +105,12 @@ class StationAPI:
     @property
     def station_name(self) -> str:
         return self._gs.config.station.name
+
+    @property
+    def uptime_s(self) -> float | None:
+        """Seconds since the station started (and the session recording began)."""
+        t = getattr(self._gs, "started_at", None)
+        return None if t is None else time.time() - t
 
     @property
     def session_dir(self) -> str:
