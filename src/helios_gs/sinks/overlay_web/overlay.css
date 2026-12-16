@@ -138,9 +138,10 @@ body.solid { background: #000; }
 
 /* --------------------------------------------------------------- ORBIT */
 .orbit-band {
-  position: absolute; left: 0; right: 0; bottom: 0; height: 330px;
-  background: linear-gradient(180deg, transparent, rgba(0, 0, 0, .45) 45%, rgba(0, 0, 0, .78));
+  position: absolute; left: 0; right: 0; bottom: 0; height: 420px;
+  background: linear-gradient(180deg, transparent, rgba(0, 0, 0, .5) 40%, rgba(0, 0, 0, .82));
 }
+.orbit { text-shadow: 0 1px 3px rgba(0, 0, 0, .8), 0 0 14px rgba(0, 0, 0, .5); }
 .orbit-stage { position: absolute; left: 60px; bottom: 44px; width: 520px; }
 .orbit-stage.right { left: auto; right: 60px; text-align: right; }
 .os-title { display: flex; align-items: center; gap: 12px; font: 800 17px var(--sans); letter-spacing: 6px; margin-bottom: 8px; }
