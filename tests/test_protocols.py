@@ -224,3 +224,12 @@ def test_normalize_az(az, exp):
 
 def test_clamp_el():
     assert clamp_el(-5) == 0 and clamp_el(95) == 90 and clamp_el(45) == 45
+
+
+def test_altos_builders_saturate_out_of_range_values():
+    p = altos.parse_telem_line(altos.make_telem_line(
+        altos.build_location(1, 1, 32.9, -106.9, 50_000, climb_mps=480, speed_mps=1000)))
+    assert p["alt_m"] == 32767 and p["climb_rate_mps"] == pytest.approx(327.67)
+    p = altos.parse_telem_line(altos.make_telem_line(
+        altos.build_mega_kalman(1, 1, "boost", 40_000, 3000, -3000)))
+    assert p["height_m"] == 32767 and p["speed_mps"] == pytest.approx(32767 / 16)

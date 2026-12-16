@@ -13,7 +13,7 @@ the next sync word, so a corrupted byte costs one frame, not the stream.
 
 Payload type 0x01 ("telemetry") is a placeholder layout::
 
-    <I fff ff B : time_ms, alt_m, vel_mps, accel_mps2, lat_deg(f32), lon_deg(f32), state
+    <I fff ff B : time_ms, height_m (AGL), speed_mps (vertical), accel_mps2, lat, lon (f32), state
 
 When the real spec lands, update :data:`DECODERS` (and the framer, if needed).
 """
@@ -94,7 +94,7 @@ TELEM = struct.Struct("<IfffffB")
 
 def decode_telemetry(payload: bytes) -> dict[str, Any]:
     t, alt, vel, acc, lat, lon, state = TELEM.unpack_from(payload)
-    return {"time_ms": t, "alt_m": alt, "vel_mps": vel, "accel_mps2": acc,
+    return {"time_ms": t, "height_m": alt, "speed_mps": vel, "accel_mps2": acc,
             "lat": lat, "lon": lon, "state": state}
 
 

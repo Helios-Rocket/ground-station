@@ -91,6 +91,8 @@ class OverlayOptions(BaseModel):
 
 @register_plugin("overlay")
 class OverlayServer(Plugin):
+    """HTTP overlay page, live-state websocket and MJPEG video for OBS."""
+
     Options = OverlayOptions
     stop_order = 50
 

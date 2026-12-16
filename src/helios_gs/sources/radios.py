@@ -147,8 +147,12 @@ class AProSource(SerialSource):
         pkt = apro.decode(ptype, payload)
         pos = None
         if pkt.get("type") == "telemetry" and (pkt.get("lat") or pkt.get("lon")):
-            pos = {"lat": pkt["lat"], "lon": pkt["lon"], "alt_m": pkt["alt_m"], "fix": 3,
-                   "vvel_mps": pkt["vel_mps"]}
+            # Placeholder: APro altitude is AGL; convert to MSL using the station
+            # elevation when known so it is comparable with GPS positions.
+            loc = getattr(self.ctx.station, "location", None)
+            pos = {"lat": pkt["lat"], "lon": pkt["lon"],
+                   "alt_m": pkt["height_m"] + (loc.alt_m if loc else 0.0), "fix": 3,
+                   "vvel_mps": pkt["speed_mps"]}
         self.emit(pkt, pos)
         self.status.counters["crc_errors"] = self._framer.f.crc_errors
 

@@ -1,0 +1,61 @@
+# Fully simulated ground station: runs with no hardware attached.
+#   uv run helios-gs config/sim.yaml
+# Every sim:// port emits the real wire protocol of the device it replaces.
+station:
+  name: Helios GS (SIMULATION)
+  recording_dir: recordings
+  location: {lat: 32.987254, lon: -106.978359, alt_m: 1401}
+ui: qt
+
+plugins:
+  # ---- recording (always first in spirit; started before sources automatically)
+  - {name: raw, type: raw_recorder}
+  - {name: rec, type: jsonl_recorder}
+
+  # ---- sustainer
+  - name: fw_nose            # Featherweight GPS tracker ground station
+    type: featherweight
+    port: sim://featherweight?rate=2&id=nose
+  - name: winter             # WINTER via diversity receiver MCU (APro)
+    type: apro
+    port: sim://apro?rate=20
+    publish_frames: false
+  - name: telemini           # TeleMini via TeleBT
+    type: altos
+    port: sim://telebt?model=mini&rate=5
+  - name: eos_cam1
+    type: video
+    device: sim
+    width: 640
+    height: 360
+    fps: 30
+
+  # ---- booster
+  - name: telemega
+    type: altos
+    port: sim://telebt?model=mega&rate=10
+  - name: booster_cam
+    type: video
+    device: sim
+    width: 640
+    height: 360
+    fps: 30
+
+  # ---- trackers
+  - name: tracker_a
+    type: tracker
+    port: sim://tracker?slew=40
+    start_mode: auto
+  - name: tracker_b
+    type: tracker
+    port: sim://tracker?slew=40
+  - name: autoaim
+    type: autoaim
+    trackers: [tracker_a, tracker_b]
+    sources: [position.fw_nose, position.telemega, position.winter]
+
+  # ---- livestream
+  - {name: overlay, type: overlay, port: 8765}
+  - name: obs
+    type: obs
+    videos: [eos_cam1, booster_cam]

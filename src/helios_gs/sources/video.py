@@ -95,6 +95,8 @@ class _SimCamera:
 
 @register_plugin("video")
 class VideoSource(Plugin):
+    """UVC webcam / capture card: records MP4, previews in UI, serves MJPEG to OBS."""
+
     Options = VideoOptions
     publishes = ("video.<name>",)
 

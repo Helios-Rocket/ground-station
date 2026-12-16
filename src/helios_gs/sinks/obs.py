@@ -17,6 +17,7 @@ accepts commands:
 
 from __future__ import annotations
 
+import logging
 import threading
 from typing import Any
 
@@ -51,6 +52,8 @@ class ObsOptions(BaseModel):
 
 @register_plugin("obs")
 class ObsControl(Plugin):
+    """Controls OBS Studio (stream/record/scene) over obs-websocket v5."""
+
     Options = ObsOptions
     stop_order = 60
 
@@ -61,6 +64,9 @@ class ObsControl(Plugin):
         self.status_data: dict[str, Any] = {"connected": False}
 
     def on_start(self) -> None:
+        # obsws_python logs a full traceback on every failed connect; we report
+        # connection state ourselves, so keep its logger quiet.
+        logging.getLogger("obsws_python").setLevel(logging.CRITICAL)
         self.accept_commands()
 
     def _connect(self) -> bool:

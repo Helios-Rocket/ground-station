@@ -239,6 +239,15 @@ def position_from_packet(pkt: dict[str, Any]) -> dict[str, Any] | None:
 
 
 # ------------------------------------------------------------------ packet builders
+def _i16(v: float) -> int:
+    """Saturate to int16, as the wire format cannot represent more (e.g. climb > 327 m/s)."""
+    return max(-32768, min(32767, int(v)))
+
+
+def _u16(v: float) -> int:
+    return max(0, min(65535, int(v)))
+
+
 def build_header(serial: int, tick: int, ptype: int) -> bytes:
     return struct.pack("<HHB", serial, tick & 0xFFFF, ptype)
 
@@ -246,23 +255,23 @@ def build_header(serial: int, tick: int, ptype: int) -> bytes:
 def build_location(serial: int, tick: int, lat: float, lon: float, alt_m: float,
                    nsats: int = 8, climb_mps: float = 0.0, speed_mps: float = 0.0) -> bytes:
     flags = (min(nsats, 15) & 0x0F) | 0x10 | 0x20 | 0x40 | 0x80
-    body = struct.pack("<BhiiBBBBBBBBBBHhB", flags, int(alt_m), int(lat * 1e7), int(lon * 1e7),
-                       26, 6, 1, 12, 0, 0, 10, 5, 8, ord("A"), int(speed_mps * 100),
-                       int(climb_mps * 100), 0)
+    body = struct.pack("<BhiiBBBBBBBBBBHhB", flags, _i16(alt_m), int(lat * 1e7), int(lon * 1e7),
+                       26, 6, 1, 12, 0, 0, 10, 5, 8, ord("A"), _u16(speed_mps * 100),
+                       _i16(climb_mps * 100), 0)
     return (build_header(serial, tick, 0x05) + body).ljust(PACKET_LEN, b"\0")
 
 
 def build_mega_kalman(serial: int, tick: int, state: str, height_m: float, speed_mps: float,
                       accel_mps2: float, v_batt_raw: int = 2400) -> bytes:
     body = struct.pack("<Bhh6bihhhhhh", FLIGHT_STATES.index(state), v_batt_raw, v_batt_raw,
-                       0, 0, 0, 0, 0, 0, 1_000_000, 0, 0, 0, int(accel_mps2 * 16),
-                       int(speed_mps * 16), int(height_m))
+                       0, 0, 0, 0, 0, 0, 1_000_000, 0, 0, 0, _i16(accel_mps2 * 16),
+                       _i16(speed_mps * 16), _i16(height_m))
     return (build_header(serial, tick, 0x09) + body).ljust(PACKET_LEN, b"\0")
 
 
 def build_mini3(serial: int, tick: int, state: str, height_m: float, speed_mps: float,
                 accel_mps2: float, pres_pa: float = 90000, temp_c: float = 20.0) -> bytes:
     body = struct.pack("<Bhhhihhhh", FLIGHT_STATES.index(state), 3000, 0, 0, int(pres_pa * 10),
-                       int(temp_c * 100), int(accel_mps2 * 16), int(speed_mps * 16),
-                       int(height_m))
+                              _i16(temp_c * 100), _i16(accel_mps2 * 16), _i16(speed_mps * 16),
+                       _i16(height_m))
     return (build_header(serial, tick, 0x11) + body).ljust(PACKET_LEN, b"\0")

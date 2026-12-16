@@ -33,6 +33,8 @@ class RawRecorderOptions(BaseModel):
 
 @register_plugin("raw_recorder")
 class RawRecorder(Plugin):
+    """Lossless recording of every raw byte chunk to <session>/raw/*.hgsraw."""
+
     Options = RawRecorderOptions
     stop_order = 100
 
@@ -84,6 +86,8 @@ def _json_default(o: Any) -> Any:
 
 @register_plugin("jsonl_recorder")
 class JsonlRecorder(Plugin):
+    """Parsed telemetry, positions, tracker state and commands to <session>/*.jsonl."""
+
     Options = JsonlRecorderOptions
     stop_order = 100
 

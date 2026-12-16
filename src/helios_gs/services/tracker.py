@@ -61,6 +61,8 @@ class TrackerOptions(SerialOptions):
 
 @register_plugin("tracker")
 class TrackerDevice(SerialSource):
+    """Antenna tracker over USB serial: enable/disable/home/reset/point + az/el feedback."""
+
     Options = TrackerOptions
     publishes = ("tracker.<name>", "raw.<name>", "frame.<name>")
 
@@ -127,7 +129,9 @@ class TrackerDevice(SerialSource):
         codec = self.codec
         if c == "point":
             auto = bool(cmd.get("auto"))
-            if auto and self.state["mode"] != "auto":
+            if auto and (self.state["mode"] != "auto"
+                         or self.state["device_state"] == "disabled"):
+                # Manual mode, or motors off: auto-aim must not spam the device.
                 self.count("auto_points_ignored")
                 return
             if not auto:
@@ -180,6 +184,8 @@ class AutoAimOptions(BaseModel):
 
 @register_plugin("autoaim")
 class AutoAim(Plugin):
+    """Points trackers in auto mode at the freshest rocket GPS fix."""
+
     Options = AutoAimOptions
     publishes = ("autoaim.<name>",)
 

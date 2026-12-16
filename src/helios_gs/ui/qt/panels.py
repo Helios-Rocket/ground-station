@@ -1,0 +1,522 @@
+"""Qt panels. Each panel drains its own bus subscriptions in :meth:`Panel.tick`.
+
+``tick(visible)`` is called by the main window's timer (~20 Hz) for *every*
+panel so subscriptions never back up; panels skip expensive rendering when
+not visible.
+"""
+
+from __future__ import annotations
+
+import time
+from collections import deque
+from typing import Any
+
+import numpy as np
+import pyqtgraph as pg  # noqa: E402  (after PySide6 so pyqtgraph picks the binding)
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QPixmap
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..api import StationAPI
+
+STATE_COLORS = {"ok": "#2e7d32", "waiting": "#b7950b", "error": "#c62828",
+                "starting": "#1565c0", "stopped": "#555555"}
+MONO = QFont("Menlo, Consolas, DejaVu Sans Mono, monospace")
+MONO.setStyleHint(QFont.StyleHint.Monospace)
+
+
+def fmt_value(v: Any) -> str:
+    """Compact display: 8 significant digits keeps lat/lon to ~1 m."""
+    if isinstance(v, float):
+        return f"{v:.8g}"
+    if isinstance(v, list | tuple) and len(v) > 6:
+        return f"[{len(v)} items]"
+    return str(v)
+
+
+class Panel(QWidget):
+    title = "Panel"
+
+    def __init__(self, api: StationAPI):
+        super().__init__()
+        self.api = api
+
+    def tick(self, visible: bool) -> None:  # pragma: no cover - overridden
+        pass
+
+
+# ------------------------------------------------------------------- telemetry
+class TelemetryPanel(Panel):
+    """Latest value of every field per source + altitude/velocity plots."""
+
+    title = "Telemetry"
+    PLOT_POINTS = 5000
+
+    def __init__(self, api: StationAPI):
+        super().__init__(api)
+        self.sub = api.subscribe("telemetry.*", "position.*")
+        self.latest: dict[str, dict[str, Any]] = {}
+        self.dirty: set[str] = set()
+        self.items: dict[str, QTreeWidgetItem] = {}
+        self.children: dict[str, dict[str, QTreeWidgetItem]] = {}
+        self.t0 = time.time()
+        self.series: dict[tuple[str, str], deque] = {}
+        self.curves: dict[tuple[str, str], Any] = {}
+        self._last_plot = 0.0
+
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["Field", "Value"])
+        self.tree.setFont(MONO)
+        self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+
+        pg.setConfigOptions(antialias=False)
+        self.plots = pg.GraphicsLayoutWidget()
+        self.p_alt = self.plots.addPlot(row=0, col=0, title="Altitude (m)")
+        self.p_vel = self.plots.addPlot(row=1, col=0, title="Vertical speed (m/s)")
+        for p in (self.p_alt, self.p_vel):
+            p.showGrid(x=True, y=True, alpha=0.3)
+            p.addLegend(offset=(5, 5))
+            p.setLabel("bottom", "t (s)")
+        self.p_vel.setXLink(self.p_alt)
+
+        split = QSplitter()
+        split.addWidget(self.tree)
+        split.addWidget(self.plots)
+        split.setSizes([420, 800])
+        lay = QVBoxLayout(self)
+        lay.addWidget(split)
+
+    def _add_point(self, plot: Any, key: tuple[str, str], t: float, v: Any) -> None:
+        if v is None:
+            return
+        s = self.series.get(key)
+        if s is None:
+            s = self.series[key] = deque(maxlen=self.PLOT_POINTS)
+            pen = pg.intColor(len(self.curves), hues=9)
+            self.curves[key] = plot.plot(name=f"{key[0]} {key[1]}", pen=pen)
+        s.append((t, float(v)))
+
+    def tick(self, visible: bool) -> None:
+        for m in self.sub.drain():
+            cat, _, src = m.topic.partition(".")
+            key = f"{cat}.{src}"
+            d = m.data
+            if cat == "telemetry":
+                # Merge packet types so e.g. AltOS location + sensor packets coexist.
+                self.latest.setdefault(key, {}).update(d)
+            else:
+                self.latest[key] = d
+            self.dirty.add(key)
+            t = m.t_wall - self.t0
+            # Plot conventions: telemetry height_m = barometric/Kalman AGL,
+            # position alt_m = GPS MSL. Ground-station GPS (".gs") is not plotted.
+            if cat == "position":
+                if not src.endswith(".gs"):
+                    self._add_point(self.p_alt, (src, "GPS MSL"), t, d.get("alt_m"))
+                    self._add_point(self.p_vel, (src, "GPS"), t, d.get("vvel_mps"))
+            else:
+                self._add_point(self.p_alt, (src, "AGL"), t, d.get("height_m"))
+                self._add_point(self.p_vel, (src, ""), t, d.get("speed_mps"))
+        if not visible:
+            return
+        for key in sorted(self.dirty):
+            item = self.items.get(key)
+            if item is None:
+                item = self.items[key] = QTreeWidgetItem(self.tree, [key, ""])
+                item.setExpanded(True)
+            children = self.children.setdefault(key, {})
+            for k, v in self.latest[key].items():
+                text = fmt_value(v)
+                child = children.get(k)
+                if child is None:
+                    child = children[k] = QTreeWidgetItem(item, [k, text])
+                elif child.text(1) != text:
+                    child.setText(1, text)
+        self.dirty.clear()
+        now = time.monotonic()
+        if now - self._last_plot > 0.2:  # 5 Hz plot refresh is plenty
+            self._last_plot = now
+            for key, s in self.series.items():
+                if s:
+                    a = np.asarray(s)
+                    self.curves[key].setData(a[:, 0], a[:, 1])
+
+
+# --------------------------------------------------------------------- trackers
+class TrackerWidget(QGroupBox):
+    def __init__(self, api: StationAPI, name: str):
+        super().__init__(name)
+        self.api, self.name = api, name
+        big = QFont()
+        big.setPointSize(22)
+        big.setBold(True)
+        self.az = QLabel("az —")
+        self.el = QLabel("el —")
+        for lbl in (self.az, self.el):
+            lbl.setFont(big)
+        self.info = QLabel("")
+        self.info.setWordWrap(True)
+        self.solution = QLabel("auto-aim: —")
+        self.mode = QPushButton("AUTO")
+        self.mode.setCheckable(True)
+        self.mode.setToolTip("Auto: follow rocket GPS. Any manual Point switches to manual.")
+        self.mode.clicked.connect(self._toggle_mode)
+
+        btns = QHBoxLayout()
+        for label, cmd in (("Enable", "enable"), ("Disable", "disable"), ("Home", "home"),
+                           ("Reset", "reset"), ("Status", "status")):
+            b = QPushButton(label)
+            b.clicked.connect(lambda _=False, c=cmd: self._send(c))
+            btns.addWidget(b)
+
+        self.az_in = QDoubleSpinBox(minimum=-360, maximum=720, decimals=2, singleStep=1.0)
+        self.el_in = QDoubleSpinBox(minimum=-10, maximum=90, decimals=2, singleStep=1.0)
+        point = QPushButton("Point")
+        point.clicked.connect(lambda: self._send("point", az=self.az_in.value(),
+                                                 el=self.el_in.value()))
+        prow = QHBoxLayout()
+        prow.addWidget(QLabel("Az°"))
+        prow.addWidget(self.az_in)
+        prow.addWidget(QLabel("El°"))
+        prow.addWidget(self.el_in)
+        prow.addWidget(point)
+        prow.addWidget(self.mode)
+
+        top = QHBoxLayout()
+        top.addWidget(self.az)
+        top.addWidget(self.el)
+        top.addStretch()
+        lay = QVBoxLayout(self)
+        lay.addLayout(top)
+        lay.addLayout(btns)
+        lay.addLayout(prow)
+        lay.addWidget(self.solution)
+        lay.addWidget(self.info)
+        self.err = ""
+
+    def _send(self, cmd: str, **kw: Any) -> None:
+        try:
+            self.api.send(self.name, cmd, **kw)
+        except Exception as e:  # noqa: BLE001
+            self.info.setText(f"error: {e}")
+
+    def _toggle_mode(self) -> None:
+        self._send("set_mode", mode="auto" if self.mode.isChecked() else "manual")
+
+    def update_state(self, s: dict[str, Any]) -> None:
+        if s.get("az") is not None:
+            self.az.setText(f"az {s['az']:7.2f}°")
+            self.el.setText(f"el {s['el']:6.2f}°")
+        auto = s.get("mode") == "auto"
+        self.mode.setChecked(auto)
+        self.mode.setText("AUTO" if auto else "MANUAL")
+        self.mode.setStyleSheet("background:#2e7d32;color:white" if auto else "")
+        loc = s.get("location")
+        loc_s = f"{loc['lat']:.5f}, {loc['lon']:.5f}, {loc['alt_m']:.0f} m" if loc else "NOT SET"
+        self.info.setText(
+            f"device: {s.get('device_state')}   connected: {s.get('connected')}   "
+            f"target: {s.get('target')}\nlocation: {loc_s}\n"
+            f"last ack: {s.get('last_ack')}   last error: {s.get('last_error')}")
+
+    def update_solution(self, sol: dict[str, Any] | None, source: str) -> None:
+        if sol:
+            self.solution.setText(f"auto-aim ({source}): az {sol['az']:.2f}°  el {sol['el']:.2f}°"
+                                  f"  range {sol['range_m'] / 1000:.2f} km")
+
+
+class TrackerPanel(Panel):
+    title = "Trackers"
+
+    def __init__(self, api: StationAPI):
+        super().__init__(api)
+        self.sub = api.subscribe("tracker.*", "autoaim.*")
+        lay = QGridLayout(self)
+        self.widgets: dict[str, TrackerWidget] = {}
+        names = api.plugin_names("tracker")
+        for i, n in enumerate(names):
+            w = self.widgets[n] = TrackerWidget(api, n)
+            lay.addWidget(w, i // 2, i % 2)
+        if not names:
+            lay.addWidget(QLabel("No tracker plugins configured."))
+        lay.setRowStretch(len(names) // 2 + 1, 1)
+
+    def tick(self, visible: bool) -> None:
+        latest: dict[str, Any] = {}
+        aim = None
+        for m in self.sub.drain():
+            if m.topic.startswith("tracker."):
+                latest[m.topic[8:]] = m.data
+            else:
+                aim = m.data
+        for n, s in latest.items():
+            if n in self.widgets:
+                self.widgets[n].update_state(s)
+        if aim:
+            for n, w in self.widgets.items():
+                w.update_solution(aim["solutions"].get(n), aim["source"])
+
+
+# ------------------------------------------------------------------------ video
+class VideoPanel(Panel):
+    title = "Video"
+    FPS = 15
+
+    def __init__(self, api: StationAPI):
+        super().__init__(api)
+        self.names = api.plugin_names("video")
+        lay = QGridLayout(self)
+        self.labels: dict[str, QLabel] = {}
+        for i, n in enumerate(self.names):
+            box = QGroupBox(n)
+            v = QVBoxLayout(box)
+            lbl = QLabel("no frame")
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl.setMinimumSize(320, 180)
+            lbl.setStyleSheet("background:#000;color:#888")
+            v.addWidget(lbl)
+            self.labels[n] = lbl
+            lay.addWidget(box, i // 2, i % 2)
+        if not self.names:
+            lay.addWidget(QLabel("No video plugins configured."))
+        self._last = 0.0
+        self._ids: dict[str, int] = {}
+
+    def tick(self, visible: bool) -> None:
+        now = time.monotonic()
+        if not visible or now - self._last < 1 / self.FPS:
+            return
+        self._last = now
+        for n, lbl in self.labels.items():
+            f = self.api.latest_frame(n)
+            if f is None or id(f) == self._ids.get(n):
+                continue
+            self._ids[n] = id(f)
+            h, w = f.shape[:2]
+            img = QImage(f.data, w, h, f.strides[0], QImage.Format.Format_BGR888)
+            lbl.setPixmap(QPixmap.fromImage(img).scaled(
+                lbl.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.FastTransformation))
+
+
+# ----------------------------------------------------------------------- stream
+class StreamPanel(Panel):
+    title = "Stream"
+
+    def __init__(self, api: StationAPI):
+        super().__init__(api)
+        self.sub = api.subscribe("stream.*")
+        self.obs = api.plugin_names("obs")
+        lay = QVBoxLayout(self)
+        self.status = QLabel("OBS: not configured" if not self.obs else "OBS: connecting…")
+        f = QFont()
+        f.setPointSize(16)
+        self.status.setFont(f)
+        lay.addWidget(self.status)
+        row = QHBoxLayout()
+        for label, cmd in (("Setup scene", "setup_scene"), ("Start stream", "start_stream"),
+                           ("Stop stream", "stop_stream"), ("Start record", "start_record"),
+                           ("Stop record", "stop_record")):
+            b = QPushButton(label)
+            b.setEnabled(bool(self.obs))
+            b.clicked.connect(lambda _=False, c=cmd: self._send(c))
+            row.addWidget(b)
+        lay.addLayout(row)
+        url = api.overlay_url()
+        if url:
+            r2 = QHBoxLayout()
+            r2.addWidget(QLabel(f"Overlay: {url}"))
+            ob = QPushButton("Open in browser")
+            ob.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(url)))
+            r2.addWidget(ob)
+            r2.addStretch()
+            lay.addLayout(r2)
+            for v in api.plugin_names("video"):
+                lay.addWidget(QLabel(f"Video {v}: {url}video/{v}.mjpg"))
+        self.msg = QLabel("")
+        lay.addWidget(self.msg)
+        lay.addStretch()
+
+    def _send(self, cmd: str) -> None:
+        try:
+            self.api.send(self.obs[0], cmd)
+            self.msg.setText(f"sent {cmd}")
+        except Exception as e:  # noqa: BLE001
+            self.msg.setText(f"error: {e}")
+
+    def tick(self, visible: bool) -> None:
+        msgs = self.sub.drain()
+        if not msgs:
+            return
+        s = msgs[-1].data
+        if not s.get("connected"):
+            self.status.setText("OBS: not connected")
+            return
+        live = "🔴 LIVE " + s.get("stream_timecode", "") if s.get("streaming") else "not streaming"
+        rec = "⏺ REC " + s.get("record_timecode", "") if s.get("recording") else "not recording"
+        self.status.setText(f"OBS: {live}   |   {rec}")
+
+
+# ----------------------------------------------------------------------- health
+class HealthPanel(Panel):
+    """Pre-flight verification: every plugin's state, data age and counters."""
+
+    title = "Health / Preflight"
+    COLS = ["Plugin", "Type", "State", "Data age", "Detail", "Counters"]
+
+    def __init__(self, api: StationAPI):
+        super().__init__(api)
+        self.banner = QLabel()
+        f = QFont()
+        f.setPointSize(20)
+        f.setBold(True)
+        self.banner.setFont(f)
+        self.banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.table = QTableWidget(0, len(self.COLS))
+        self.table.setHorizontalHeaderLabels(self.COLS)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.verticalHeader().setVisible(False)
+        self.bus = QLabel()
+        lay = QVBoxLayout(self)
+        lay.addWidget(self.banner)
+        lay.addWidget(self.table)
+        lay.addWidget(self.bus)
+        self._last = 0.0
+        self.go = False
+
+    def tick(self, visible: bool) -> None:
+        now = time.monotonic()
+        if now - self._last < 0.5:
+            return
+        self._last = now
+        snap = self.api.snapshot()
+        bad = [n for n, s in snap.items() if s["state"] != "ok"]
+        self.go = not bad
+        self.banner.setText("GO: all systems nominal" if self.go else
+                            f"NO-GO: {', '.join(bad)}")
+        self.banner.setStyleSheet(f"background:{'#2e7d32' if self.go else '#8e1b1b'};"
+                                  "color:white;padding:8px;border-radius:6px")
+        if not visible:
+            return
+        self.table.setRowCount(len(snap))
+        for r, (name, s) in enumerate(snap.items()):
+            age = s["data_age"]
+            cells = [name, s["type"], s["state"].upper(),
+                     "—" if age is None else f"{age:.1f}s", s["detail"],
+                     "  ".join(f"{k}={v:g}" for k, v in sorted(s["counters"].items()))]
+            for c, text in enumerate(cells):
+                item = self.table.item(r, c)
+                if item is None:
+                    item = QTableWidgetItem()
+                    self.table.setItem(r, c, item)
+                item.setText(text)
+            self.table.item(r, 2).setBackground(QColor(STATE_COLORS.get(s["state"], "#555")))
+        b = self.api.bus_stats()
+        self.bus.setText(f"bus: {b['published']:,} messages, {b['dropped']:,} dropped by slow "
+                         f"consumers, {b['subscriptions']} subscriptions   |   session: "
+                         f"{self.api.session_dir}")
+
+
+# ------------------------------------------------------------------------ debug
+class DebugPanel(Panel):
+    """Raw frame console + log, with filtering and a raw command line."""
+
+    title = "Debug"
+    MAX_LINES_PER_TICK = 400
+
+    def __init__(self, api: StationAPI):
+        super().__init__(api)
+        self.sub = api.subscribe("frame.*", "log", maxsize=50_000)
+        self.src = QComboBox()
+        self.src.addItems(["All", "Log only"] + api.plugin_names())
+        self.filter = QLineEdit(placeholderText="filter text…")
+        self.pause = QCheckBox("Pause")
+        clear = QPushButton("Clear")
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Source"))
+        top.addWidget(self.src)
+        top.addWidget(self.filter, 1)
+        top.addWidget(self.pause)
+        top.addWidget(clear)
+
+        self.text = QPlainTextEdit(readOnly=True)
+        self.text.setFont(MONO)
+        self.text.setMaximumBlockCount(5000)
+        self.text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        clear.clicked.connect(self.text.clear)
+
+        self.target = QComboBox()
+        self.target.addItems([n for n in api.plugin_names() if api.accepts_raw(n)])
+        self.eol = QComboBox()
+        self.eol.addItems(["\\n", "\\r\\n", "none"])
+        self.cmd = QLineEdit(placeholderText="raw command to send…")
+        self.cmd.returnPressed.connect(self._send)
+        send = QPushButton("Send")
+        send.clicked.connect(self._send)
+        bottom = QHBoxLayout()
+        bottom.addWidget(QLabel("Send to"))
+        bottom.addWidget(self.target)
+        bottom.addWidget(self.cmd, 1)
+        bottom.addWidget(self.eol)
+        bottom.addWidget(send)
+
+        lay = QVBoxLayout(self)
+        lay.addLayout(top)
+        lay.addWidget(self.text)
+        lay.addLayout(bottom)
+
+    def _send(self) -> None:
+        if not self.target.currentText():
+            return
+        eol = {"\\n": "\n", "\\r\\n": "\r\n", "none": ""}[self.eol.currentText()]
+        try:
+            self.api.send(self.target.currentText(), "raw", text=self.cmd.text() + eol)
+            self.cmd.clear()
+        except Exception as e:  # noqa: BLE001
+            self.text.appendPlainText(f"!! send failed: {e}")
+
+    def tick(self, visible: bool) -> None:
+        msgs = self.sub.drain()
+        if self.pause.isChecked() or not msgs:
+            return
+        src = self.src.currentText()
+        flt = self.filter.text()
+        lines = []
+        for m in msgs:
+            if m.topic == "log":
+                if src not in ("All", "Log only"):
+                    continue
+                d = m.data
+                line = f"[{d['level']}] {d['name']}: {d['msg']}"
+            else:
+                if src == "Log only" or (src != "All" and m.source != src):
+                    continue
+                line = f"{m.source:>12} | {m.data}"
+            if flt and flt not in line:
+                continue
+            lines.append(time.strftime("%H:%M:%S", time.localtime(m.t_wall)) + " " + line)
+        if len(lines) > self.MAX_LINES_PER_TICK:
+            skipped = len(lines) - self.MAX_LINES_PER_TICK
+            lines = [f"… {skipped} lines not shown (rate too high; use filter) …"] + \
+                lines[-self.MAX_LINES_PER_TICK:]
+        if lines:
+            self.text.appendPlainText("\n".join(lines))

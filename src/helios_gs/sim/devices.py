@@ -19,6 +19,7 @@ as on launch day.
 
 from __future__ import annotations
 
+import logging
 import random
 import threading
 import time
@@ -32,6 +33,7 @@ from ..protocols.tracker import TrackerCodec
 from .flight import FlightProfile, shared_profile
 
 M_TO_FT = 1 / 0.3048
+log = logging.getLogger(__name__)
 
 
 class _PeriodicSim(FakeSerial):
@@ -52,7 +54,10 @@ class _PeriodicSim(FakeSerial):
         period = 1.0 / self.rate if self.rate > 0 else 0.1
         nxt = time.monotonic()
         while self.is_open:
-            self.tick()
+            try:
+                self.tick()
+            except Exception:  # noqa: BLE001 - a sim bug must not silently kill the device
+                log.exception("simulator %s tick failed", type(self).__name__)
             nxt += period
             delay = nxt - time.monotonic()
             if delay > 0:
