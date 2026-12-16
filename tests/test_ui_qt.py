@@ -563,3 +563,50 @@ def test_resolve_options_layers():
     out = resolve_options(opts, {"n": 9, "c": "b"}, {"s": ["y", "gone"], "b": 1, "zzz": 0}, errors=errs)
     assert out == {"n": 4, "c": "b", "s": ["gone", "y"], "b": True}
     assert len(errs) == 2  # b=1 isn't a bool; zzz unknown
+
+
+def test_plots_back_off_when_painting_is_slow(qtbot, window):
+    """A slow paint (long history, thick lines) must not freeze the window: the panel
+    draws fewer points per pixel and redraws less often, then recovers when fast."""
+    from helios_gs.ui.qt import panels
+
+    win, _gs = window
+    tel = win.panels[0]
+    win.show_panel(tel)
+    pump(qtbot, 0.5)
+    assert tel.opts["line_width"] == 1  # thick lines are opt-in (much slower)
+    assert tel.ds_factor == panels.DS_FACTOR_MAX
+    curve = next(iter(tel.curves.values()))
+
+    tel.plots.paint_s = 0.5  # pretend the last paint took half a second
+    tel._adapt_detail()
+    assert tel.ds_factor < panels.DS_FACTOR_MAX
+    assert curve.opts["autoDownsampleFactor"] == tel.ds_factor
+    # ...and the redraw period stretches so plots use at most ~a third of the time.
+    tel.plots.paint_s = 0.3
+    redraws = []
+    orig = tel._redraw
+    tel._redraw = lambda: (redraws.append(1), orig())
+    tel._last_plot = 0
+    for _ in range(20):
+        tel.tick(True)
+        qtbot.wait(20)
+        tel.plots.paint_s = 0.3  # keep it "slow"
+    assert len(redraws) <= 2
+
+    for _ in range(10):  # fast again: detail comes back
+        tel.plots.paint_s = 0.001
+        tel._adapt_detail()
+    assert tel.ds_factor == panels.DS_FACTOR_MAX
+
+    tel.set_options({"line_width": 3})
+    assert tel.ds_factor < panels.DS_FACTOR_MAX  # heavy lines start at lower detail
+    tel.set_options({"line_width": 1})
+
+
+def test_only_changed_options_are_saved(qtbot, window):
+    win, _gs = window
+    video = next(p for p in win.panels if p.title == "Video")
+    assert video.save_state()["options"] == {}
+    video.set_options({"columns": 1})
+    assert video.save_state()["options"] == {"columns": 1}

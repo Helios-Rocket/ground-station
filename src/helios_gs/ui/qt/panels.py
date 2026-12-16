@@ -64,6 +64,30 @@ def fmt_value(v: Any) -> str:
     return str(v)
 
 
+class TimedPlots(pg.GraphicsLayoutWidget):
+    """Plot area that measures how long it takes to paint (smoothed, in seconds)."""
+
+    paint_s = 0.0
+
+    def paintEvent(self, ev: Any) -> None:  # noqa: N802 - Qt API
+        t0 = time.perf_counter()
+        super().paintEvent(ev)
+        dt = time.perf_counter() - t0
+        # Rise fast, decay slowly: back off at once, recover gently.
+        self.paint_s = dt if dt > self.paint_s else 0.9 * self.paint_s + 0.1 * dt
+
+
+#: Plots may use at most this share of the UI thread; above it they redraw less
+#: often so clicks, menus and other panels stay responsive.
+PLOT_BUDGET = 0.35
+#: Points drawn per pixel of plot width (pyqtgraph's default is 5, x2 for
+#: "peak" min/max pairs). 1 looks identical with peak downsampling and draws
+#: 2.5-3x faster; it is lowered further, automatically, if painting is slow.
+DS_FACTOR_MAX, DS_FACTOR_MIN = 1.0, 0.125
+#: A single paint slower than this is a visible hitch: reduce detail.
+SLOW_PAINT_S, FAST_PAINT_S = 0.050, 0.012
+
+
 class RingSeries:
     """Fixed-capacity (t, y) history with O(1) append and contiguous numpy views.
 
@@ -147,8 +171,12 @@ class Panel(QWidget):
         pass
 
     def save_state(self) -> dict[str, Any]:
-        """JSON-able settings to keep across restarts and in saved setups."""
-        return {"options": dict(self.opts)}
+        """JSON-able settings to keep across restarts and in saved setups.
+
+        Only options the user changed are stored, so improved defaults (and the
+        config's ``ui_settings.panels``) still reach everyone else."""
+        defaults = self.default_options()
+        return {"options": {k: v for k, v in self.opts.items() if v != defaults.get(k)}}
 
     def restore_state(self, state: dict[str, Any]) -> None:
         """Apply what :meth:`save_state` returned (possibly from an older version)."""
@@ -261,6 +289,7 @@ class TelemetryPanel(Panel):
         self.plot_items: list[Any] = []
         self._plotted: dict[tuple[str, str], bool] = {}  # routing cache
         self._colors: dict[tuple[str, str], int] = {}
+        self.ds_factor = DS_FACTOR_MAX  # adapted to paint cost, see _adapt_detail
 
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Field", "Value"])
@@ -270,7 +299,7 @@ class TelemetryPanel(Panel):
         self.tree.customContextMenuRequested.connect(self._tree_menu)
 
         pg.setConfigOptions(antialias=False)
-        self.plots = pg.GraphicsLayoutWidget()
+        self.plots = TimedPlots()
 
         reset = QPushButton("Reset plots")
         reset.setToolTip("Clear plot history and restart t = 0 (recordings are not affected)")
@@ -313,7 +342,8 @@ class TelemetryPanel(Panel):
             Opt("show_table", "Show value table", True),
             Opt("show_plots", "Show graphs", True),
             Opt("window_s", "Show last (s, 0 = all)", 0, "choice", [s for _l, s in PLOT_WINDOWS]),
-            Opt("line_width", "Line width (px)", 2, minimum=1, maximum=8),
+            Opt("line_width", "Line width (px; above 1 is much slower to draw)", 1,
+                minimum=1, maximum=8),
             Opt("antialias", "Smooth lines (slower)", False),
             Opt("legend", "Show legends", True),
             Opt("grid", "Show grid", True),
@@ -336,6 +366,11 @@ class TelemetryPanel(Panel):
         """Recreate the plot items from :attr:`graphs` (after any graph change)."""
         self.plots.clear()
         self.plot_items, self.curves, self._plotted = [], {}, {}
+        # Thick or smoothed lines are 10-100x slower to draw: start them at lower
+        # detail so the first paint doesn't hitch; _adapt_detail raises it if fast.
+        heavy = self.opts["line_width"] > 1 or self.opts["antialias"]
+        self.ds_factor = DS_FACTOR_MIN * 2 if heavy else DS_FACTOR_MAX
+        self.plots.paint_s = 0.0
         for gi, g in enumerate(self.graphs):
             p = self.plots.addPlot(row=gi, col=0, title=g.title)
             p.showGrid(x=self.opts["grid"], y=self.opts["grid"], alpha=0.3)
@@ -369,9 +404,10 @@ class TelemetryPanel(Panel):
                 on = True
                 if sk not in self.series:
                     self.series[sk] = RingSeries(self.plot_points)
-                self.curves[(gi, key, fld)] = self.plot_items[gi].plot(
+                curve = self.curves[(gi, key, fld)] = self.plot_items[gi].plot(
                     name=self.series_label(key, fld), pen=self._pen(key, fld),
                     antialias=self.opts["antialias"])
+                curve.opts["autoDownsampleFactor"] = self.ds_factor
         self._plotted[sk] = on
         return on
 
@@ -548,9 +584,32 @@ class TelemetryPanel(Panel):
                     child.setText(1, text)
         self.dirty.clear()
         now = time.monotonic()
-        if now - self._last_plot >= self.plot_period:
+        # Adaptive rate: if painting is slow (long history, thick lines, big
+        # window) redraw less often instead of starving the rest of the UI.
+        period = max(self.plot_period, self.plots.paint_s / PLOT_BUDGET)
+        if now - self._last_plot >= period:
             self._last_plot = now
+            self._adapt_detail()
             self._redraw()
+
+    def _adapt_detail(self) -> None:
+        """Keep each paint short: one slow paint freezes the whole window, which
+        a lower redraw rate alone cannot fix. Halve the points drawn while
+        paints are slow; restore detail once they are fast again."""
+        paint = self.plots.paint_s
+        f = self.ds_factor
+        if paint > SLOW_PAINT_S and f > DS_FACTOR_MIN:
+            f = max(DS_FACTOR_MIN, f / 2)
+        elif paint < FAST_PAINT_S and f < DS_FACTOR_MAX:
+            f = min(DS_FACTOR_MAX, f * 2)
+        else:
+            return
+        self.ds_factor = f
+        self.plots.paint_s = (SLOW_PAINT_S + FAST_PAINT_S) / 2  # judge the new level afresh
+        for c in self.curves.values():
+            c.opts["autoDownsampleFactor"] = f
+        for s in self.series.values():
+            s.dirty = True  # re-render every curve at the new detail level
 
     def _redraw(self) -> None:
         for (_gi, key, fld), curve in self.curves.items():

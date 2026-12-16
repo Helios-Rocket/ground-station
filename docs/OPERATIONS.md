@@ -77,6 +77,10 @@ Ctrl+-, Ctrl+0 to reset) scales the whole window.
   value table → **Plot … on**. A newly added field is plotted from the moment you add it.
 - History per field is capped by `ui_settings.plot_points`: 100 000 points is about 17 min at
   100 Hz.
+- Graphs never freeze the window: if drawing gets slow (long history, many fields), they
+  automatically draw less detail and redraw less often, then recover when they can. Lines
+  thicker than 1 px and *smooth lines* are 10–100× slower to draw, so leave them off unless you
+  need them.
 
 **Setups.** The **Setups** menu saves and loads complete setups: the arrangement (including
 popped-out windows), every panel's options, the graphs and the text size.
@@ -104,7 +108,7 @@ ui_settings:
     Video: {columns: 3, fps: 10}
     Health / Preflight: {hide_ok: true, sort: state}
     Debug: {timestamps: false, max_lines: 20000}
-    Telemetry: {window_s: 120, line_width: 3}
+    Telemetry: {window_s: 120, legend: false}
     Trackers: {angle_pt: 32}
   default_setup: Launch day   # used on a fresh computer (no saved layout yet)
   setups_dir: config/setups
