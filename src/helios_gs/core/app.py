@@ -8,6 +8,7 @@ publishes health snapshots. UIs talk to the station only through this class
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -61,7 +62,7 @@ class GroundStation:
             if not pc.enabled:
                 continue
             cls = resolve_plugin(pc.type)
-            self.plugins[pc.name] = cls(pc.name, self.ctx, pc.options)
+            self.plugins[pc.name] = cls(pc.name, self.ctx, pc.options, vehicle=pc.vehicle)
 
     # ----------------------------------------------------------------- lifecycle
     def start(self) -> None:
@@ -71,6 +72,7 @@ class GroundStation:
         on launch day a missing receiver must not take down the whole station.
         """
         self.session_dir.mkdir(parents=True, exist_ok=True)
+        self._write_manifest()
         logging.getLogger().addHandler(self._log_handler)
         log.info("session directory: %s", self.session_dir)
         # Sinks (high stop_order) start first so they are subscribed before any
@@ -108,6 +110,32 @@ class GroundStation:
     def __exit__(self, *exc: object) -> None:
         self.stop()
 
+    def vehicles(self) -> dict[str, str | None]:
+        """Plugin name -> vehicle."""
+        return {n: p.vehicle for n, p in self.plugins.items()}
+
+    def _write_manifest(self) -> None:
+        """Record which plugin/file belongs to which vehicle, for post-flight analysis.
+
+        Secrets (passwords, stream keys) are never written.
+        """
+        secret = ("password", "key", "token", "secret")
+        plugins = []
+        for pc in self.config.plugins:
+            if not pc.enabled:
+                continue
+            opts = {k: ("***" if any(s in k.lower() for s in secret) else v)
+                    for k, v in pc.options.items()}
+            plugins.append({"name": pc.name, "type": pc.type, "vehicle": pc.vehicle,
+                            "options": opts})
+        manifest = {
+            "station": self.config.station.name,
+            "started": datetime.now().isoformat(timespec="seconds"),
+            "plugins": plugins,
+        }
+        (self.session_dir / "manifest.json").write_text(
+            json.dumps(manifest, indent=2, default=str), encoding="utf-8")
+
     # ------------------------------------------------------------------ commands
     def send_command(self, target: str, command: str, **args: Any) -> None:
         """Send ``{"cmd": command, **args}`` to the plugin named ``target``."""
@@ -130,6 +158,7 @@ class GroundStation:
             out[p.name] = {
                 "name": st.name,
                 "type": st.type,
+                "vehicle": st.vehicle,
                 "state": st.state.value,
                 "detail": st.detail,
                 # dict(...) copies atomically under the GIL; asdict() would iterate

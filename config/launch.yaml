@@ -10,6 +10,11 @@
 #   any     hwgrep://TeleBT            (first port whose description matches)
 #
 # TODO markers = things to confirm with the hardware teams.
+#
+# TWO-STAGE: every plugin has `vehicle: sustainer | booster | ground`. Names are
+# prefixed with the vehicle too. One tracker per stage; each auto-aim listens ONLY
+# to its own stage's positions (it logs a warning if a source from the other
+# stage is configured, because after separation that would aim at the wrong rocket).
 
 station:
   name: Helios Ground Station
@@ -20,12 +25,14 @@ station:
 ui: qt
 
 plugins:
-  # ------------------------------------------------------------------ recording
-  - {name: raw, type: raw_recorder}
-  - {name: rec, type: jsonl_recorder}
+  # ======================================================================= GROUND
+  - {name: raw, type: raw_recorder, vehicle: ground}
+  - {name: rec, type: jsonl_recorder, vehicle: ground}
 
-  # ------------------------------------------------------------------ sustainer
-  - name: fw_nose                    # Featherweight GPS tracker ground station (USB)
+  # ==================================================================== SUSTAINER
+  # ---- nosecone
+  - name: sustainer_fw               # Featherweight GPS tracker ground station (USB)
+    vehicle: sustainer
     type: featherweight
     port: hwgrep://CP210|FT232|Featherweight   # TODO: confirm USB-serial chip
     baudrate: 115200
@@ -35,35 +42,42 @@ plugins:
   # It shows up as TWO ports: #1 = received packets, #2 = status/control.
   #   macOS: two /dev/cu.usbmodem* (usually ...1 and ...3)   Linux: /dev/ttyACM0 + /dev/ttyACM1
   #   Windows: two COM ports. Tell them apart in the Debug tab: port 2 prints "ms=... mode=..."
-  - name: winter                     # diversity receiver port #1: packets (APro)
+  - name: sustainer_winter           # diversity receiver port #1: packets (APro)
+    vehicle: sustainer
     type: apro
     port: COM_TBD                    # TODO
     publish_frames: false            # high rate binary; keep the debug console usable
-  - name: winter_div                 # diversity receiver port #2: link quality + radio select
+  - name: sustainer_winter_div       # diversity receiver port #2: link quality + radio select
+    vehicle: sustainer
     type: e32_diversity
     port: COM_TBD                    # TODO
     start_mode: auto                 # auto | select_a | select_b | omit to leave as-is
     min_quality_pct: 50              # below this on the selected radio -> NO-GO
 
-  - name: eos_link                   # Eos basic telemetry & control (OTA protocol TBD)
+  # ---- main bay
+  - name: sustainer_eos_link         # Eos basic telemetry & control (OTA protocol TBD)
+    vehicle: sustainer
     type: serial_lines               # raw capture until the protocol exists
     port: COM_TBD
     enabled: false
 
-  - name: telemini                   # Altus TeleMini via TeleBT
+  - name: sustainer_telemini         # Altus TeleMini via TeleBT #1
+    vehicle: sustainer
     type: altos
-    port: hwgrep://TeleBT            # TODO: two TeleBTs -> use full device paths instead
-    frequency_khz: 434550            # TODO: confirm channel per vehicle
-    # serials: [1234]                # optional: only accept this flight computer
+    port: COM_TBD                    # TODO: two TeleBTs -> use full device paths, not hwgrep
+    frequency_khz: 434550            # TODO: confirm sustainer channel
+    # serials: [1234]                # recommended: only accept the sustainer's TeleMini
 
-  - name: eos_cam1                   # Eos digital video (UVC) #1
+  - name: sustainer_eos_cam1         # Eos digital video (UVC) #1
+    vehicle: sustainer
     type: video
     device: 0                        # camera index; see docs/OPERATIONS.md to find it
     width: 1280
     height: 720
     fps: 30
     fourcc: MJPG
-  - name: eos_cam2                   # Eos digital video (UVC) #2
+  - name: sustainer_eos_cam2         # Eos digital video (UVC) #2
+    vehicle: sustainer
     type: video
     device: 1
     width: 1280
@@ -71,44 +85,65 @@ plugins:
     fps: 30
     fourcc: MJPG
 
-  # -------------------------------------------------------------------- booster
-  - name: telemega                   # Altus TeleMega via second TeleBT
+  # ====================================================================== BOOSTER
+  # ---- main bay
+  - name: booster_telemega           # Altus TeleMega via TeleBT #2
+    vehicle: booster
     type: altos
     port: COM_TBD                    # TODO
-    frequency_khz: 435550            # TODO
+    frequency_khz: 435550            # TODO: confirm booster channel (must differ from sustainer)
+    # serials: [5678]                # recommended: only accept the booster's TeleMega
   - name: booster_cam                # analog video via capture card (UVC)
+    vehicle: booster
     type: video
     device: 2
     width: 720
     height: 480
     fps: 30
 
-  # ------------------------------------------------------------------- trackers
-  - name: tracker_a
+  # ===================================================================== TRACKERS
+  - name: tracker_sustainer
+    vehicle: sustainer
     type: tracker
     port: COM_TBD                    # TODO
     codec: default                   # placeholder protocol; see docs/PROTOCOLS.md
-    # location_topic: position.fw_nose.gs   # use the Featherweight GS GPS as location
+    # location_topic: position.sustainer_fw.gs   # use the Featherweight GS GPS as location
     az_offset: 0.0                   # mechanical alignment correction (deg)
     el_min: 0
     el_max: 90
-  - name: tracker_b
+  - name: tracker_booster
+    vehicle: booster
     type: tracker
     port: COM_TBD                    # TODO
-  - name: autoaim
+    codec: default
+    az_offset: 0.0
+    el_min: 0
+    el_max: 90
+
+  - name: aim_sustainer
+    vehicle: sustainer
     type: autoaim
-    trackers: [tracker_a, tracker_b]
-    # Priority order when several fixes are equally fresh.
-    sources: [position.fw_nose, position.telemega, position.telemini, position.winter]
+    trackers: [tracker_sustainer]
+    # Sustainer positions only, in priority order when equally fresh.
+    # (TeleMini has no GPS; it is listed in case a GPS-equipped unit replaces it.)
+    sources: [position.sustainer_fw, position.sustainer_winter, position.sustainer_telemini]
+    rate_hz: 5
+    lead_s: 0.5
+  - name: aim_booster
+    vehicle: booster
+    type: autoaim
+    trackers: [tracker_booster]
+    sources: [position.booster_telemega]
     rate_hz: 5
     lead_s: 0.5
 
-  # ----------------------------------------------------------------- livestream
-  - {name: overlay, type: overlay, host: 127.0.0.1, port: 8765}
+  # =================================================================== LIVESTREAM
+  - {name: overlay, type: overlay, host: 127.0.0.1, port: 8765, vehicle: ground}
   - name: obs
+    vehicle: ground
     type: obs
     host: localhost
     port: 4455
     password: ""                     # TODO: from OBS Tools -> WebSocket Server Settings
-    videos: [eos_cam1, booster_cam]
+    videos: [sustainer_eos_cam1, booster_cam]
     # stream_key: "xxxx-xxxx-xxxx-xxxx"   # or set it in OBS directly (safer: not in git)

@@ -39,6 +39,8 @@ from PySide6.QtWidgets import (
 
 from ..api import StationAPI
 
+#: Accent colours used everywhere a vehicle is shown.
+VEHICLE_COLORS = {"sustainer": "#42a5f5", "booster": "#ffa726"}
 STATE_COLORS = {"ok": "#2e7d32", "waiting": "#b7950b", "error": "#c62828",
                 "starting": "#1565c0", "stopped": "#555555"}
 MONO = QFont("Menlo, Consolas, DejaVu Sans Mono, monospace")
@@ -112,8 +114,11 @@ class TelemetryPanel(Panel):
         s = self.series.get(key)
         if s is None:
             s = self.series[key] = deque(maxlen=self.PLOT_POINTS)
-            pen = pg.intColor(len(self.curves), hues=9)
-            self.curves[key] = plot.plot(name=f"{key[0]} {key[1]}", pen=pen)
+            # Same colour order per series; booster dashed, sustainer solid.
+            pen = pg.mkPen(pg.intColor(len(self.curves), hues=9), width=2,
+                           style=Qt.PenStyle.DashLine if self.api.vehicle(key[0]) == "booster"
+                           else Qt.PenStyle.SolidLine)
+            self.curves[key] = plot.plot(name=f"{self.api.label(key[0])} {key[1]}", pen=pen)
         s.append((t, float(v)))
 
     def tick(self, visible: bool) -> None:
@@ -142,7 +147,12 @@ class TelemetryPanel(Panel):
         for key in sorted(self.dirty):
             item = self.items.get(key)
             if item is None:
-                item = self.items[key] = QTreeWidgetItem(self.tree, [key, ""])
+                cat, _, src = key.partition(".")
+                veh = self.api.vehicle(src)
+                item = self.items[key] = QTreeWidgetItem(
+                    self.tree, [f"{veh.upper() + ' · ' if veh and veh != 'ground' else ''}{key}", ""])
+                if veh in VEHICLE_COLORS:
+                    item.setForeground(0, QColor(VEHICLE_COLORS[veh]))
                 item.setExpanded(True)
             children = self.children.setdefault(key, {})
             for k, v in self.latest[key].items():
@@ -165,7 +175,12 @@ class TelemetryPanel(Panel):
 # --------------------------------------------------------------------- trackers
 class TrackerWidget(QGroupBox):
     def __init__(self, api: StationAPI, name: str):
-        super().__init__(name)
+        veh = api.vehicle(name)
+        super().__init__(f"{name}  →  tracks {veh.upper()}" if veh in VEHICLE_COLORS else name)
+        if veh in VEHICLE_COLORS:
+            self.setStyleSheet(f"QGroupBox{{border:2px solid {VEHICLE_COLORS[veh]};"
+                               "border-radius:6px;margin-top:14px;padding-top:6px}"
+                               "QGroupBox::title{subcontrol-origin:margin;left:8px}")
         self.api, self.name = api, name
         big = QFont()
         big.setPointSize(22)
@@ -262,18 +277,19 @@ class TrackerPanel(Panel):
 
     def tick(self, visible: bool) -> None:
         latest: dict[str, Any] = {}
-        aim = None
+        aims: dict[str, Any] = {}  # one per auto-aim instance (one per vehicle)
         for m in self.sub.drain():
             if m.topic.startswith("tracker."):
                 latest[m.topic[8:]] = m.data
             else:
-                aim = m.data
+                aims[m.topic] = m.data
         for n, s in latest.items():
             if n in self.widgets:
                 self.widgets[n].update_state(s)
-        if aim:
-            for n, w in self.widgets.items():
-                w.update_solution(aim["solutions"].get(n), aim["source"])
+        for aim in aims.values():
+            for n, sol in aim["solutions"].items():
+                if n in self.widgets:
+                    self.widgets[n].update_solution(sol, aim["source"])
 
 
 # ------------------------------------------------------------- diversity radios
@@ -281,7 +297,7 @@ class DiversityWidget(QGroupBox):
     """One Teensy dual-E32 diversity receiver: link quality per radio + selection."""
 
     def __init__(self, api: StationAPI, name: str):
-        super().__init__(f"{name}  (E32 diversity receiver)")
+        super().__init__(f"{api.label(name)}  (E32 diversity receiver)")
         self.api, self.name = api, name
         big = QFont()
         big.setPointSize(16)
@@ -376,7 +392,7 @@ class VideoPanel(Panel):
         lay = QGridLayout(self)
         self.labels: dict[str, QLabel] = {}
         for i, n in enumerate(self.names):
-            box = QGroupBox(n)
+            box = QGroupBox(api.label(n))
             v = QVBoxLayout(box)
             lbl = QLabel("no frame")
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -470,7 +486,8 @@ class HealthPanel(Panel):
     """Pre-flight verification: every plugin's state, data age and counters."""
 
     title = "Health / Preflight"
-    COLS = ["Plugin", "Type", "State", "Data age", "Detail", "Counters"]
+    COLS = ["Plugin", "Vehicle", "Type", "State", "Data age", "Detail", "Counters"]
+    STATE_COL = 3
 
     def __init__(self, api: StationAPI):
         super().__init__(api)
@@ -502,15 +519,18 @@ class HealthPanel(Panel):
         bad = [n for n, s in snap.items() if s["state"] != "ok"]
         self.go = not bad
         self.banner.setText("GO: all systems nominal" if self.go else
-                            f"NO-GO: {', '.join(bad)}")
+                            f"NO-GO: {', '.join(self.api.label(b) for b in bad)}")
         self.banner.setStyleSheet(f"background:{'#2e7d32' if self.go else '#8e1b1b'};"
                                   "color:white;padding:8px;border-radius:6px")
         if not visible:
             return
         self.table.setRowCount(len(snap))
-        for r, (name, s) in enumerate(snap.items()):
+        order = {"sustainer": 0, "booster": 1, "ground": 2}
+        rows = sorted(snap.items(), key=lambda kv: order.get(kv[1].get("vehicle") or "", 3))
+        for r, (name, s) in enumerate(rows):
             age = s["data_age"]
-            cells = [name, s["type"], s["state"].upper(),
+            veh = s.get("vehicle") or ""
+            cells = [name, veh.upper(), s["type"], s["state"].upper(),
                      "—" if age is None else f"{age:.1f}s", s["detail"],
                      "  ".join(f"{k}={v:g}" for k, v in sorted(s["counters"].items()))]
             for c, text in enumerate(cells):
@@ -519,7 +539,10 @@ class HealthPanel(Panel):
                     item = QTableWidgetItem()
                     self.table.setItem(r, c, item)
                 item.setText(text)
-            self.table.item(r, 2).setBackground(QColor(STATE_COLORS.get(s["state"], "#555")))
+            self.table.item(r, self.STATE_COL).setBackground(
+                QColor(STATE_COLORS.get(s["state"], "#555")))
+            vcol = VEHICLE_COLORS.get(veh)
+            self.table.item(r, 1).setForeground(QColor(vcol) if vcol else QColor("#ccc"))
         b = self.api.bus_stats()
         self.bus.setText(f"bus: {b['published']:,} messages, {b['dropped']:,} dropped by slow "
                          f"consumers, {b['subscriptions']} subscriptions   |   session: "

@@ -193,10 +193,43 @@ class AutoAim(Plugin):
         self.fixes: dict[str, Message] = {}
         self.trackers: dict[str, dict[str, Any]] = {}
         self.last_sent: dict[str, tuple[float, float]] = {}
+        self.vehicle_warnings = self.check_vehicles()
+        for w in self.vehicle_warnings:
+            self.log.warning(w)
         self.subscribe(*self.opts.sources, handler=self._on_pos, maxsize=1000)
         self.subscribe(*(f"tracker.{t}" for t in self.opts.trackers), handler=self._on_trk,
                        maxsize=1000)
         self.set_state(State.WAITING, "no position yet")
+
+    def check_vehicles(self) -> list[str]:
+        """Warn when a tracker would be aimed using the *other* stage's positions.
+
+        Mixing them is the classic two-stage mistake: after separation the
+        booster's GPS would drag the sustainer tracker away from the sustainer.
+        """
+        app = self.ctx.app
+        if app is None:
+            return []
+        from fnmatch import fnmatchcase
+
+        flying = {"sustainer", "booster"}
+        warnings = []
+        for t in self.opts.trackers:
+            trk = app.plugins.get(t)
+            if trk is None:
+                warnings.append(f"tracker {t!r} is not configured")
+                continue
+            tv = trk.vehicle
+            if self.vehicle in flying and tv in flying and tv != self.vehicle:
+                warnings.append(f"{self.name} is for the {self.vehicle} but drives tracker "
+                                f"{t!r} assigned to the {tv}")
+            for name, p in app.plugins.items():
+                if p.publishes_positions and p.vehicle in flying and tv in flying \
+                        and p.vehicle != tv and any(
+                        fnmatchcase(f"position.{name}", pat) for pat in self.opts.sources):
+                    warnings.append(f"tracker {t!r} ({tv}) would follow position.{name} "
+                                    f"from the {p.vehicle}")
+        return warnings
 
     def _on_pos(self, msgs: list[Message]) -> None:
         for m in msgs:
@@ -257,4 +290,5 @@ class AutoAim(Plugin):
             self.publish("autoaim", {"source": fix.topic, "target": target,
                                      "solutions": solutions})
             self.mark_data()
-            self.set_state(State.OK, f"following {fix.topic}")
+            warn = "  ⚠ VEHICLE MISMATCH (see log)" if self.vehicle_warnings else ""
+            self.set_state(State.OK, f"following {fix.topic}{warn}")

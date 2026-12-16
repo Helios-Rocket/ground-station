@@ -22,7 +22,7 @@ own settings.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -44,12 +44,19 @@ class StationConfig(BaseModel):
     log_level: str = "INFO"
 
 
+#: Which flight vehicle a plugin belongs to. ``ground`` = ground-side equipment
+#: (recorders, overlay, OBS). Trackers are assigned to the vehicle they follow.
+Vehicle = Literal["sustainer", "booster", "ground"]
+VEHICLES: tuple[str, ...] = ("sustainer", "booster", "ground")
+
+
 class PluginConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     name: str
     type: str
     enabled: bool = True
+    vehicle: Vehicle | None = None
 
     @field_validator("name")
     @classmethod

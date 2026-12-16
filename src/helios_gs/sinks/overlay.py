@@ -53,20 +53,23 @@ const q=new URLSearchParams(location.search);
   const i=document.createElement('img');i.src='/video/'+n+'.mjpg';
   document.getElementById('videos').appendChild(i);});
 const fmt=(v,d=1)=>v==null?'—':(+v).toFixed(d);
+let VEH={};
+const lbl=s=>{const v=VEH[s.split('.')[0]];return (v&&v!=='ground'?v.toUpperCase()+' ':'')+s;};
 function render(s){
+  VEH=s.vehicles||{};
   const r=[];
   for(const [src,p] of Object.entries(s.position||{})){
     if(src.endsWith('.gs'))continue;
-    r.push([src+' alt',fmt(p.alt_m,0)+' m']);
-    r.push([src+' pos',fmt(p.lat,5)+', '+fmt(p.lon,5)]);
+    r.push([lbl(src)+' alt',fmt(p.alt_m,0)+' m']);
+    r.push([lbl(src)+' pos',fmt(p.lat,5)+', '+fmt(p.lon,5)]);
   }
   for(const [src,t] of Object.entries(s.telemetry||{})){
-    if(t.height_m!=null)r.push([src+' height',fmt(t.height_m,0)+' m']);
-    if(t.speed_mps!=null)r.push([src+' speed',fmt(t.speed_mps,1)+' m/s']);
-    if(t.state)r.push([src+' state',t.state]);
+    if(t.height_m!=null)r.push([lbl(src)+' height',fmt(t.height_m,0)+' m']);
+    if(t.speed_mps!=null)r.push([lbl(src)+' speed',fmt(t.speed_mps,1)+' m/s']);
+    if(t.state)r.push([lbl(src)+' state',t.state]);
   }
   for(const [n,t] of Object.entries(s.tracker||{}))
-    r.push([n,'az '+fmt(t.az)+'°  el '+fmt(t.el)+'°  '+(t.mode||'')]);
+    r.push([lbl(n),'az '+fmt(t.az)+'°  el '+fmt(t.el)+'°  '+(t.mode||'')]);
   document.getElementById('rows').innerHTML=r.map(([k,v])=>
     `<div class="row"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('');
   document.getElementById('age').textContent=new Date(s.t*1000).toLocaleTimeString();
@@ -118,6 +121,8 @@ class OverlayServer(Plugin):
         with self._lock:
             snap = {k: dict(v) for k, v in self.latest.items()}
         snap["t"] = time.time()
+        app = self.ctx.app
+        snap["vehicles"] = app.vehicles() if app else {}
         return json.dumps(snap, default=_json_default)
 
     # -------------------------------------------------------------------- server

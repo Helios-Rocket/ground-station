@@ -1,6 +1,13 @@
-# Fully simulated ground station: runs with no hardware attached.
+# Fully simulated TWO-STAGE ground station: runs with no hardware attached.
 #   uv run helios-gs config/sim.yaml
 # Every sim:// port emits the real wire protocol of the device it replaces.
+# `?stage=` picks which simulated stage a device rides on: both fly together
+# until separation (~3 s after liftoff), then the booster coasts to ~1.3 km and
+# the sustainer ignites and climbs to ~5 km.
+#
+# Every plugin has `vehicle: sustainer | booster | ground`. It is shown in the UI,
+# overlay and Health tab, recorded in the session manifest.json, and checked by
+# auto-aim (a tracker must only follow its own stage).
 station:
   name: Helios GS (SIMULATION)
   recording_dir: recordings
@@ -8,57 +15,76 @@ station:
 ui: qt
 
 plugins:
-  # ---- recording (always first in spirit; started before sources automatically)
-  - {name: raw, type: raw_recorder}
-  - {name: rec, type: jsonl_recorder}
+  # ======================================================================= GROUND
+  - {name: raw, type: raw_recorder, vehicle: ground}
+  - {name: rec, type: jsonl_recorder, vehicle: ground}
 
-  # ---- sustainer
-  - name: fw_nose            # Featherweight GPS tracker ground station
+  # ==================================================================== SUSTAINER
+  - name: sustainer_fw             # nosecone: Featherweight GPS tracker
+    vehicle: sustainer
     type: featherweight
-    port: sim://featherweight?rate=2&id=nose
-  - name: winter             # WINTER packets: diversity receiver USB port 1 (APro)
+    port: sim://featherweight?rate=2&id=sustainer&stage=sustainer
+  - name: sustainer_winter         # nosecone: WINTER packets (diversity rx USB port 1, APro)
+    vehicle: sustainer
     type: apro
-    port: sim://apro?rate=20
+    port: sim://apro?rate=20&stage=sustainer
     publish_frames: false
-  - name: winter_div         # diversity receiver USB port 2: link quality + radio select
+  - name: sustainer_winter_div     # nosecone: diversity rx USB port 2 (link quality, radio select)
+    vehicle: sustainer
     type: e32_diversity
     port: sim://e32div?loss_a=0.03&loss_b=0.12
-  - name: telemini           # TeleMini via TeleBT
+  - name: sustainer_telemini       # main bay: Altus TeleMini via TeleBT #1
+    vehicle: sustainer
     type: altos
-    port: sim://telebt?model=mini&rate=5
-  - name: eos_cam1
+    port: sim://telebt?model=mini&rate=5&serial=2121&stage=sustainer
+  - name: sustainer_eos_cam1       # main bay: Eos digital video
+    vehicle: sustainer
     type: video
     device: sim
     width: 640
     height: 360
     fps: 30
 
-  # ---- booster
-  - name: telemega
+  # ====================================================================== BOOSTER
+  - name: booster_telemega         # main bay: Altus TeleMega via TeleBT #2
+    vehicle: booster
     type: altos
-    port: sim://telebt?model=mega&rate=10
-  - name: booster_cam
+    port: sim://telebt?model=mega&rate=10&serial=4242&stage=booster
+  - name: booster_cam              # main bay: analog video via capture card
+    vehicle: booster
     type: video
     device: sim
     width: 640
     height: 360
     fps: 30
 
-  # ---- trackers
-  - name: tracker_a
+  # ===================================================================== TRACKERS
+  # One tracker per stage, each driven by its own auto-aim that only listens to
+  # that stage's positions.
+  - name: tracker_sustainer
+    vehicle: sustainer
     type: tracker
     port: sim://tracker?slew=40
     start_mode: auto
-  - name: tracker_b
+  - name: tracker_booster
+    vehicle: booster
     type: tracker
     port: sim://tracker?slew=40
-  - name: autoaim
+    start_mode: auto
+  - name: aim_sustainer
+    vehicle: sustainer
     type: autoaim
-    trackers: [tracker_a, tracker_b]
-    sources: [position.fw_nose, position.telemega, position.winter]
+    trackers: [tracker_sustainer]
+    sources: [position.sustainer_fw, position.sustainer_winter, position.sustainer_telemini]
+  - name: aim_booster
+    vehicle: booster
+    type: autoaim
+    trackers: [tracker_booster]
+    sources: [position.booster_telemega]
 
-  # ---- livestream
-  - {name: overlay, type: overlay, port: 8765}
+  # =================================================================== LIVESTREAM
+  - {name: overlay, type: overlay, port: 8765, vehicle: ground}
   - name: obs
+    vehicle: ground
     type: obs
-    videos: [eos_cam1, booster_cam]
+    videos: [sustainer_eos_cam1, booster_cam]

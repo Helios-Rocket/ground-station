@@ -41,16 +41,19 @@ def test_all_panels_render_live_data(qtbot, window):
         win.tabs.setCurrentIndex(i)
         pump(qtbot, 0.6)
     tel = win.panels[0]
-    assert "position.fw_nose" in tel.items and "telemetry.telemega" in tel.items
+    assert "position.sustainer_fw" in tel.items and "telemetry.booster_telemega" in tel.items
     assert tel.series  # plots have data
     trk = win.panels[1]
-    assert set(trk.widgets) == {"tracker_a", "tracker_b"}
+    assert set(trk.widgets) == {"tracker_sustainer", "tracker_booster"}
+    assert "tracks SUSTAINER" in trk.widgets["tracker_sustainer"].title()
+    assert "tracks BOOSTER" in trk.widgets["tracker_booster"].title()
+    assert any("SUSTAINER" in i.text(0) for i in tel.items.values())
     radios = win.panels[2]
-    assert "selected radio" in radios.widgets["winter_div"].head.text()
+    assert "selected radio" in radios.widgets["sustainer_winter_div"].head.text()
     health = win.health
     assert health.table.rowCount() == len(gs.plugins)
     debug = win.panels[-1]
-    assert "fw_nose" in debug.text.toPlainText()
+    assert "sustainer_fw" in debug.text.toPlainText()
     assert win.tick_cost_ms < 200, win.tick_cost_ms
     win.tabs.setCurrentIndex(0)
     pump(qtbot, 0.5)
@@ -61,7 +64,7 @@ def test_all_panels_render_live_data(qtbot, window):
 
 def test_tracker_buttons_send_commands(qtbot, window):
     win, gs = window
-    w = win.panels[1].widgets["tracker_b"]
+    w = win.panels[1].widgets["tracker_booster"]
     from PySide6.QtWidgets import QPushButton
 
     enable = next(b for b in w.findChildren(QPushButton) if b.text() == "Enable")
@@ -70,8 +73,10 @@ def test_tracker_buttons_send_commands(qtbot, window):
     w.el_in.setValue(33.0)
     point = next(b for b in w.findChildren(QPushButton) if b.text() == "Point")
     point.click()
-    p = gs.plugin("tracker_b")
+    p = gs.plugin("tracker_booster")
     qtbot.waitUntil(lambda: p.state["target"] == [123.0, 33.0], timeout=3000)
+    # Manual point overrides auto; the button must reflect that before we re-enable auto.
+    qtbot.waitUntil(lambda: p.state["mode"] == "manual" and not w.mode.isChecked(), timeout=3000)
     w.mode.click()  # -> auto
     qtbot.waitUntil(lambda: p.state["mode"] == "auto", timeout=3000)
 
@@ -79,11 +84,11 @@ def test_tracker_buttons_send_commands(qtbot, window):
 def test_debug_raw_send(qtbot, window):
     win, gs = window
     debug = win.panels[-1]
-    debug.target.setCurrentText("fw_nose")
+    debug.target.setCurrentText("sustainer_fw")
     debug.cmd.setText("?DT4")
     debug.eol.setCurrentText("\\r\\n")
     debug._send()
-    p = gs.plugin("fw_nose")
+    p = gs.plugin("sustainer_fw")
     qtbot.waitUntil(lambda: b"?DT4\r\n" in bytes(p._ser.written), timeout=3000)
 
 

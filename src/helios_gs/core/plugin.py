@@ -51,6 +51,7 @@ class PluginStatus:
 
     name: str
     type: str
+    vehicle: str | None = None
     state: State = State.STOPPED
     detail: str = ""
     counters: dict[str, float] = field(default_factory=dict)
@@ -135,17 +136,23 @@ class Plugin:
     Options: ClassVar[type[BaseModel]] = NoOptions
     #: Topics this plugin publishes, for documentation and the UI.
     publishes: ClassVar[tuple[str, ...]] = ()
+    #: True if this plugin publishes ``position.<name>`` (GPS fixes). Auto-aim
+    #: uses it to check that trackers only follow their own stage.
+    publishes_positions: ClassVar[bool] = False
     #: Shutdown ordering: lower stops first. Sinks (recorders) use 100 so they
     #: drain everything producers published before stopping.
     stop_order: ClassVar[int] = 0
 
-    def __init__(self, name: str, ctx: PluginContext, options: dict[str, Any] | None = None):
+    def __init__(self, name: str, ctx: PluginContext, options: dict[str, Any] | None = None,
+                 vehicle: str | None = None):
         self.name = name
+        #: "sustainer", "booster", "ground" or None (from the config's ``vehicle:``).
+        self.vehicle = vehicle
         self.ctx = ctx
         self.bus = ctx.bus
         self.opts = self.Options(**(options or {}))
         self.log = logging.getLogger(f"helios.{name}")
-        self.status = PluginStatus(name=name, type=self.type_name)
+        self.status = PluginStatus(name=name, type=self.type_name, vehicle=vehicle)
         self._stop_evt = threading.Event()
         self._threads: list[threading.Thread] = []
         self._workers: list[SubscriptionWorker] = []

@@ -4,6 +4,9 @@ Each emits the *real wire format* of the hardware it stands in for, so the
 same plugin code path (framing, parsing, CRC checks, recording) is exercised
 as on launch day.
 
+Every flight-data device accepts ``stage=sustainer|booster`` (default sustainer):
+both stages fly together until separation, then diverge (see ``sim/flight.py``).
+
 =====================  ===========================================================
 ``sim://featherweight`` GPS_STAT (+ RX_NOMTK, GS fix) lines. ``rate`` (Hz, 1),
                         ``id``, ``corrupt`` (fraction of lines with a bit flip).
@@ -47,7 +50,8 @@ class _PeriodicSim(FakeSerial):
         self.rate = float(params.get("rate", default_rate))
         self.corrupt = float(params.get("corrupt", 0.0))
         self.rng = random.Random(params.get("seed", 1))
-        self.profile: FlightProfile = shared_profile()
+        #: Which stage this simulated device rides on: ``?stage=sustainer|booster``.
+        self.profile: FlightProfile = shared_profile(params.get("stage", "sustainer"))
         self._thr = threading.Thread(target=self._loop, name=f"sim-{type(self).__name__}",
                                      daemon=True)
         self._thr.start()

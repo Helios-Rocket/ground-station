@@ -52,6 +52,16 @@ class StationAPI:
         return [n for n, p in self._gs.plugins.items()
                 if type_name is None or p.type_name == type_name]
 
+    def vehicle(self, name: str) -> str | None:
+        """``"sustainer"``, ``"booster"``, ``"ground"`` or ``None`` for a plugin (or ``name.sub``)."""
+        p = self._gs.plugins.get(name.split(".", 1)[0])
+        return p.vehicle if p else None
+
+    def label(self, name: str) -> str:
+        """Display name with its vehicle, e.g. ``"SUSTAINER · fw_nose"``."""
+        v = self.vehicle(name)
+        return f"{v.upper()} · {name}" if v and v != "ground" else name
+
     def plugin_types(self) -> dict[str, str]:
         return {n: p.type_name for n, p in self._gs.plugins.items()}
 

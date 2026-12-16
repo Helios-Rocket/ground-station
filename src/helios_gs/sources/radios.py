@@ -30,6 +30,8 @@ class FeatherweightSource(SerialSource):
     Commands: ``raw`` (text), ``set_state`` (state:int), ``set_freq`` (hz:int), ``info``.
     """
 
+    publishes_positions = True
+
     Options = FeatherweightOptions
 
     def on_connect(self) -> None:
@@ -79,6 +81,8 @@ class AltosSource(SerialSource):
     On connect sends ``stop_command``, optional frequency, then
     ``monitor_command``. Commands: ``raw``, ``set_freq`` (khz:int).
     """
+
+    publishes_positions = True
 
     Options = AltosOptions
 
@@ -134,6 +138,8 @@ class AProSource(SerialSource):
 
     Commands: ``raw`` (bytes/str), ``send`` (type:int, payload_hex:str).
     """
+
+    publishes_positions = True
 
     def make_framer(self) -> Any:
         self._framer = _AProFramerAdapter()
