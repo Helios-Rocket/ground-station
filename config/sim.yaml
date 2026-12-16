@@ -16,10 +16,13 @@ plugins:
   - name: fw_nose            # Featherweight GPS tracker ground station
     type: featherweight
     port: sim://featherweight?rate=2&id=nose
-  - name: winter             # WINTER via diversity receiver MCU (APro)
+  - name: winter             # WINTER packets: diversity receiver USB port 1 (APro)
     type: apro
     port: sim://apro?rate=20
     publish_frames: false
+  - name: winter_div         # diversity receiver USB port 2: link quality + radio select
+    type: e32_diversity
+    port: sim://e32div?loss_a=0.03&loss_b=0.12
   - name: telemini           # TeleMini via TeleBT
     type: altos
     port: sim://telebt?model=mini&rate=5

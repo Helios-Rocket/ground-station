@@ -23,6 +23,7 @@ from .panels import (
     DebugPanel,
     HealthPanel,
     Panel,
+    RadiosPanel,
     StreamPanel,
     TelemetryPanel,
     TrackerPanel,
@@ -30,7 +31,7 @@ from .panels import (
 )
 
 #: Panels shown as tabs, in order. Add your own Panel subclass here.
-PANELS: list[type[Panel]] = [TelemetryPanel, TrackerPanel, VideoPanel, StreamPanel,
+PANELS: list[type[Panel]] = [TelemetryPanel, TrackerPanel, RadiosPanel, VideoPanel, StreamPanel,
                              HealthPanel, DebugPanel]
 TICK_MS = 50
 

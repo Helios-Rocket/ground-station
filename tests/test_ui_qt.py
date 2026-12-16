@@ -45,6 +45,8 @@ def test_all_panels_render_live_data(qtbot, window):
     assert tel.series  # plots have data
     trk = win.panels[1]
     assert set(trk.widgets) == {"tracker_a", "tracker_b"}
+    radios = win.panels[2]
+    assert "selected radio" in radios.widgets["winter_div"].head.text()
     health = win.health
     assert health.table.rowCount() == len(gs.plugins)
     debug = win.panels[-1]

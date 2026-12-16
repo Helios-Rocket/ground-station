@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..core.plugin import register_plugin
+from ..core.plugin import State, register_plugin
 from ..protocols import altos, apro
+from ..protocols import e32_diversity as div
 from ..protocols import featherweight as fw
 from .serial_base import SerialOptions, SerialSource
 
@@ -159,5 +160,85 @@ class AProSource(SerialSource):
     def handle_command(self, cmd: dict[str, Any]) -> None:
         if cmd.get("cmd") == "send":
             self.write(apro.encode_frame(int(cmd["type"]), bytes.fromhex(cmd.get("payload_hex", ""))))
+        else:
+            super().handle_command(cmd)
+
+
+# ------------------------------------------------------------- E32 diversity rx
+class DiversityOptions(SerialOptions):
+    #: Line ending the Teensy expects after a command.
+    eol: str = "\n"
+    #: Optional selection mode sent on connect: "auto", "select_a", "select_b".
+    start_mode: str | None = None
+    #: Ask for the configuration report (CFG) on connect.
+    request_config: bool = True
+    #: Below this link quality (%) on the selected radio, health shows WAITING.
+    min_quality_pct: float = 50.0
+    stale_after_s: float = 3.0
+
+
+@register_plugin("e32_diversity")
+class E32DiversityControl(SerialSource):
+    """Teensy dual-E32 diversity receiver, control port: link quality + radio selection.
+
+    Connect this to USB serial port #2 of the Teensy. Port #1 carries the
+    received packets: configure it as a separate source for the payload
+    protocol (e.g. ``type: apro``).
+
+    Publishes ``telemetry.<name>`` (``type: status`` with ``radio_a``/``radio_b``,
+    or ``type: message``). Commands: ``select_a``, ``select_b``, ``auto``,
+    ``status``, ``reset``, ``config``, ``raw``.
+    """
+
+    Options = DiversityOptions
+
+    def __init__(self, *a: Any, **kw: Any):
+        super().__init__(*a, **kw)
+        self.latest: dict[str, Any] | None = None
+        self.messages: list[str] = []  # recent non-status lines (CFG report, boot banner)
+
+    def on_connect(self) -> None:
+        super().on_connect()
+        if self.opts.start_mode:
+            self.write(div.encode_command(self.opts.start_mode, self.opts.eol))
+        if self.opts.request_config:
+            self.write(div.encode_command("config", self.opts.eol))
+
+    def parse_frame(self, frame: bytes) -> None:
+        pkt = div.parse_line(frame.decode("ascii", "replace"))
+        if pkt is None:
+            return
+        if pkt["type"] == "message":
+            self.messages = (self.messages + [pkt["text"]])[-20:]
+            if pkt["cfg_error"]:
+                self.count("cfg_errors")
+                self.log.warning("diversity receiver: %s", pkt["text"])
+            self.publish("telemetry", pkt)
+            return
+        self.latest = pkt
+        self.emit(pkt)
+
+    def _update_health(self) -> None:
+        super()._update_health()
+        p = self.latest
+        if p is None or self.status.state is not State.OK:
+            return
+        sel = p.get(f"radio_{p['selected'].lower()}", {})
+        q = sel.get("quality_pct")
+        qa = p.get("radio_a", {}).get("quality_pct")
+        qb = p.get("radio_b", {}).get("quality_pct")
+        detail = f"{p['mode']} sel={p['selected']}  A {qa}%  B {qb}%"
+        cfg_bad = [r for r in ("a", "b") if p.get(f"radio_{r}", {}).get("cfg_error")]
+        if cfg_bad:
+            self.set_state(State.ERROR, detail + f"  CONFIG FAILED: {','.join(cfg_bad).upper()}")
+        elif q is not None and q < self.opts.min_quality_pct:
+            self.set_state(State.WAITING, detail + "  (low link quality)")
+        else:
+            self.set_state(State.OK, detail)
+
+    def handle_command(self, cmd: dict[str, Any]) -> None:
+        c = cmd.get("cmd")
+        if c in div.COMMANDS:
+            self.write(div.encode_command(c, self.opts.eol))
         else:
             super().handle_command(cmd)

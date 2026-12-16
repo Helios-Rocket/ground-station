@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QSplitter,
     QTableWidget,
@@ -273,6 +274,95 @@ class TrackerPanel(Panel):
         if aim:
             for n, w in self.widgets.items():
                 w.update_solution(aim["solutions"].get(n), aim["source"])
+
+
+# ------------------------------------------------------------- diversity radios
+class DiversityWidget(QGroupBox):
+    """One Teensy dual-E32 diversity receiver: link quality per radio + selection."""
+
+    def __init__(self, api: StationAPI, name: str):
+        super().__init__(f"{name}  (E32 diversity receiver)")
+        self.api, self.name = api, name
+        big = QFont()
+        big.setPointSize(16)
+        big.setBold(True)
+        self.head = QLabel("waiting for status…")
+        self.head.setFont(big)
+        grid = QGridLayout()
+        self.bars: dict[str, QProgressBar] = {}
+        self.stats: dict[str, QLabel] = {}
+        for i, r in enumerate(("A", "B")):
+            bar = QProgressBar(maximum=1000, textVisible=True)
+            bar.setFormat(f"Radio {r}: —")
+            self.bars[r], self.stats[r] = bar, QLabel("")
+            grid.addWidget(bar, i, 0)
+            grid.addWidget(self.stats[r], i, 1)
+        btns = QHBoxLayout()
+        for label, cmd in (("Force A", "select_a"), ("Force B", "select_b"), ("AUTO", "auto"),
+                           ("Status", "status"), ("Reset stats", "reset"), ("Show CFG", "config")):
+            b = QPushButton(label)
+            b.clicked.connect(lambda _=False, c=cmd: self._send(c))
+            btns.addWidget(b)
+        self.msgs = QLabel("")
+        self.msgs.setWordWrap(True)
+        self.msgs.setFont(MONO)
+        lay = QVBoxLayout(self)
+        lay.addWidget(self.head)
+        lay.addLayout(grid)
+        lay.addLayout(btns)
+        lay.addWidget(self.msgs)
+
+    def _send(self, cmd: str) -> None:
+        try:
+            self.api.send(self.name, cmd)
+        except Exception as e:  # noqa: BLE001
+            self.msgs.setText(f"error: {e}")
+
+    def update_status(self, p: dict[str, Any]) -> None:
+        self.head.setText(f"mode {p['mode']}   selected radio {p['selected']}")
+        for r, bar in self.bars.items():
+            d = p.get(f"radio_{r.lower()}") or {}
+            q = d.get("quality_pct")
+            sel = " ◀ selected" if p["selected"] == r else ""
+            bad = "  CONFIG FAILED" if d.get("cfg_error") else ""
+            bar.setValue(int((q or 0) * 10))
+            bar.setFormat(f"Radio {r}: {q if q is not None else '—'}%{sel}{bad}")
+            color = "#c62828" if bad or (q or 0) < 50 else "#b7950b" if q < 90 else "#2e7d32"
+            bar.setStyleSheet(f"QProgressBar::chunk{{background:{color}}}")
+            self.stats[r].setText(f"rx {d.get('rx', '—')}  miss {d.get('miss', '—')}  "
+                                  f"last {d.get('last', '—')}")
+
+    def add_message(self, text: str) -> None:
+        lines = (self.msgs.text().splitlines() + [text])[-6:]
+        self.msgs.setText("\n".join(lines))
+
+
+class RadiosPanel(Panel):
+    title = "Radios"
+
+    def __init__(self, api: StationAPI):
+        super().__init__(api)
+        names = api.plugin_names("e32_diversity")
+        self.sub = api.subscribe(*(f"telemetry.{n}" for n in names)) if names else None
+        lay = QVBoxLayout(self)
+        self.widgets = {n: DiversityWidget(api, n) for n in names}
+        for w in self.widgets.values():
+            lay.addWidget(w)
+        if not names:
+            lay.addWidget(QLabel("No diversity receivers configured."))
+        lay.addStretch()
+
+    def tick(self, visible: bool) -> None:
+        if self.sub is None:
+            return
+        for m in self.sub.drain():
+            w = self.widgets.get(m.topic.split(".", 1)[1])
+            if w is None:
+                continue
+            if m.data.get("type") == "status":
+                w.update_status(m.data)
+            elif m.data.get("type") == "message":
+                w.add_message(m.data["text"])
 
 
 # ------------------------------------------------------------------------ video

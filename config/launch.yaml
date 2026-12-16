@@ -31,10 +31,19 @@ plugins:
     baudrate: 115200
     # flight_state: 8                # 8 = monitor without acks (see protocols doc)
 
-  - name: winter                     # WINTER via diversity receiver MCU (APro)
+  # WINTER via the Teensy 3.2 dual-E32 diversity receiver ("Dual Serial" USB type).
+  # It shows up as TWO ports: #1 = received packets, #2 = status/control.
+  #   macOS: two /dev/cu.usbmodem* (usually ...1 and ...3)   Linux: /dev/ttyACM0 + /dev/ttyACM1
+  #   Windows: two COM ports. Tell them apart in the Debug tab: port 2 prints "ms=... mode=..."
+  - name: winter                     # diversity receiver port #1: packets (APro)
     type: apro
-    port: COM_TBD                    # TODO: set once the MCU enumerates
+    port: COM_TBD                    # TODO
     publish_frames: false            # high rate binary; keep the debug console usable
+  - name: winter_div                 # diversity receiver port #2: link quality + radio select
+    type: e32_diversity
+    port: COM_TBD                    # TODO
+    start_mode: auto                 # auto | select_a | select_b | omit to leave as-is
+    min_quality_pct: 50              # below this on the selected radio -> NO-GO
 
   - name: eos_link                   # Eos basic telemetry & control (OTA protocol TBD)
     type: serial_lines               # raw capture until the protocol exists

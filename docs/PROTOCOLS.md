@@ -67,6 +67,57 @@ The framer resynchronises on garbage and on split or corrupt frames (tested byte
 lat, lon, state`. **When the real spec exists**, update `DECODERS` and, if the framing differs,
 `AProFramer`.
 
+## Teensy dual-E32 diversity receiver (WINTER link): ⚠️
+
+Code: [protocols/e32_diversity.py](../src/helios_gs/protocols/e32_diversity.py), plugin
+`e32_diversity`. Hardware: a Teensy 3.2 with two Ebyte E32 LoRa modules (E32-900T20D and
+E32-915T20D), in Teensyduino **Dual Serial** USB mode, so it appears as **two serial ports**:
+
+| Port | Content | Plugin |
+|---|---|---|
+| #1 data | Over-the-air packets. The selected radio's copy goes out immediately; the other radio's copy goes out after a 40 ms window if the selected one missed it. | payload protocol, e.g. `apro` |
+| #2 control | Status about twice a second, plus text commands | `e32_diversity` |
+
+Status line (as described for the firmware):
+
+```
+ms=12345 mode=AUTO sel=A | A q=98.5% rx=120 miss=2 last=350ms | B q=91.0% rx=114 miss=8 last=350ms
+```
+
+`q` is **link quality**, not RSSI: E32 modules can't report RSSI over UART, so it's the running
+percentage of packets that radio caught out of all packets either radio heard. `(cfg!)` after a
+radio means its startup configuration read-back failed, which the Health tab shows as ERROR.
+In AUTO mode the receiver switches when the other radio's quality is 10 points better.
+
+| Plugin command | Wire | |
+|---|---|---|
+| `select_a` / `select_b` | `A` / `B` | force a radio |
+| `auto` | `AUTO` | automatic selection |
+| `status` | `?` | immediate status line |
+| `reset` | `RESET` | clear statistics |
+| `config` | `CFG` | re-print the startup configuration result (sent automatically on connect) |
+
+Any non-status line (boot banner, CFG report) is published as `type: message` and shown in the
+Radios tab.
+
+⚠️ This was implemented from a *description* of the firmware's output, not the source:
+1. The `mode=` value when a radio is forced is unknown (the simulator uses `MANUAL`). The parser
+   accepts any value.
+2. The exact CFG report text is unknown and isn't parsed, only displayed. Lines containing
+   `cfg!` or `FAIL` raise the `cfg_errors` counter.
+3. The command line ending is assumed to be `\n` (option `eol`).
+
+**Constraints this link puts on the payload protocol (APro):**
+- The E32 sends at most **58 bytes** per transmission, so keep each APro frame ≤ 58 bytes. The
+  placeholder telemetry frame is 32 bytes.
+- The firmware splits packets on 3 ms of UART silence, and USB serial doesn't preserve packet
+  boundaries. The payload must be **self-framing** (sync + length + CRC, as APro is). Leave
+  more than 5 ms between packets on the transmitter.
+- The E32 checks packets internally, so APro's CRC mostly protects against UART/USB glitches
+  and packet merging.
+- Both radios and the transmitter must match: the same actual frequency (channel numbers differ
+  between the 900T20D and 915T20D), address, air data rate and FEC setting.
+
 ## Antenna tracker: 🚧
 
 Code: [protocols/tracker.py](../src/helios_gs/protocols/tracker.py). The placeholder is a
@@ -91,6 +142,8 @@ command.
 
 1. Tracker wire protocol, feedback rate, soft limits, and what "Reset" does.
 2. APro framing and message set (WINTER and Eos), plus the Eos OTA telemetry/control protocol.
+   Diversity receiver: forced-mode `mode=` text, CFG report format, command line ending; and
+   put the Teensy sketch (`E32_Diversity_Receiver.ino`) in this repo so it's versioned with the parser.
 3. Which USB-serial chip each device uses (for stable `hwgrep://` names), and which TeleBT
    listens to which vehicle.
 4. Radio frequencies per vehicle (TeleMini, TeleMega, Featherweight).
