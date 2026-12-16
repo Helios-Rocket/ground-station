@@ -1,0 +1,254 @@
+"""Antenna tracker control: device plugin + auto-aim service.
+
+``tracker`` (one per physical tracker, e.g. ``tracker_a`` / ``tracker_b``)
+    Owns the serial link, encodes commands with a swappable
+    :class:`~helios_gs.protocols.tracker.TrackerCodec`, decodes feedback, and
+    publishes ``tracker.<name>`` state::
+
+        {"az", "el", "device_state", "mode": "manual"|"auto", "target": [az, el],
+         "location": {"lat", "lon", "alt_m"} | None, "last_ack", "last_error", "connected"}
+
+    Commands (``cmd.<name>``): ``enable``, ``disable``, ``home``, ``reset``,
+    ``status``, ``point`` (az, el[, auto]), ``set_mode`` (mode),
+    ``set_location`` (lat, lon, alt_m), ``raw`` (text).
+
+    **Manual override:** a ``point`` *without* ``auto: true`` switches the
+    tracker to manual mode, so auto-aim can never fight an operator. Auto
+    points are ignored unless the tracker is in ``auto`` mode.
+
+``autoaim``
+    Subscribes to ``position.*`` topics, picks the freshest fix, converts it to
+    azimuth/elevation from each tracker's location (WGS84 via pymap3d), and
+    sends rate-limited ``point`` commands to trackers in ``auto`` mode.
+"""
+
+from __future__ import annotations
+
+import importlib
+import time
+from typing import Any
+
+import pymap3d
+from pydantic import BaseModel
+
+from ..core.config import GeoPoint
+from ..core.messages import Message
+from ..core.plugin import Plugin, State, register_plugin
+from ..protocols.tracker import TrackerCodec, clamp_el, normalize_az
+from ..sources.serial_base import SerialOptions, SerialSource
+
+
+def load_codec(spec: str) -> TrackerCodec:
+    if spec in ("", "default", "placeholder"):
+        return TrackerCodec()
+    mod, _, cls = spec.partition(":")
+    return getattr(importlib.import_module(mod), cls)()
+
+
+class TrackerOptions(SerialOptions):
+    codec: str = "default"
+    #: Fixed tracker location. Falls back to ``station.location`` if omitted.
+    location: GeoPoint | None = None
+    #: Optionally take the location from a GPS topic (e.g. ``position.fw.gs``).
+    location_topic: str | None = None
+    #: Added to computed azimuth (mechanical alignment correction), degrees.
+    az_offset: float = 0.0
+    el_min: float = 0.0
+    el_max: float = 90.0
+    start_mode: str = "manual"
+    stale_after_s: float = 2.0
+
+
+@register_plugin("tracker")
+class TrackerDevice(SerialSource):
+    Options = TrackerOptions
+    publishes = ("tracker.<name>", "raw.<name>", "frame.<name>")
+
+    def __init__(self, *a: Any, **kw: Any):
+        super().__init__(*a, **kw)
+        self.codec = load_codec(self.opts.codec)
+        loc = self.opts.location or getattr(self.ctx.station, "location", None)
+        self.state: dict[str, Any] = {
+            "az": None, "el": None, "device_state": "unknown", "mode": self.opts.start_mode,
+            "target": None, "location": loc.model_dump() if loc else None,
+            "last_ack": None, "last_error": None, "connected": False,
+        }
+
+    # ---------------------------------------------------------------- lifecycle
+    def on_start(self) -> None:
+        super().on_start()
+        if self.opts.location_topic:
+            self.subscribe(self.opts.location_topic, handler=self._on_location, maxsize=100)
+        self._publish_state()
+
+    def on_connect(self) -> None:
+        self.state["connected"] = True
+        super().on_connect()
+        self._publish_state()
+
+    def _on_location(self, msgs: list[Message]) -> None:
+        if self.opts.location is not None:
+            return  # a configured location always wins
+        d = msgs[-1].data
+        self.state["location"] = {"lat": d["lat"], "lon": d["lon"], "alt_m": d["alt_m"]}
+        self._publish_state()
+
+    def _publish_state(self) -> None:
+        self.state["connected"] = self.connected.is_set()
+        self.publish("tracker", dict(self.state))
+
+    # ----------------------------------------------------------------- feedback
+    def parse_frame(self, frame: bytes) -> None:
+        d = self.codec.decode(frame.decode("ascii", "replace"))
+        if d is None:
+            return
+        if d["type"] == "pos":
+            self.state["az"], self.state["el"] = d["az"], d["el"]
+            if "state" in d:
+                self.state["device_state"] = d["state"]
+            self.mark_data()
+        elif d["type"] == "ack":
+            self.state["last_ack"] = d["command"]
+        elif d["type"] == "error":
+            self.state["last_error"] = d["text"]
+            self.count("device_errors")
+            self.log.warning("tracker error: %s", d["text"])
+        self._publish_state()
+
+    def _update_health(self) -> None:
+        super()._update_health()
+        if self.status.state is State.OK:
+            s = self.state
+            self.status.detail = f"az {s['az']:.1f} el {s['el']:.1f} [{s['mode']}]"
+
+    # ----------------------------------------------------------------- commands
+    def handle_command(self, cmd: dict[str, Any]) -> None:
+        c = cmd.get("cmd")
+        codec = self.codec
+        if c == "point":
+            auto = bool(cmd.get("auto"))
+            if auto and self.state["mode"] != "auto":
+                self.count("auto_points_ignored")
+                return
+            if not auto:
+                self.state["mode"] = "manual"  # operator override
+            az = normalize_az(float(cmd["az"]) + (self.opts.az_offset if auto else 0.0))
+            el = clamp_el(float(cmd["el"]), self.opts.el_min, self.opts.el_max)
+            self.state["target"] = [round(az, 3), round(el, 3)]
+            self.write(codec.point(az, el))
+            self.count("points_sent")
+        elif c in ("enable", "disable", "home", "reset", "status"):
+            self.write(getattr(codec, c)())
+        elif c == "set_mode":
+            mode = cmd["mode"]
+            if mode not in ("manual", "auto"):
+                raise ValueError(f"bad mode {mode!r}")
+            self.state["mode"] = mode
+            self.log.info("mode -> %s", mode)
+        elif c == "set_location":
+            gp = GeoPoint(lat=cmd["lat"], lon=cmd["lon"], alt_m=cmd.get("alt_m", 0.0))
+            self.state["location"] = gp.model_dump()
+        else:
+            super().handle_command(cmd)
+            return
+        self._publish_state()
+
+
+# ----------------------------------------------------------------------- auto-aim
+def look_angles(target: dict[str, float], site: dict[str, float]) -> tuple[float, float, float]:
+    """Azimuth (deg, from true north), elevation (deg), slant range (m) from site to target."""
+    az, el, rng = pymap3d.geodetic2aer(
+        target["lat"], target["lon"], target["alt_m"], site["lat"], site["lon"], site["alt_m"])
+    return float(az), float(el), float(rng)
+
+
+class AutoAimOptions(BaseModel):
+    #: Tracker plugin names to drive.
+    trackers: list[str]
+    #: Position topics, in priority order (wildcards allowed).
+    sources: list[str] = ["position.*"]
+    rate_hz: float = 5.0
+    #: Don't resend if the command changed by less than this (deg).
+    min_change_deg: float = 0.2
+    #: Ignore fixes older than this.
+    max_age_s: float = 5.0
+    #: Linear extrapolation using reported vertical velocity to compensate latency.
+    lead_s: float = 0.0
+    #: Ignore ``position.*.gs`` (ground station's own GPS) topics.
+    ignore_gs: bool = True
+
+
+@register_plugin("autoaim")
+class AutoAim(Plugin):
+    Options = AutoAimOptions
+    publishes = ("autoaim.<name>",)
+
+    def on_start(self) -> None:
+        self.fixes: dict[str, Message] = {}
+        self.trackers: dict[str, dict[str, Any]] = {}
+        self.last_sent: dict[str, tuple[float, float]] = {}
+        self.subscribe(*self.opts.sources, handler=self._on_pos, maxsize=1000)
+        self.subscribe(*(f"tracker.{t}" for t in self.opts.trackers), handler=self._on_trk,
+                       maxsize=1000)
+        self.set_state(State.WAITING, "no position yet")
+
+    def _on_pos(self, msgs: list[Message]) -> None:
+        for m in msgs:
+            if self.opts.ignore_gs and m.topic.endswith(".gs"):
+                continue
+            self.fixes[m.topic] = m
+
+    def _on_trk(self, msgs: list[Message]) -> None:
+        for m in msgs:
+            self.trackers[m.topic.split(".", 1)[1]] = m.data
+
+    def best_fix(self) -> Message | None:
+        """Freshest fix, preferring earlier entries in ``sources`` on ties within 1 s."""
+        now = time.time()
+        fresh = [m for m in self.fixes.values() if now - m.t_wall <= self.opts.max_age_s]
+        if not fresh:
+            return None
+        newest = max(m.t_wall for m in fresh)
+        from fnmatch import fnmatchcase
+
+        def prio(m: Message) -> int:
+            for i, pat in enumerate(self.opts.sources):
+                if fnmatchcase(m.topic, pat):
+                    return i
+            return len(self.opts.sources)
+
+        candidates = [m for m in fresh if newest - m.t_wall <= 1.0]
+        return min(candidates, key=lambda m: (prio(m), -m.t_wall))
+
+    def run(self) -> None:
+        period = 1.0 / self.opts.rate_hz
+        while not self.sleep(period):
+            fix = self.best_fix()
+            if fix is None:
+                self.set_state(State.WAITING, "no fresh position")
+                continue
+            target = dict(fix.data)
+            if self.opts.lead_s:
+                age = time.time() - fix.t_wall
+                target["alt_m"] += target.get("vvel_mps", 0.0) * (age + self.opts.lead_s)
+            solutions = {}
+            for name in self.opts.trackers:
+                trk = self.trackers.get(name)
+                if not trk or not trk.get("location"):
+                    continue
+                az, el, rng = look_angles(target, trk["location"])
+                solutions[name] = {"az": az, "el": el, "range_m": rng}
+                if trk.get("mode") != "auto":
+                    continue
+                prev = self.last_sent.get(name)
+                if prev and abs((az - prev[0] + 180) % 360 - 180) < self.opts.min_change_deg \
+                        and abs(el - prev[1]) < self.opts.min_change_deg:
+                    continue
+                self.bus.publish(f"cmd.{name}", {"cmd": "point", "az": az, "el": el, "auto": True},
+                                 source=self.name)
+                self.last_sent[name] = (az, el)
+                self.count("points")
+            self.publish("autoaim", {"source": fix.topic, "target": target,
+                                     "solutions": solutions})
+            self.mark_data()
+            self.set_state(State.OK, f"following {fix.topic}")

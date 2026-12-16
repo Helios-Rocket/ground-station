@@ -1,0 +1,116 @@
+"""Tracker device + auto-aim against the simulated tracker and simulated radios."""
+
+import time
+
+import pytest
+
+from helios_gs.services.tracker import look_angles
+from tests.conftest import wait_for
+
+SITE = {"lat": 32.99, "lon": -106.97, "alt_m": 1400.0}
+
+
+def test_look_angles_geometry():
+    az, el, rng = look_angles({"lat": 33.0, "lon": -106.97, "alt_m": 1400.0}, SITE)
+    assert az == pytest.approx(0, abs=0.01) and el == pytest.approx(-0.05, abs=0.05)
+    assert rng == pytest.approx(1109, rel=0.01)
+    az, el, _ = look_angles({**SITE, "alt_m": 4400.0}, SITE)
+    assert el == pytest.approx(90, abs=0.01)
+    az, el, _ = look_angles({"lat": 32.99, "lon": -106.96, "alt_m": 2400.0}, SITE)
+    assert az == pytest.approx(90, abs=0.1) and 40 < el < 50
+    az, _, _ = look_angles({"lat": 32.99, "lon": -106.98, "alt_m": 1400.0}, SITE)
+    assert az == pytest.approx(270, abs=0.1)
+
+
+def _tracker(name="trk", **kw):
+    return {"name": name, "type": "tracker", "port": "sim://tracker?slew=360&rate=50",
+            "location": SITE, **kw}
+
+
+def test_manual_commands_and_feedback(make_station):
+    gs = make_station([_tracker()])
+    st = gs.bus.subscribe("tracker.trk")
+    gs.start()
+    p = gs.plugin("trk")
+    assert p.connected.wait(2)
+    gs.send_command("trk", "point", az=90, el=45)  # not enabled yet -> device error
+    assert wait_for(lambda: p.state["last_error"] == "not enabled")
+    gs.send_command("trk", "enable")
+    gs.send_command("trk", "point", az=90, el=45)
+    assert wait_for(lambda: p.state["az"] is not None and abs(p.state["az"] - 90) < 0.5
+                    and abs(p.state["el"] - 45) < 0.5)
+    gs.send_command("trk", "home")
+    assert wait_for(lambda: abs(p.state["az"]) < 0.5 and abs(p.state["el"]) < 0.5)
+    gs.send_command("trk", "disable")
+    assert wait_for(lambda: p.state["device_state"] == "disabled")
+    assert len(st.drain()) > 5
+
+
+def test_point_is_clamped_and_wrapped(make_station):
+    gs = make_station([_tracker(el_min=5, el_max=85)])
+    gs.start()
+    p = gs.plugin("trk")
+    assert p.connected.wait(2)
+    gs.send_command("trk", "enable")
+    gs.send_command("trk", "point", az=-30, el=120)
+    assert wait_for(lambda: p.state["target"] == [330.0, 85.0])
+    assert b"POINT 330.00 85.00" in bytes(p._ser.written)
+
+
+def test_bad_command_does_not_kill_plugin(make_station):
+    gs = make_station([_tracker()])
+    gs.start()
+    p = gs.plugin("trk")
+    assert p.connected.wait(2)
+    gs.send_command("trk", "set_mode", mode="bogus")
+    gs.send_command("trk", "point", az="abc", el=1)
+    gs.send_command("trk", "point")  # missing args
+    gs.send_command("trk", "enable")
+    assert wait_for(lambda: p.state["last_ack"] == "ENABLE")
+
+
+def test_autoaim_follows_rocket_and_manual_override(make_station):
+    gs = make_station([
+        {"name": "fw", "type": "featherweight", "port": "sim://featherweight?rate=20"},
+        _tracker("ta", start_mode="auto"),
+        _tracker("tb", start_mode="manual"),
+        {"name": "aim", "type": "autoaim", "trackers": ["ta", "tb"], "rate_hz": 20,
+         "sources": ["position.fw"]},
+    ])
+    gs.start()
+    ta, tb = gs.plugin("ta"), gs.plugin("tb")
+    assert ta.connected.wait(2) and tb.connected.wait(2)
+    gs.send_command("ta", "enable")
+    gs.send_command("tb", "enable")
+    # ta should be driven to a positive elevation as the rocket climbs.
+    assert wait_for(lambda: ta.state["target"] is not None and ta.state["el"] is not None
+                    and ta.state["el"] > 1, timeout=8)
+    assert tb.state["target"] is None  # manual tracker was never auto-pointed
+    # Operator override on ta: manual point flips it to manual and sticks.
+    gs.send_command("ta", "point", az=10, el=10)
+    assert wait_for(lambda: ta.state["mode"] == "manual")
+    time.sleep(0.5)  # auto-aim keeps running at 20 Hz meanwhile
+    assert ta.state["target"] == [10.0, 10.0]
+    assert "tb" not in gs.plugin("aim").last_sent
+    # Back to auto: it resumes following.
+    gs.send_command("ta", "set_mode", mode="auto")
+    assert wait_for(lambda: ta.state["target"] != [10.0, 10.0])
+
+
+def test_tracker_ignores_auto_point_in_manual_mode(make_station):
+    gs = make_station([_tracker()])
+    gs.start()
+    p = gs.plugin("trk")
+    assert p.connected.wait(2)
+    gs.bus.publish("cmd.trk", {"cmd": "point", "az": 5, "el": 5, "auto": True})
+    assert wait_for(lambda: p.status.counters.get("auto_points_ignored", 0) == 1)
+    assert p.state["target"] is None
+
+
+def test_tracker_location_from_gps_topic(make_station):
+    gs = make_station([
+        {"name": "fw", "type": "featherweight", "port": "sim://featherweight?rate=20"},
+        {"name": "trk", "type": "tracker", "port": "sim://tracker", "location_topic": "position.fw.gs"},
+    ])
+    gs.start()
+    assert wait_for(lambda: gs.plugin("trk").state["location"] is not None)
