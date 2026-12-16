@@ -38,10 +38,10 @@ High-resolution UVC cameras usually need `fourcc: MJPG` to reach 30 fps.
 
 To preview the overlay in a browser: <http://127.0.0.1:8765/?video=eos_cam1,booster_cam>
 
-## Arranging the window
+## Arranging and customising the window
 
-Every panel (Telemetry, Trackers, Radios, Video, Health / Preflight, Debug, Stream) is a dock,
-so you can have as many on screen at once as you like:
+**Panels.** Every panel (Telemetry, Trackers, Radios, Video, Health / Preflight, Debug, Stream)
+is a dock, so you can have as many on screen at once as you like:
 
 - **Rearrange:** drag a panel by its title bar or tab. Drop it on an edge of another panel to
   split the space, or on the middle of a panel to stack them as tabs.
@@ -49,10 +49,68 @@ so you can have as many on screen at once as you like:
   becomes its own window, so you can move it to a second monitor. Double-click again to dock it.
 - **Close / reopen:** use the × button to close a panel. Reopen it from **View**, or with
   **Ctrl+1 … Ctrl+7** (⌘ on macOS). A closed panel keeps processing data in the background.
-- **View → Layout:** **Dashboard** (default: everything visible), **Tabs** (one panel at a
-  time), **Show all panels**, **Dock all floating panels** and **Save layout now**.
-- The layout is saved automatically when you close the window and restored on the next start.
-  If it gets messed up, choose **View → Layout → Dashboard**.
+
+**Panel options.** Right-click a panel's title bar (or **View → Panel options**) to change it.
+Every panel has options, for example:
+
+| Panel | Options (YAML key) |
+|---|---|
+| Telemetry | show table (`show_table`) / graphs (`show_plots`), default "show last" (`window_s`), `line_width`, smooth lines (`antialias`), `legend`, `grid`, `table_font_pt`, auto-expand (`expand_new`) |
+| Trackers | hide trackers (`hidden`), `columns`, az/el font (`angle_pt`), show buttons (`show_controls`) / auto-aim (`show_aim`) / details (`show_details`) |
+| Radios | `hidden`, `columns`, `show_buttons`, reply lines (`message_lines`), quality colours (`good_pct`, `warn_pct`) |
+| Video | `hidden` cameras, `columns`, display `fps`, `keep_aspect`, `smooth` scaling, `show_titles`, tile size (`min_width`) |
+| Stream | `status_pt`, `show_buttons`, `show_urls` |
+| Health | `refresh_s`, `sort` (vehicle/name/type/state), only problems (`hide_ok`), `hidden_columns`, `banner_pt`, `show_banner`, `show_bus` |
+| Debug | lines kept (`max_lines`), `max_lines_per_tick`, `timestamps`, `wrap`, `font_pt`, command bar (`show_send`) |
+
+**Restore Defaults** in the dialog goes back to the defaults. These are the built-in defaults,
+plus any overrides in your config (see below). **View → Larger / Smaller text** (Ctrl+= /
+Ctrl+-, Ctrl+0 to reset) scales the whole window.
+
+**Graphs** (Telemetry panel toolbar):
+
+- **Reset plots** clears the plotted history and restarts the time axis at 0. Use it just before
+  launch after a long wait on the pad. Recordings are not affected.
+- **Show last** shows only the most recent 10 s … 30 min of data. **all** shows everything.
+- **Graphs** lets you choose what each graph shows. You can put any numeric field from any
+  source on any graph, and add, rename or remove graphs. You can also right-click a field in the
+  value table → **Plot … on**. A newly added field is plotted from the moment you add it.
+- History per field is capped by `ui_settings.plot_points`: 100 000 points is about 17 min at
+  100 Hz.
+
+**Setups.** The **Setups** menu saves and loads complete setups: the arrangement (including
+popped-out windows), every panel's options, the graphs and the text size.
+
+- *Built-in layouts* only change the arrangement:
+  - **Dashboard** (the default)
+  - **Flight** (big plots)
+  - **Preflight** (health, radios, trackers, debug)
+  - **Tabs**
+- **Save current setup as…** (Ctrl+Shift+S) adds it under *My setups*, stored on this computer.
+  Click a setup's name to switch to it.
+- **Export current setup to file…** / **Import setup from file…** move setups between computers.
+  Any setup file you put in `config/setups/` (the `setups_dir` setting) appears under *Shared*
+  for everyone who uses the repo.
+- **Reset everything to defaults** returns all options and the arrangement to the defaults.
+- Your current arrangement is also saved automatically on exit and restored on the next start.
+
+**Defaults in the config.** Set any panel option under `ui_settings.panels`, keyed by the
+panel's title (or class name) and using the YAML keys from the table above. Options you change
+in the UI, or load from a setup, take precedence over these.
+
+```yaml
+ui_settings:
+  panels:
+    Video: {columns: 3, fps: 10}
+    Health / Preflight: {hide_ok: true, sort: state}
+    Debug: {timestamps: false, max_lines: 20000}
+    Telemetry: {window_s: 120, line_width: 3}
+    Trackers: {angle_pt: 32}
+  default_setup: Launch day   # used on a fresh computer (no saved layout yet)
+  setups_dir: config/setups
+```
+
+An unknown key or a bad value is logged and ignored, so a typo never stops the station.
 
 ## Launch-day checklist
 
@@ -97,7 +155,7 @@ Top-level config blocks:
 ui_settings:          # rendering only: never affects receiving or recording
   tick_hz: 30         # how often the UI refreshes
   plot_hz: 30         # plot redraw rate
-  plot_points: 20000  # history per plot series (200 s at 100 Hz)
+  plot_points: 100000 # history per plot series (~17 min at 100 Hz)
 
 sim:                  # only affects sim:// ports
   rate_hz: 100        # every simulated flight radio; or `--sim-rate HZ` on the command line

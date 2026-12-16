@@ -18,7 +18,12 @@ ui: qt
 ui_settings:
   tick_hz: 30          # UI refresh
   plot_hz: 30          # plot redraw rate
-  plot_points: 20000   # history per plot series
+  plot_points: 100000  # history per plot series (~17 min at 100 Hz)
+  # Default panel options (see docs/OPERATIONS.md "Arranging and customising"),
+  # e.g.  panels: {Video: {columns: 3}, Health / Preflight: {hide_ok: true}}
+  panels: {}
+  setups_dir: config/setups   # shared setups (*.json from Setups → Export)
+  default_setup: null          # setup to use when this computer has no saved layout
 
 # Simulated data rate for every flight radio below (Featherweight, TeleBT, APro).
 # Real hardware is far slower (Featherweight ~1 Hz, AltOS ~10 Hz, E32 link ~5 Hz);

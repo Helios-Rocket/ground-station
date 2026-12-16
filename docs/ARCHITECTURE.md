@@ -129,5 +129,11 @@ large margin.
 - **A toolkit-neutral UI API** ([ui/api.py](../src/helios_gs/ui/api.py)). The Qt UI uses only
   `StationAPI`. A web or Dear PyGui frontend would implement `run(api)`, register itself in
   `UI_BACKENDS`, and be selected with `--ui`.
+- **Declarative panel options** ([ui/qt/options.py](../src/helios_gs/ui/qt/options.py)). A
+  panel lists its settings as `Opt(key, label, default, …)` in `options()` and applies
+  `self.opts` in `apply_options()`. The options dialog, config defaults
+  (`ui_settings.panels`), saved setups ([ui/qt/setups.py](../src/helios_gs/ui/qt/setups.py))
+  and validation all come from that one list. Panel-specific extras, such as the chosen graphs,
+  go in `save_state()`/`restore_state()`.
 - **Simulators use the real wire formats.** Tests and demos go through exactly the code paths
   used on launch day, including CRCs and framing.

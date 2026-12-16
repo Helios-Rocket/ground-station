@@ -370,3 +370,173 @@ def test_graph_spec_matching():
     assert g.matches("position.a.gs", "alt_m")
     g.set("position.a.gs", "alt_m", False)
     assert g.include == ["position.*:alt_m"]
+
+
+# ------------------------------------------------------------ options & setups
+def _odd_value(o):
+    """A valid non-default value for any option kind."""
+    if o.kind == "bool":
+        return not o.default
+    if o.kind in ("int", "float"):
+        v = o.default + 1 if o.maximum is None or o.default + 1 <= o.maximum else o.default - 1
+        return type(o.default)(v)
+    if o.kind == "choice":
+        return next(c for c in o.options() if c != o.default)
+    if o.kind == "set":
+        return o.options()[:1]
+    return o.default + "x"
+
+
+def test_every_panel_has_options_that_apply(qtbot, window):
+    win, _gs = window
+    for p in win.panels:
+        opts = p.options()
+        assert opts, f"{p.title} has no options"
+        for o in opts:  # each option on its own, then all together
+            p.set_options({o.key: _odd_value(o)})
+            assert p.opts[o.key] == o.coerce(_odd_value(o)), (p.title, o.key)
+            p.tick(True)
+        p.set_options(p.default_options())
+        assert p.opts == p.default_options()
+        dlg = win.open_options(p)
+        assert dlg.values() == p.opts  # dialog shows current values faithfully
+        dlg.reject()
+    pump(qtbot, 0.3)
+
+
+def test_options_dialog_edits_and_restores_defaults(qtbot, window):
+    from PySide6.QtCore import Qt
+
+    win, _gs = window
+    video = next(p for p in win.panels if p.title == "Video")
+    dlg = win.open_options(video)
+    dlg.editors["columns"].setValue(1)
+    lst = dlg.editors["hidden"]
+    lst.item(0).setCheckState(Qt.CheckState.Checked)
+    dlg.apply()
+    hidden = lst.item(0).text()
+    assert video.opts["columns"] == 1 and video.opts["hidden"] == [hidden]
+    assert not video.boxes[hidden].isVisibleTo(video)
+    dlg.set_values(video.default_options())  # what "Restore defaults" does
+    dlg.accept()
+    assert video.opts == video.default_options()
+    assert all(b.isVisibleTo(video) for b in video.boxes.values())
+
+
+def test_panel_option_behaviour(qtbot, window):
+    win, _gs = window
+    by = {p.title: p for p in win.panels}
+    for t in ("Health / Preflight", "Debug"):
+        win.show_panel(by[t])
+    health, debug, trk = by["Health / Preflight"], by["Debug"], by["Trackers"]
+    health.set_options({"hide_ok": True, "hidden_columns": ["Counters"], "sort": "name"})
+    debug.set_options({"timestamps": False, "max_lines": 300})
+    trk.set_options({"hidden": ["tracker_booster"], "show_controls": False})
+    debug.text.clear()
+    pump(qtbot, 1.0)
+    states = [health.table.item(r, health.STATE_COL).text() for r in range(health.table.rowCount())]
+    assert "OK" not in states and health.table.rowCount() < len(win.api.snapshot())
+    assert health.table.isColumnHidden(health.COLS.index("Counters"))
+    first = debug.text.document().firstBlock().text()
+    assert first and not first[:2].isdigit()  # no HH:MM:SS prefix
+    assert debug.text.maximumBlockCount() == 300
+    assert not trk.widgets["tracker_booster"].isVisibleTo(trk)
+    assert not trk.widgets["tracker_sustainer"].controls.isVisibleTo(trk)
+
+
+def test_config_sets_panel_defaults(qtbot, make_station, tmp_path):
+    from helios_gs.ui.qt.main_window import MainWindow
+
+    gs = make_station([{"name": "cam", "type": "video", "device": "sim://"}])
+    gs.config.ui_settings.panels = {
+        "Video": {"columns": 3, "bogus": 1}, "DebugPanel": {"wrap": "yes please"},
+        "Trackers": {"angle_pt": 40}}
+    win = MainWindow(StationAPI(gs), settings=temp_settings(tmp_path))
+    qtbot.addWidget(win)
+    by = {p.title: p for p in win.panels}
+    assert by["Video"].opts["columns"] == 3
+    assert by["Trackers"].opts["angle_pt"] == 40
+    assert by["Debug"].opts["wrap"] is False  # bad value ignored, not fatal
+    assert any("bogus" in e for e in by["Video"].option_errors)
+    by["Video"].set_options({"columns": 1})
+    win.reset_to_defaults()
+    assert by["Video"].opts["columns"] == 3  # "defaults" include the config's
+
+
+def test_named_setups_save_load_export_import(qtbot, window, tmp_path):
+    from helios_gs.ui.qt import setups
+    from helios_gs.ui.qt.main_window import MainWindow
+
+    win, gs = window
+    tel = win.panels[0]
+    video = next(p for p in win.panels if p.title == "Video")
+    win.layout_flight()
+    tel.add_graph("Battery", [("telemetry.booster_telemega", "v_batt")])
+    video.set_options({"columns": 1})
+    win.set_font_pt(17)
+    win.save_named_setup("Launch day")
+
+    win.reset_to_defaults()
+    assert video.opts["columns"] == 2 and len(tel.graphs) == 2
+    win.load_named_setup("Launch day")
+    assert video.opts["columns"] == 1 and tel.graphs[-1].title == "Battery"
+    assert win.font_pt == 17
+    assert win.setups.names() == ["Launch day"]
+
+    # Export -> shared folder -> appears for another user / machine.
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    win.export_setup(shared / "launch.json", "Team launch")
+    other = tmp_path / "other.ini"
+    from PySide6.QtCore import QSettings
+
+    gs.config.ui_settings.setups_dir = shared
+    gs.config.ui_settings.default_setup = "Team launch"
+    win2 = MainWindow(StationAPI(gs), settings=QSettings(str(other), QSettings.Format.IniFormat))
+    qtbot.addWidget(win2)
+    assert "Team launch" in win2.setups.shared()
+    v2 = next(p for p in win2.panels if p.title == "Video")
+    assert v2.opts["columns"] == 1  # default_setup applied on first start
+    win2._fill_setups_menu()
+    texts = [a.text() for a in win2.setups_menu.actions()]
+    assert "Team launch" in texts and "Save current setup as…" in texts
+
+    # Bad files are rejected with a clear error, not half-applied.
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"format": "something else"}')
+    with pytest.raises(setups.SetupError):
+        setups.read_file(bad)
+    doc = setups.read_file(shared / "launch.json")
+    doc["version"] = 99
+    with pytest.raises(setups.SetupError, match="newer"):
+        setups.validate(doc)
+    # A setup from an older layout version still applies its panel options.
+    doc = setups.read_file(shared / "launch.json")
+    doc["layout_version"] = 0
+    v2.set_options({"columns": 4})
+    warnings = win2.apply_setup(doc)
+    assert v2.opts["columns"] == 1 and any("Dashboard" in w for w in warnings)
+    win2.setups.delete("Team launch")
+    win.setups.delete("Launch day")
+    assert win.setups.names() == []
+
+
+def test_presets_arrange_panels(qtbot, window):
+    win, _gs = window
+    for name, fn in win.presets().items():
+        fn()
+        pump(qtbot, 0.2)
+        visible = [p for p in win.panels if win.panel_visible(p)]
+        assert visible, name
+        assert all(not d.isFloating() for d in win.docks.values())
+
+
+def test_resolve_options_layers():
+    from helios_gs.ui.qt.options import Opt, resolve_options
+
+    opts = [Opt("n", "n", 2, minimum=1, maximum=4), Opt("c", "c", "a", "choice", ["a", "b"]),
+            Opt("s", "s", [], "set", ["x", "y"]), Opt("b", "b", True)]
+    errs: list[str] = []
+    out = resolve_options(opts, {"n": 9, "c": "b"}, {"s": ["y", "gone"], "b": 1, "zzz": 0}, errors=errs)
+    assert out == {"n": 4, "c": "b", "s": ["gone", "y"], "b": True}
+    assert len(errs) == 2  # b=1 isn't a bool; zzz unknown

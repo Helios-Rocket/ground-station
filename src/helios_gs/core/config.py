@@ -77,8 +77,19 @@ class UiSettings(BaseModel):
     tick_hz: float = Field(30.0, gt=0, le=120)
     #: How often plots redraw (Hz); capped by ``tick_hz``.
     plot_hz: float = Field(30.0, gt=0, le=120)
-    #: Points kept per plot series (at 100 Hz, 20000 points = 200 s of history).
-    plot_points: int = Field(20_000, ge=100, le=1_000_000)
+    #: Points kept per plot series (at 100 Hz, 100000 points = ~17 min of history).
+    plot_points: int = Field(100_000, ge=100, le=2_000_000)
+    #: Default panel options, overriding the built-in defaults, keyed by panel
+    #: class or title, e.g. ``{"Video": {"columns": 3}}``. See the panel's
+    #: Options dialog (right-click its title bar) for the keys. Options a user
+    #: changes in the UI are saved and take precedence over these.
+    panels: dict[str, dict[str, Any]] = {}
+    #: Folder of shared setups (``*.json`` exported from Setups → Export),
+    #: listed in the Setups menu. Relative paths are relative to the working dir.
+    setups_dir: Path = Path("config/setups")
+    #: Setup to start with when there is no saved layout (a name from
+    #: ``setups_dir`` or a path to a ``.json`` file); ``None`` = built-in Dashboard.
+    default_setup: str | None = None
 
 
 class SimSettings(BaseModel):

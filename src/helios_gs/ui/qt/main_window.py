@@ -9,20 +9,27 @@ and restored on the next start; *View → Layout* has presets and a reset.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import signal
 import sys
 import time
 from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QByteArray, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QDockWidget,
+    QFileDialog,
+    QInputDialog,
     QLabel,
     QMainWindow,
+    QMenu,
+    QMessageBox,
     QSizePolicy,
     QTabWidget,
     QToolBar,
@@ -30,6 +37,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..api import StationAPI
+from . import setups
+from .options import OptionsDialog
 from .panels import (
     DebugPanel,
     HealthPanel,
@@ -87,12 +96,22 @@ class MainWindow(QMainWindow):
             # macOS hides floating tool windows when the app loses focus; on a
             # multi-monitor ground station they must stay up.
             d.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
+            # Right-click a title bar (or empty panel space) for that panel's options.
+            d.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            d.customContextMenuRequested.connect(lambda pos, d=d, p=p: self._dock_menu(d, p, pos))
             self.docks[type(p)] = d
+
+        self._base_font_pt = self.font().pointSize()
+        self._font_override: int | None = None
+        ui = api.ui_settings
+        self.setups = setups.SetupStore(self.settings, getattr(ui, "setups_dir", None))
 
         self._build_menus()
         self.layout_dashboard()
-        if restore_layout:
-            self.restore_layout()
+        restored = self.restore_layout() if restore_layout else False
+        default_setup = getattr(ui, "default_setup", None)
+        if not restored and default_setup:
+            self.load_named_setup(default_setup)
         self.statusBar().showMessage(f"Recording to {api.session_dir}   ·   "
                                      "drag panel titles to rearrange, double-click to pop out")
 
@@ -133,25 +152,63 @@ class MainWindow(QMainWindow):
                 act.setShortcut(QKeySequence(f"Ctrl+{i + 1}"))
             view.addAction(act)
         view.addSeparator()
-        layout = view.addMenu("Layout")
-        presets: list[tuple[str, Callable[[], None]]] = [
-            ("Dashboard (many panels at once)", self.layout_dashboard),
-            ("Tabs (one panel at a time)", self.layout_tabs),
-        ]
-        for name, fn in presets:
-            a = QAction(name, self)
-            a.triggered.connect(fn)
-            layout.addAction(a)
-        layout.addSeparator()
-        a = QAction("Show all panels", self)
-        a.triggered.connect(self.show_all)
-        layout.addAction(a)
-        a = QAction("Dock all floating panels", self)
-        a.triggered.connect(self.dock_all)
-        layout.addAction(a)
-        a = QAction("Save layout now", self)
-        a.triggered.connect(self.save_layout)
-        layout.addAction(a)
+        opts = view.addMenu("Panel options")
+        for p in self.panels:
+            self._action(opts, f"{p.title}…", lambda _=False, p=p: self.open_options(p))
+        view.addSeparator()
+        self._action(view, "Show all panels", self.show_all)
+        self._action(view, "Dock all floating panels", self.dock_all)
+        view.addSeparator()
+        self._action(view, "Larger text", lambda: self.set_font_pt(self.font_pt + 1), "Ctrl+=")
+        self._action(view, "Smaller text", lambda: self.set_font_pt(self.font_pt - 1), "Ctrl+-")
+        self._action(view, "Default text size", lambda: self.set_font_pt(None), "Ctrl+0")
+
+        self.setups_menu = self.menuBar().addMenu("&Setups")
+        self.setups_menu.aboutToShow.connect(self._fill_setups_menu)
+        self._fill_setups_menu()
+
+    def _action(self, menu: QMenu, text: str, fn: Callable[[], Any], shortcut: str = "") -> QAction:
+        a = QAction(text, self)
+        a.triggered.connect(lambda _=False: fn())
+        if shortcut:
+            a.setShortcut(QKeySequence(shortcut))
+        menu.addAction(a)
+        return a
+
+    def _fill_setups_menu(self) -> None:
+        m = self.setups_menu
+        m.clear()
+        m.addSection("Built-in layouts")
+        for name, fn in self.presets().items():
+            self._action(m, name, fn)
+        mine = self.setups.names()
+        if mine:
+            m.addSection("My setups")
+            for n in mine:
+                self._action(m, n, lambda n=n: self.load_named_setup(n))
+        shared = self.setups.shared()
+        if shared:
+            m.addSection(f"Shared ({self.setups.shared_dir})")
+            for n, path in shared.items():
+                self._action(m, n, lambda path=path: self.load_setup_file(path))
+        m.addSeparator()
+        self._action(m, "Save current setup as…", self._save_setup_dialog, "Ctrl+Shift+S")
+        if mine:
+            dele = m.addMenu("Delete setup")
+            for n in mine:
+                self._action(dele, n, lambda n=n: self._delete_setup(n))
+        self._action(m, "Export current setup to file…", self._export_dialog)
+        self._action(m, "Import setup from file…", self._import_dialog)
+        m.addSeparator()
+        self._action(m, "Reset everything to defaults", self.reset_to_defaults)
+
+    def _dock_menu(self, dock: QDockWidget, panel: Panel, pos: Any) -> None:
+        m = QMenu(dock)
+        self._action(m, f"{panel.title} options…", lambda: self.open_options(panel))
+        self._action(m, "Dock" if dock.isFloating() else "Pop out",
+                     lambda: dock.setFloating(not dock.isFloating()))
+        self._action(m, "Close", dock.close)
+        m.exec(dock.mapToGlobal(pos))
 
     # ----------------------------------------------------------------- layouts
     def _place(self, placements: list[tuple[type[Panel], Qt.DockWidgetArea]]) -> None:
@@ -195,6 +252,45 @@ class MainWindow(QMainWindow):
             self._tab(first, type(p))
         self.docks[first].raise_()
 
+    def layout_flight(self) -> None:
+        """Big telemetry left; trackers over video right. For watching a flight."""
+        V, H = Qt.Orientation.Vertical, Qt.Orientation.Horizontal
+        self._place([(TelemetryPanel, L)])
+        self._split(TelemetryPanel, TrackerPanel, H)
+        self._split(TrackerPanel, VideoPanel, V)
+        self._tab(TelemetryPanel, DebugPanel)
+        self._tab(TrackerPanel, HealthPanel)
+        self._tab(VideoPanel, RadiosPanel)
+        self._tab(VideoPanel, StreamPanel)
+        d = self.docks
+        for cls in (TelemetryPanel, TrackerPanel, VideoPanel):
+            d[cls].raise_()
+        self.resizeDocks([d[TelemetryPanel], d[TrackerPanel]], [1050, 550], H)
+        self.resizeDocks([d[TrackerPanel], d[VideoPanel]], [450, 450], V)
+
+    def layout_preflight(self) -> None:
+        """Health on top; radios, trackers and the debug console below. For pad checks."""
+        V, H = Qt.Orientation.Vertical, Qt.Orientation.Horizontal
+        self._place([(HealthPanel, T)])
+        self._split(HealthPanel, RadiosPanel, V)
+        self._split(RadiosPanel, TrackerPanel, H)
+        self._split(TrackerPanel, DebugPanel, H)
+        self._tab(HealthPanel, TelemetryPanel)
+        self._tab(DebugPanel, VideoPanel)
+        self._tab(DebugPanel, StreamPanel)
+        d = self.docks
+        for cls in (HealthPanel, RadiosPanel, TrackerPanel, DebugPanel):
+            d[cls].raise_()
+        self.resizeDocks([d[HealthPanel], d[RadiosPanel]], [420, 500], V)
+        self.resizeDocks([d[RadiosPanel], d[TrackerPanel], d[DebugPanel]], [450, 550, 600], H)
+
+    def presets(self) -> dict[str, Callable[[], None]]:
+        """Built-in arrangements (panel options are left as they are)."""
+        return {"Dashboard (default)": self.layout_dashboard,
+                "Flight: big plots": self.layout_flight,
+                "Preflight: health and links": self.layout_preflight,
+                "Tabs: one panel at a time": self.layout_tabs}
+
     def show_all(self) -> None:
         for d in self.docks.values():
             d.show()
@@ -219,6 +315,7 @@ class MainWindow(QMainWindow):
     def save_layout(self) -> None:
         self.settings.setValue("window/geometry", self.saveGeometry())
         self.settings.setValue("window/state", self.saveState(LAYOUT_VERSION))
+        self.settings.setValue("window/font_pt", self._font_override or 0)
         for p in self.panels:
             state = p.save_state()
             if state is not None:
@@ -227,6 +324,7 @@ class MainWindow(QMainWindow):
     def restore_layout(self) -> bool:
         """Restore panel settings (e.g. graph choices) and the dock arrangement.
         Returns whether the arrangement was restored."""
+        self.set_font_pt(int(self.settings.value("window/font_pt", 0) or 0) or None)
         for p in self.panels:
             raw = self.settings.value(f"panels/{type(p).__name__}")
             if raw:
@@ -241,6 +339,139 @@ class MainWindow(QMainWindow):
         if isinstance(state, QByteArray | bytes):
             return bool(self.restoreState(state, LAYOUT_VERSION))
         return False
+
+    # ----------------------------------------------------------------- setups
+    def capture_setup(self, name: str) -> dict[str, Any]:
+        """Everything about the current UI as a portable setup document."""
+        state = base64.b64encode(bytes(self.saveState(LAYOUT_VERSION))).decode()
+        panels = {type(p).__name__: p.save_state() for p in self.panels}
+        return setups.new_setup(name, state, LAYOUT_VERSION, panels, self._font_override)
+
+    def apply_setup(self, doc: dict[str, Any]) -> list[str]:
+        """Apply a setup; returns warnings (parts that could not be applied)."""
+        warnings: list[str] = []
+        doc = setups.validate(doc)
+        for p in self.panels:
+            st = doc["panels"].get(type(p).__name__)
+            if st is None:
+                continue
+            try:
+                p.restore_state(st)
+            except Exception as e:  # noqa: BLE001
+                warnings.append(f"{p.title}: {e}")
+        self.set_font_pt(doc.get("font_pt"))
+        ok = False
+        if doc.get("layout_version") == LAYOUT_VERSION and doc.get("window_state"):
+            try:
+                ok = self.restoreState(QByteArray(base64.b64decode(doc["window_state"])),
+                                       LAYOUT_VERSION)
+            except ValueError:
+                ok = False
+        if not ok:
+            self.layout_dashboard()
+            warnings.append("window arrangement is from another version: using Dashboard")
+        return warnings
+
+    def _report(self, what: str, warnings: list[str]) -> None:
+        msg = what + (f"  (warnings: {'; '.join(warnings)})" if warnings else "")
+        self.statusBar().showMessage(msg, 10000)
+        if warnings:
+            log.warning("%s", msg)
+
+    def load_named_setup(self, name: str) -> None:
+        try:
+            self._report(f"Loaded setup '{name}'", self.apply_setup(self.setups.find(name)))
+        except setups.SetupError as e:
+            self._error("Load setup", str(e))
+
+    def load_setup_file(self, path: str | Path) -> None:
+        try:
+            doc = setups.read_file(path)
+            self._report(f"Loaded setup '{doc.get('name', path)}'", self.apply_setup(doc))
+        except setups.SetupError as e:
+            self._error("Load setup", str(e))
+
+    def save_named_setup(self, name: str) -> None:
+        self.setups.save(self.capture_setup(name))
+        self._report(f"Saved setup '{name}'", [])
+
+    def _save_setup_dialog(self) -> None:
+        name, ok = QInputDialog.getText(self, "Save setup", "Name for this setup:")
+        name = name.strip()
+        if not ok or not name:
+            return
+        if self.setups.exists(name) and not self._confirm("Save setup",
+                                                          f"Replace the existing setup '{name}'?"):
+            return
+        self.save_named_setup(name)
+
+    def _delete_setup(self, name: str) -> None:
+        if self._confirm("Delete setup", f"Delete setup '{name}'?"):
+            self.setups.delete(name)
+
+    def _confirm(self, title: str, text: str) -> bool:
+        return QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes
+
+    def export_setup(self, path: str | Path, name: str | None = None) -> None:
+        setups.write_file(path, self.capture_setup(name or Path(path).stem))
+
+    def _export_dialog(self) -> None:
+        start = str(self.setups.shared_dir or "")
+        path, _ = QFileDialog.getSaveFileName(self, "Export setup", start, "Setup (*.json)")
+        if path:
+            if not path.endswith(".json"):
+                path += ".json"
+            self.export_setup(path)
+            self._report(f"Exported setup to {path}", [])
+
+    def _import_dialog(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Import setup", str(self.setups.shared_dir or ""),
+                                              "Setup (*.json)")
+        if not path:
+            return
+        try:
+            doc = setups.read_file(path)
+        except setups.SetupError as e:
+            self._error("Import setup", str(e))
+            return
+        self.setups.save(doc)  # now in My setups
+        self._report(f"Imported setup '{doc['name']}'", self.apply_setup(doc))
+
+    def _error(self, title: str, text: str) -> None:
+        log.warning("%s: %s", title, text)
+        QMessageBox.warning(self, title, text)
+
+    def reset_to_defaults(self) -> None:
+        """Every panel's options back to defaults (config overrides included), Dashboard layout."""
+        for p in self.panels:
+            p.restore_state({})
+        self.set_font_pt(None)
+        self.layout_dashboard()
+        self._report("Reset to defaults", [])
+
+    # ----------------------------------------------------------- options/font
+    def open_options(self, panel: Panel) -> OptionsDialog | None:
+        if not panel.options():
+            QMessageBox.information(self, panel.title, "This panel has no options.")
+            return None
+        # "Restore defaults" honours the config's ui_settings.panels overrides.
+        dlg = OptionsDialog(panel.title, panel.options(), panel.opts, panel.set_options, self,
+                            defaults=panel.default_options())
+        dlg.show()
+        return dlg
+
+    @property
+    def font_pt(self) -> int:
+        return self._font_override or self._base_font_pt
+
+    def set_font_pt(self, pt: int | None) -> None:
+        """Window-wide text size; ``None`` = system default."""
+        self._font_override = None if pt is None else max(6, min(48, int(pt)))
+        f = self.font()
+        f.setPointSize(self.font_pt)
+        self.setFont(f)
+        for d in self.docks.values():  # floating docks are separate windows
+            d.setFont(f)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
         self.save_layout()

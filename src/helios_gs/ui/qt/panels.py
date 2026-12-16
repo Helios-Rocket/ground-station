@@ -7,6 +7,7 @@ not visible.
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import asdict, dataclass, field
 from fnmatch import fnmatchcase
@@ -42,6 +43,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..api import StationAPI
+from .options import Opt, resolve_options
+
+log = logging.getLogger(__name__)
 
 #: Accent colours used everywhere a vehicle is shown.
 VEHICLE_COLORS = {"sustainer": "#42a5f5", "booster": "#ffa726"}
@@ -101,21 +105,70 @@ class RingSeries:
 
 
 class Panel(QWidget):
+    """Base panel.
+
+    Customisation: list settings in :meth:`options` and read them from
+    ``self.opts`` in :meth:`apply_options`. Defaults come from the ``Opt``
+    list, then ``ui_settings.panels`` in the config, then the user's saved
+    setup. Anything else worth keeping (e.g. graph choices) goes through
+    :meth:`save_state`/:meth:`restore_state`.
+    """
+
     title = "Panel"
 
     def __init__(self, api: StationAPI):
         super().__init__()
         self.api = api
+        self.option_errors: list[str] = []
+        self.opts: dict[str, Any] = resolve_options(self.options(), self.config_defaults(),
+                                                    errors=self.option_errors)
+        if self.option_errors:
+            log.warning("%s: config ui_settings.panels: %s", self.title, "; ".join(self.option_errors))
+
+    def options(self) -> list[Opt]:
+        return []
+
+    def config_defaults(self) -> dict[str, Any]:
+        panels = getattr(self.api.ui_settings, "panels", None) or {}
+        return {**panels.get(self.title, {}), **panels.get(type(self).__name__, {})}
+
+    def default_options(self) -> dict[str, Any]:
+        """Built-in defaults with the config's overrides applied."""
+        return resolve_options(self.options(), self.config_defaults())
+
+    def set_options(self, values: dict[str, Any]) -> None:
+        self.opts = resolve_options(self.options(), self.opts, values)
+        self.apply_options()
+
+    def apply_options(self) -> None:
+        """Make the widgets reflect ``self.opts``. Called after every change."""
 
     def tick(self, visible: bool) -> None:  # pragma: no cover - overridden
         pass
 
-    def save_state(self) -> dict[str, Any] | None:
-        """JSON-able settings to keep across restarts (saved with the window layout)."""
-        return None
+    def save_state(self) -> dict[str, Any]:
+        """JSON-able settings to keep across restarts and in saved setups."""
+        return {"options": dict(self.opts)}
 
     def restore_state(self, state: dict[str, Any]) -> None:
-        """Apply what :meth:`save_state` returned in a previous session."""
+        """Apply what :meth:`save_state` returned (possibly from an older version)."""
+        self.opts = resolve_options(self.options(), self.config_defaults(), state.get("options"))
+        self.apply_options()
+
+
+def regrid(grid: QGridLayout, widgets: list[QWidget], columns: int) -> None:
+    """Lay ``widgets`` out in ``columns`` columns (re-callable when options change)."""
+    while grid.count():
+        item = grid.takeAt(0)
+        if item.widget() is not None and item.widget() not in widgets:
+            item.widget().hide()
+    for r in range(grid.rowCount()):
+        grid.setRowStretch(r, 0)
+    columns = max(1, columns)
+    for i, w in enumerate(widgets):
+        grid.addWidget(w, i // columns, i % columns)
+        w.show()
+    grid.setRowStretch(len(widgets) // columns + 1, 1)
 
 
 # ------------------------------------------------------------------- telemetry
@@ -200,7 +253,7 @@ class TelemetryPanel(Panel):
         self.plot_period = 1.0 / ui.plot_hz
         self.plot_points = ui.plot_points
         self._last_plot = 0.0
-        self.window_s = 0.0
+        self.window_s = float(self.opts["window_s"])
         self.graphs: list[GraphSpec] = default_graphs()
         self.numeric: dict[str, set[str]] = {}  # topic key -> numeric field names seen
         self.series: dict[tuple[str, str], RingSeries] = {}  # (topic key, field)
@@ -246,13 +299,37 @@ class TelemetryPanel(Panel):
         rl.addLayout(bar)
         rl.addWidget(self.plots)
 
-        split = QSplitter()
-        split.addWidget(self.tree)
-        split.addWidget(right)
-        split.setSizes([420, 800])
+        self.plot_area = right
+        self.split = QSplitter()
+        self.split.addWidget(self.tree)
+        self.split.addWidget(right)
+        self.split.setSizes([420, 800])
         lay = QVBoxLayout(self)
-        lay.addWidget(split)
+        lay.addWidget(self.split)
+        self.apply_options()
+
+    def options(self) -> list[Opt]:
+        return [
+            Opt("show_table", "Show value table", True),
+            Opt("show_plots", "Show graphs", True),
+            Opt("window_s", "Show last (s, 0 = all)", 0, "choice", [s for _l, s in PLOT_WINDOWS]),
+            Opt("line_width", "Line width (px)", 2, minimum=1, maximum=8),
+            Opt("antialias", "Smooth lines (slower)", False),
+            Opt("legend", "Show legends", True),
+            Opt("grid", "Show grid", True),
+            Opt("table_font_pt", "Table font size (pt)", 12, minimum=6, maximum=40),
+            Opt("expand_new", "Expand new sources in the table", True),
+        ]
+
+    def apply_options(self) -> None:
+        o = self.opts
+        self.tree.setVisible(o["show_table"])
+        self.plot_area.setVisible(o["show_plots"])
+        f = QFont(MONO)
+        f.setPointSize(o["table_font_pt"])
+        self.tree.setFont(f)
         self.rebuild_graphs()
+        self.set_window(o["window_s"])
 
     # ---------------------------------------------------------------- graphs
     def rebuild_graphs(self) -> None:
@@ -261,13 +338,14 @@ class TelemetryPanel(Panel):
         self.plot_items, self.curves, self._plotted = [], {}, {}
         for gi, g in enumerate(self.graphs):
             p = self.plots.addPlot(row=gi, col=0, title=g.title)
-            p.showGrid(x=True, y=True, alpha=0.3)
+            p.showGrid(x=self.opts["grid"], y=self.opts["grid"], alpha=0.3)
             # Only draw what's on screen, decimated to the pixel width: keeps
             # 30 Hz redraws cheap even with long histories at high data rates.
             p.setClipToView(True)
             p.setDownsampling(auto=True, mode="peak")
             p.setAutoVisible(y=True)  # y autoscale follows the visible time window
-            p.addLegend(offset=(5, 5))
+            if self.opts["legend"]:
+                p.addLegend(offset=(5, 5))
             p.setLabel("bottom", "t (s)")
             if self.plot_items:
                 p.setXLink(self.plot_items[0])
@@ -292,7 +370,8 @@ class TelemetryPanel(Panel):
                 if sk not in self.series:
                     self.series[sk] = RingSeries(self.plot_points)
                 self.curves[(gi, key, fld)] = self.plot_items[gi].plot(
-                    name=self.series_label(key, fld), pen=self._pen(key, fld))
+                    name=self.series_label(key, fld), pen=self._pen(key, fld),
+                    antialias=self.opts["antialias"])
         self._plotted[sk] = on
         return on
 
@@ -306,7 +385,7 @@ class TelemetryPanel(Panel):
         idx = self._colors.setdefault((key, fld), len(self._colors))
         src = key.partition(".")[2]
         dashed = self.api.vehicle(src.removesuffix(".gs")) == "booster"
-        return pg.mkPen(pg.intColor(idx, hues=9), width=2,
+        return pg.mkPen(pg.intColor(idx, hues=9), width=self.opts["line_width"],
                         style=Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine)
 
     def set_graph_field(self, gi: int, key: str, fld: str, on: bool) -> None:
@@ -337,6 +416,7 @@ class TelemetryPanel(Panel):
     def set_window(self, seconds: float) -> None:
         """Show only the last ``seconds`` of data (0 = all history)."""
         self.window_s = float(seconds or 0)
+        self.opts["window_s"] = int(self.window_s)
         i = self.window_box.findData(seconds)
         if i >= 0 and i != self.window_box.currentIndex():
             self.window_box.setCurrentIndex(i)
@@ -411,14 +491,11 @@ class TelemetryPanel(Panel):
 
     # ------------------------------------------------------------ persistence
     def save_state(self) -> dict[str, Any]:
-        return {"graphs": [asdict(g) for g in self.graphs], "window_s": self.window_s}
+        return {**super().save_state(), "graphs": [asdict(g) for g in self.graphs]}
 
     def restore_state(self, state: dict[str, Any]) -> None:
-        graphs = [GraphSpec(**g) for g in state.get("graphs", [])]
-        if graphs:
-            self.graphs = graphs
-            self.rebuild_graphs()
-        self.set_window(state.get("window_s", 0))
+        self.graphs = [GraphSpec(**g) for g in state.get("graphs", [])] or default_graphs()
+        super().restore_state(state)
 
     # -------------------------------------------------------------------- tick
     def tick(self, visible: bool) -> None:
@@ -456,7 +533,7 @@ class TelemetryPanel(Panel):
                     self.tree, [f"{veh.upper() + ' · ' if veh and veh != 'ground' else ''}{key}", ""])
                 if veh in VEHICLE_COLORS:
                     item.setForeground(0, QColor(VEHICLE_COLORS[veh]))
-                item.setExpanded(True)
+                item.setExpanded(self.opts["expand_new"])
             children = self.children.setdefault(key, {})
             for k, v in self.latest[key].items():
                 text = fmt_value(v)
@@ -535,13 +612,27 @@ class TrackerWidget(QGroupBox):
         top.addWidget(self.az)
         top.addWidget(self.el)
         top.addStretch()
+        self.controls = QWidget()
+        cl = QVBoxLayout(self.controls)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.addLayout(btns)
+        cl.addLayout(prow)
         lay = QVBoxLayout(self)
         lay.addLayout(top)
-        lay.addLayout(btns)
-        lay.addLayout(prow)
+        lay.addWidget(self.controls)
         lay.addWidget(self.solution)
         lay.addWidget(self.info)
         self.err = ""
+
+    def configure(self, angle_pt: int, controls: bool, aim: bool, details: bool) -> None:
+        big = QFont()
+        big.setPointSize(angle_pt)
+        big.setBold(True)
+        for lbl in (self.az, self.el):
+            lbl.setFont(big)
+        self.controls.setVisible(controls)
+        self.solution.setVisible(aim)
+        self.info.setVisible(details)
 
     def _send(self, cmd: str, **kw: Any) -> None:
         try:
@@ -579,15 +670,29 @@ class TrackerPanel(Panel):
     def __init__(self, api: StationAPI):
         super().__init__(api)
         self.sub = api.subscribe("tracker.*", "autoaim.*")
-        lay = QGridLayout(self)
-        self.widgets: dict[str, TrackerWidget] = {}
-        names = api.plugin_names("tracker")
-        for i, n in enumerate(names):
-            w = self.widgets[n] = TrackerWidget(api, n)
-            lay.addWidget(w, i // 2, i % 2)
-        if not names:
-            lay.addWidget(QLabel("No tracker plugins configured."))
-        lay.setRowStretch(len(names) // 2 + 1, 1)
+        self.grid = QGridLayout(self)
+        self.widgets: dict[str, TrackerWidget] = {
+            n: TrackerWidget(api, n) for n in api.plugin_names("tracker")}
+        self.empty = QLabel("No tracker plugins configured (or all hidden in Options).")
+        self.apply_options()
+
+    def options(self) -> list[Opt]:
+        return [
+            Opt("hidden", "Hide trackers", [], "set", lambda: list(self.widgets)),
+            Opt("columns", "Columns", 2, minimum=1, maximum=6),
+            Opt("angle_pt", "Az/el font size (pt)", 22, minimum=8, maximum=96),
+            Opt("show_controls", "Show buttons and manual point", True),
+            Opt("show_aim", "Show auto-aim solution", True),
+            Opt("show_details", "Show device details", True),
+        ]
+
+    def apply_options(self) -> None:
+        o = self.opts
+        shown = [w for n, w in self.widgets.items() if n not in o["hidden"]]
+        regrid(self.grid, shown or [self.empty], o["columns"])
+        for n, w in self.widgets.items():
+            w.setVisible(n not in o["hidden"])
+            w.configure(o["angle_pt"], o["show_controls"], o["show_aim"], o["show_details"])
 
     def tick(self, visible: bool) -> None:
         latest: dict[str, Any] = {}
@@ -627,7 +732,9 @@ class DiversityWidget(QGroupBox):
             self.bars[r], self.stats[r] = bar, QLabel("")
             grid.addWidget(bar, i, 0)
             grid.addWidget(self.stats[r], i, 1)
-        btns = QHBoxLayout()
+        self.buttons = QWidget()
+        btns = QHBoxLayout(self.buttons)
+        btns.setContentsMargins(0, 0, 0, 0)
         for label, cmd in (("Force A", "select_a"), ("Force B", "select_b"), ("AUTO", "auto"),
                            ("Status", "status"), ("Reset stats", "reset"), ("Show CFG", "config")):
             b = QPushButton(label)
@@ -639,8 +746,10 @@ class DiversityWidget(QGroupBox):
         lay = QVBoxLayout(self)
         lay.addWidget(self.head)
         lay.addLayout(grid)
-        lay.addLayout(btns)
+        lay.addWidget(self.buttons)
         lay.addWidget(self.msgs)
+        self.max_msgs, self.good_pct, self.warn_pct = 6, 90.0, 50.0
+        self._msg_lines: list[str] = []
 
     def _send(self, cmd: str) -> None:
         try:
@@ -657,14 +766,15 @@ class DiversityWidget(QGroupBox):
             bad = "  CONFIG FAILED" if d.get("cfg_error") else ""
             bar.setValue(int((q or 0) * 10))
             bar.setFormat(f"Radio {r}: {q if q is not None else '—'}%{sel}{bad}")
-            color = "#c62828" if bad or (q or 0) < 50 else "#b7950b" if q < 90 else "#2e7d32"
+            color = ("#c62828" if bad or (q or 0) < self.warn_pct
+                     else "#b7950b" if q < self.good_pct else "#2e7d32")
             bar.setStyleSheet(f"QProgressBar::chunk{{background:{color}}}")
             self.stats[r].setText(f"rx {d.get('rx', '—')}  miss {d.get('miss', '—')}  "
                                   f"last {d.get('last', '—')}")
 
     def add_message(self, text: str) -> None:
-        lines = (self.msgs.text().splitlines() + [text])[-6:]
-        self.msgs.setText("\n".join(lines))
+        self._msg_lines = (self._msg_lines + [text])[-max(self.max_msgs, 1):]
+        self.msgs.setText("\n".join(self._msg_lines[-self.max_msgs:] if self.max_msgs else []))
 
 
 class RadiosPanel(Panel):
@@ -674,13 +784,29 @@ class RadiosPanel(Panel):
         super().__init__(api)
         names = api.plugin_names("e32_diversity")
         self.sub = api.subscribe(*(f"telemetry.{n}" for n in names)) if names else None
-        lay = QVBoxLayout(self)
+        self.grid = QGridLayout(self)
         self.widgets = {n: DiversityWidget(api, n) for n in names}
+        self.empty = QLabel("No diversity receivers configured (or all hidden in Options).")
+        self.apply_options()
+
+    def options(self) -> list[Opt]:
+        return [
+            Opt("hidden", "Hide receivers", [], "set", lambda: list(self.widgets)),
+            Opt("columns", "Columns", 1, minimum=1, maximum=4),
+            Opt("show_buttons", "Show command buttons", True),
+            Opt("message_lines", "Reply lines shown", 6, minimum=0, maximum=50),
+            Opt("good_pct", "Green above quality (%)", 90.0, minimum=0, maximum=100),
+            Opt("warn_pct", "Red below quality (%)", 50.0, minimum=0, maximum=100),
+        ]
+
+    def apply_options(self) -> None:
+        o = self.opts
+        shown = [w for n, w in self.widgets.items() if n not in o["hidden"]]
+        regrid(self.grid, shown or [self.empty], o["columns"])
         for w in self.widgets.values():
-            lay.addWidget(w)
-        if not names:
-            lay.addWidget(QLabel("No diversity receivers configured."))
-        lay.addStretch()
+            w.buttons.setVisible(o["show_buttons"])
+            w.msgs.setVisible(o["message_lines"] > 0)
+            w.max_msgs, w.good_pct, w.warn_pct = o["message_lines"], o["good_pct"], o["warn_pct"]
 
     def tick(self, visible: bool) -> None:
         if self.sub is None:
@@ -698,43 +824,65 @@ class RadiosPanel(Panel):
 # ------------------------------------------------------------------------ video
 class VideoPanel(Panel):
     title = "Video"
-    FPS = 15
 
     def __init__(self, api: StationAPI):
         super().__init__(api)
         self.names = api.plugin_names("video")
-        lay = QGridLayout(self)
+        self.grid = QGridLayout(self)
         self.labels: dict[str, QLabel] = {}
-        for i, n in enumerate(self.names):
-            box = QGroupBox(api.label(n))
+        self.boxes: dict[str, QGroupBox] = {}
+        for n in self.names:
+            box = self.boxes[n] = QGroupBox(api.label(n))
             v = QVBoxLayout(box)
             lbl = QLabel("no frame")
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lbl.setMinimumSize(320, 180)
             lbl.setStyleSheet("background:#000;color:#888")
             v.addWidget(lbl)
             self.labels[n] = lbl
-            lay.addWidget(box, i // 2, i % 2)
-        if not self.names:
-            lay.addWidget(QLabel("No video plugins configured."))
+        self.empty = QLabel("No video plugins configured (or all hidden in Options).")
         self._last = 0.0
         self._ids: dict[str, int] = {}
+        self.apply_options()
+
+    def options(self) -> list[Opt]:
+        return [
+            Opt("hidden", "Hide cameras", [], "set", lambda: list(self.names)),
+            Opt("columns", "Columns", 2, minimum=1, maximum=6),
+            Opt("fps", "Display rate (fps; recording unaffected)", 15, minimum=1, maximum=60),
+            Opt("keep_aspect", "Keep aspect ratio", True),
+            Opt("smooth", "Smooth scaling (slower)", False),
+            Opt("show_titles", "Show camera names", True),
+            Opt("min_width", "Minimum width per camera (px)", 320, minimum=80, maximum=1920),
+        ]
+
+    def apply_options(self) -> None:
+        o = self.opts
+        shown = [self.boxes[n] for n in self.names if n not in o["hidden"]]
+        regrid(self.grid, shown or [self.empty], o["columns"])
+        for n, box in self.boxes.items():
+            box.setTitle(self.api.label(n) if o["show_titles"] else "")
+            self.labels[n].setMinimumSize(o["min_width"], o["min_width"] * 9 // 16)
+        self._ids.clear()  # redraw with the new scaling
 
     def tick(self, visible: bool) -> None:
         now = time.monotonic()
-        if not visible or now - self._last < 1 / self.FPS:
+        if not visible or now - self._last < 1 / self.opts["fps"]:
             return
         self._last = now
+        aspect = (Qt.AspectRatioMode.KeepAspectRatio if self.opts["keep_aspect"]
+                  else Qt.AspectRatioMode.IgnoreAspectRatio)
+        mode = (Qt.TransformationMode.SmoothTransformation if self.opts["smooth"]
+                else Qt.TransformationMode.FastTransformation)
         for n, lbl in self.labels.items():
+            if n in self.opts["hidden"]:
+                continue
             f = self.api.latest_frame(n)
             if f is None or id(f) == self._ids.get(n):
                 continue
             self._ids[n] = id(f)
             h, w = f.shape[:2]
             img = QImage(f.data, w, h, f.strides[0], QImage.Format.Format_BGR888)
-            lbl.setPixmap(QPixmap.fromImage(img).scaled(
-                lbl.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.FastTransformation))
+            lbl.setPixmap(QPixmap.fromImage(img).scaled(lbl.size(), aspect, mode))
 
 
 # ----------------------------------------------------------------------- stream
@@ -751,7 +899,9 @@ class StreamPanel(Panel):
         f.setPointSize(16)
         self.status.setFont(f)
         lay.addWidget(self.status)
-        row = QHBoxLayout()
+        self.buttons = QWidget()
+        row = QHBoxLayout(self.buttons)
+        row.setContentsMargins(0, 0, 0, 0)
         for label, cmd in (("Setup scene", "setup_scene"), ("Start stream", "start_stream"),
                            ("Stop stream", "stop_stream"), ("Start record", "start_record"),
                            ("Stop record", "stop_record")):
@@ -759,7 +909,11 @@ class StreamPanel(Panel):
             b.setEnabled(bool(self.obs))
             b.clicked.connect(lambda _=False, c=cmd: self._send(c))
             row.addWidget(b)
-        lay.addLayout(row)
+        lay.addWidget(self.buttons)
+        self.urls = QWidget()
+        ul = QVBoxLayout(self.urls)
+        ul.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.urls)
         url = api.overlay_url()
         if url:
             r2 = QHBoxLayout()
@@ -768,12 +922,29 @@ class StreamPanel(Panel):
             ob.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(url)))
             r2.addWidget(ob)
             r2.addStretch()
-            lay.addLayout(r2)
+            ul.addLayout(r2)
             for v in api.plugin_names("video"):
-                lay.addWidget(QLabel(f"Video {v}: {url}video/{v}.mjpg"))
+                lbl = QLabel(f"Video {v}: {url}video/{v}.mjpg")
+                lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                ul.addWidget(lbl)
         self.msg = QLabel("")
         lay.addWidget(self.msg)
         lay.addStretch()
+        self.apply_options()
+
+    def options(self) -> list[Opt]:
+        return [
+            Opt("status_pt", "Status font size (pt)", 16, minimum=8, maximum=72),
+            Opt("show_buttons", "Show OBS buttons", True),
+            Opt("show_urls", "Show overlay/video URLs", True),
+        ]
+
+    def apply_options(self) -> None:
+        f = QFont()
+        f.setPointSize(self.opts["status_pt"])
+        self.status.setFont(f)
+        self.buttons.setVisible(self.opts["show_buttons"])
+        self.urls.setVisible(self.opts["show_urls"])
 
     def _send(self, cmd: str) -> None:
         try:
@@ -823,10 +994,33 @@ class HealthPanel(Panel):
         lay.addWidget(self.bus)
         self._last = 0.0
         self.go = False
+        self.apply_options()
+
+    def options(self) -> list[Opt]:
+        return [
+            Opt("refresh_s", "Refresh every (s)", 0.5, minimum=0.1, maximum=10),
+            Opt("sort", "Sort rows by", "vehicle", "choice", ["vehicle", "name", "type", "state"]),
+            Opt("hide_ok", "Only show problems (hide OK rows)", False),
+            Opt("hidden_columns", "Hide columns", [], "set", self.COLS[1:]),
+            Opt("banner_pt", "GO/NO-GO banner size (pt)", 20, minimum=8, maximum=96),
+            Opt("show_banner", "Show GO/NO-GO banner", True),
+            Opt("show_bus", "Show bus statistics", True),
+        ]
+
+    def apply_options(self) -> None:
+        o = self.opts
+        f = self.banner.font()
+        f.setPointSize(o["banner_pt"])
+        self.banner.setFont(f)
+        self.banner.setVisible(o["show_banner"])
+        self.bus.setVisible(o["show_bus"])
+        for c, name in enumerate(self.COLS):
+            self.table.setColumnHidden(c, name in o["hidden_columns"])
+        self._last = 0.0  # refresh now
 
     def tick(self, visible: bool) -> None:
         now = time.monotonic()
-        if now - self._last < 0.5:
+        if now - self._last < self.opts["refresh_s"]:
             return
         self._last = now
         snap = self.api.snapshot()
@@ -838,9 +1032,20 @@ class HealthPanel(Panel):
                                   "color:white;padding:8px;border-radius:6px")
         if not visible:
             return
-        self.table.setRowCount(len(snap))
+        rows = list(snap.items())
+        if self.opts["hide_ok"]:
+            rows = [kv for kv in rows if kv[1]["state"] != "ok"]
         order = {"sustainer": 0, "booster": 1, "ground": 2}
-        rows = sorted(snap.items(), key=lambda kv: order.get(kv[1].get("vehicle") or "", 3))
+        sort = self.opts["sort"]
+        if sort == "vehicle":
+            rows.sort(key=lambda kv: order.get(kv[1].get("vehicle") or "", 3))
+        elif sort == "name":
+            rows.sort(key=lambda kv: kv[0])
+        elif sort == "type":
+            rows.sort(key=lambda kv: (kv[1]["type"], kv[0]))
+        else:  # problems first
+            rows.sort(key=lambda kv: (kv[1]["state"] == "ok", kv[0]))
+        self.table.setRowCount(len(rows))
         for r, (name, s) in enumerate(rows):
             age = s["data_age"]
             veh = s.get("vehicle") or ""
@@ -895,8 +1100,6 @@ class DebugPanel(Panel):
 
         self.text = QPlainTextEdit(readOnly=True)
         self.text.setFont(MONO)
-        self.text.setMaximumBlockCount(5000)
-        self.text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         clear.clicked.connect(self.text.clear)
 
         self.target = QComboBox()
@@ -907,7 +1110,9 @@ class DebugPanel(Panel):
         self.cmd.returnPressed.connect(self._send)
         send = QPushButton("Send")
         send.clicked.connect(self._send)
-        bottom = QHBoxLayout()
+        self.send_bar = QWidget()
+        bottom = QHBoxLayout(self.send_bar)
+        bottom.setContentsMargins(0, 0, 0, 0)
         bottom.addWidget(QLabel("Send to"))
         bottom.addWidget(self.target)
         bottom.addWidget(self.cmd, 1)
@@ -917,7 +1122,44 @@ class DebugPanel(Panel):
         lay = QVBoxLayout(self)
         lay.addLayout(top)
         lay.addWidget(self.text)
-        lay.addLayout(bottom)
+        lay.addWidget(self.send_bar)
+        self.apply_options()
+
+    def options(self) -> list[Opt]:
+        return [
+            Opt("max_lines", "Lines kept", 5000, minimum=100, maximum=1_000_000,
+                tip="Older lines are dropped from the view (all data is still recorded)"),
+            Opt("max_lines_per_tick", "Max new lines per refresh", 400, minimum=10, maximum=100_000,
+                tip="Above this, a refresh shows only the newest lines (keeps the UI responsive)"),
+            Opt("timestamps", "Show timestamps", True),
+            Opt("wrap", "Wrap long lines", False),
+            Opt("font_pt", "Font size (pt)", 12, minimum=6, maximum=40),
+            Opt("show_send", "Show raw command bar", True),
+        ]
+
+    def apply_options(self) -> None:
+        o = self.opts
+        self.text.setMaximumBlockCount(o["max_lines"])
+        self.text.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth if o["wrap"]
+                                  else QPlainTextEdit.LineWrapMode.NoWrap)
+        f = QFont(MONO)
+        f.setPointSize(o["font_pt"])
+        self.text.setFont(f)
+        self.send_bar.setVisible(o["show_send"])
+        self.MAX_LINES_PER_TICK = o["max_lines_per_tick"]
+
+    def save_state(self) -> dict[str, Any]:
+        return {**super().save_state(), "source": self.src.currentText(),
+                "filter": self.filter.text(), "target": self.target.currentText(),
+                "eol": self.eol.currentText()}
+
+    def restore_state(self, state: dict[str, Any]) -> None:
+        super().restore_state(state)
+        for combo, key in ((self.src, "source"), (self.target, "target"), (self.eol, "eol")):
+            i = combo.findText(str(state.get(key, "")))
+            if i >= 0:
+                combo.setCurrentIndex(i)
+        self.filter.setText(str(state.get("filter", "")))
 
     def _send(self) -> None:
         if not self.target.currentText():
@@ -948,7 +1190,9 @@ class DebugPanel(Panel):
                 line = f"{m.source:>12} | {m.data}"
             if flt and flt not in line:
                 continue
-            lines.append(time.strftime("%H:%M:%S", time.localtime(m.t_wall)) + " " + line)
+            if self.opts["timestamps"]:
+                line = time.strftime("%H:%M:%S", time.localtime(m.t_wall)) + " " + line
+            lines.append(line)
         if len(lines) > self.MAX_LINES_PER_TICK:
             skipped = len(lines) - self.MAX_LINES_PER_TICK
             lines = [f"… {skipped} lines not shown (rate too high; use filter) …"] + \
