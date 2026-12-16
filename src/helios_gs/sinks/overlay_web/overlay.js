@@ -145,6 +145,7 @@
     $("mission-name").textContent = (site.mission_name || "").toUpperCase();
     $("orbit-mission").textContent = (site.mission_name || "").toUpperCase();
     $("brand-sub").textContent = (site.station_name || "").toUpperCase();
+    applyColors(site.colors);
     if (site.logo) { $("logo").src = "/brand/logo"; $("logo").classList.add("on"); }
     if (/SIM/i.test(site.station_name || "")) {
       $("live").classList.add("rehearsal");
@@ -303,6 +304,22 @@
         tx.textContent = text;
         break;
       }
+    }
+  }
+
+  // Stage colours from the config (ui_settings.sustainer_color / booster_color).
+  function applyColors(colors) {
+    for (const v of STAGES) {
+      const c = colors && colors[v];
+      if (!c || !/^#[0-9a-fA-F]{3,8}$|^rgba?\([\d\s.,%]+\)$/.test(c) || c === COLORS[v]) continue;
+      COLORS[v] = c;
+      document.documentElement.style.setProperty(v === "sustainer" ? "--sus" : "--boo", c);
+      const o = orbit[v];
+      o.root.querySelector(".os-title").style.color = c;
+      o.speed.val.setAttribute("stroke", c);
+      o.alt.val.setAttribute("stroke", c);
+      o.icon.querySelectorAll("path:not(.flame)").forEach((n) => n.setAttribute("fill", c));
+      if (hud[v]) hud[v].root.querySelector("h3").style.color = c;
     }
   }
 

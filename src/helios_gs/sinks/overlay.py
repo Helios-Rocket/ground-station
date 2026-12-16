@@ -297,6 +297,8 @@ class OverlayServer(Plugin):
         return {"pad": pad, "station": loc, "mission_name": getattr(st, "mission_name", ""),
                 "station_name": st.name, "logo": bool(getattr(st, "logo", None)),
                 "units": getattr(app.config.ui_settings, "units", "imperial"),
+                "colors": {"sustainer": getattr(app.config.ui_settings, "sustainer_color", None),
+                           "booster": getattr(app.config.ui_settings, "booster_color", None)},
                 "map": self._map_info(), "gauge_max": self.opts.gauge_max,
                 "timeline_s": self.opts.timeline_s}
 

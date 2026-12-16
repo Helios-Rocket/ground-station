@@ -26,6 +26,7 @@ def page(qtbot, make_station):
                "port": "sim://featherweight?rate=20&stage=booster"}]
     gs = make_station(CAMS + radios + [flight, {"name": "overlay", "type": "overlay", "port": port,
                                                 "push_hz": 20}])
+    gs.config.ui_settings.booster_color = "#00ff88"  # branding colour must reach the page
     gs.start()
     assert gs.plugin("overlay").wait_ready()
     errors = []
@@ -98,3 +99,13 @@ def test_page_clock_formatting(page):
     assert js("HELIOS.fmtClock(-9.2)") == "T− 00:00:10"
     assert js("HELIOS.U.alt(1000).join(' ')") == "3,281 FT"
     assert js("HELIOS.U.speed(100).join(' ')") == "224 MPH"
+
+
+def test_page_uses_configured_stage_colors(page):
+    gs, view, js, until, errors = page
+    until("document.querySelector('#orbit-booster .os-title').style.color == 'rgb(0, 255, 136)'")
+    assert js("document.querySelector('#orbit-booster .gauge path:nth-child(2)')"
+              ".getAttribute('stroke')") == "#00ff88"
+    assert js("getComputedStyle(document.documentElement).getPropertyValue('--boo').trim()") == "#00ff88"
+    assert js("document.querySelector('#hud-booster h3').style.color") == "rgb(0, 255, 136)"
+    assert not errors, errors
