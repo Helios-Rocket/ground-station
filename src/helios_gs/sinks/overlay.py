@@ -1,19 +1,39 @@
-"""Local HTTP server feeding OBS (and any browser) with live telemetry and video.
+"""Livestream overlay server: a SpaceX-style broadcast page for OBS, plus live data and video.
 
 Endpoints (default ``http://127.0.0.1:8765``):
 
-=========================  ==================================================
-``/``                      Overlay page for an OBS *Browser Source*.
-                           ``?video=cam1,cam2`` adds video tiles.
-``/ws``                    WebSocket pushing the latest-state JSON at ``push_hz``.
-``/api/state``             Same JSON, one-shot (debugging / scripts).
-``/video/<name>.mjpg``     MJPEG stream of a ``video`` plugin's frames.
-``/video/<name>.jpg``      Single latest frame.
-=========================  ==================================================
+==============================  ================================================
+``/``                           The broadcast page for an OBS *Browser Source*
+                                (1920x1080): full-screen program camera with
+                                overlays. Query: ``theme=``, ``layout=``,
+                                ``units=``, ``program=``, ``pip=``, ``lock=1``
+                                (ignore the director, use the query only).
+``/static/<file>``              Page assets (``overlay_web/``; override any file
+                                with the ``web_dir`` option to customise).
+``/ws``                         WebSocket pushing the latest-state JSON.
+``/api/state``                  Same JSON, one-shot (debugging / scripts).
+``/api/director``               Director state (program/PiP camera, theme...).
+``/video/<name>.mjpg`` / .jpg   MJPEG stream / latest frame of a video plugin.
+``/tiles/<z>/<x>/<y>``          Offline map tiles (mini-map), from ``maps_dir``.
+``/brand/logo``                 ``station.logo`` (branding).
+==============================  ================================================
+
+**Director.** One browser source shows the whole broadcast; the ground station
+operator (Stream panel) or the automatic director chooses what it shows:
+program camera, picture-in-picture, layout (``full``/``pip``/``split``),
+theme, which elements are visible, and lower-third messages. Commands
+(``cmd.<name>``): ``set_program`` (camera), ``set_pip`` (camera or empty),
+``set_layout``, ``set_theme``, ``set_units``, ``show`` (element, on),
+``message`` (text, sub, seconds), ``clear_message``, ``auto`` (on).
+Choosing a camera by hand turns the automatic director off.
+
+**Automatic director.** ``director_rules`` map flight events to cameras:
+``@sustainer`` / ``@booster`` mean "the first camera on that stage". The
+defaults follow the flight: booster camera at liftoff, sustainer after
+separation, the booster camera for a few seconds when its main opens.
 
 The ground station owns the cameras (most OSes allow one opener per camera);
-OBS pulls the MJPEG streams from here, so recording and streaming share one
-capture.
+OBS pulls everything from here, so recording and streaming share one capture.
 """
 
 from __future__ import annotations
@@ -22,6 +42,7 @@ import asyncio
 import json
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import cv2
@@ -32,55 +53,37 @@ from ..core.messages import Message
 from ..core.plugin import Plugin, State, register_plugin
 from .recorders import _json_default
 
-OVERLAY_HTML = """<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Helios Overlay</title>
-<style>
- body{margin:0;background:transparent;font-family:system-ui,sans-serif;color:#fff}
- #panel{position:absolute;left:24px;bottom:24px;background:rgba(10,14,22,.72);
-   border-radius:10px;padding:14px 18px;min-width:360px}
- h1{font-size:15px;margin:0 0 8px;letter-spacing:.08em;color:#9fd3ff}
- .row{display:flex;justify-content:space-between;gap:24px;font-size:20px;line-height:1.5}
- .k{color:#aab}.v{font-variant-numeric:tabular-nums;font-weight:600}
- #videos{display:flex;flex-wrap:wrap;gap:8px;padding:8px}
- #videos img{height:360px;border-radius:6px;background:#000}
- #age{font-size:12px;color:#889;margin-top:6px}
-</style></head><body>
-<div id="videos"></div>
-<div id="panel"><h1>HELIOS LIVE TELEMETRY</h1><div id="rows"></div><div id="age"></div></div>
-<script>
-const q=new URLSearchParams(location.search);
-(q.get('video')||'').split(',').filter(Boolean).forEach(n=>{
-  const i=document.createElement('img');i.src='/video/'+n+'.mjpg';
-  document.getElementById('videos').appendChild(i);});
-const fmt=(v,d=1)=>v==null?'—':(+v).toFixed(d);
-let VEH={};
-const lbl=s=>{const v=VEH[s.split('.')[0]];return (v&&v!=='ground'?v.toUpperCase()+' ':'')+s;};
-function render(s){
-  VEH=s.vehicles||{};
-  const r=[];
-  for(const [src,p] of Object.entries(s.position||{})){
-    if(src.endsWith('.gs'))continue;
-    r.push([lbl(src)+' alt',fmt(p.alt_m,0)+' m']);
-    r.push([lbl(src)+' pos',fmt(p.lat,5)+', '+fmt(p.lon,5)]);
-  }
-  for(const [src,t] of Object.entries(s.telemetry||{})){
-    if(t.height_m!=null)r.push([lbl(src)+' height',fmt(t.height_m,0)+' m']);
-    if(t.speed_mps!=null)r.push([lbl(src)+' speed',fmt(t.speed_mps,1)+' m/s']);
-    if(t.state)r.push([lbl(src)+' state',t.state]);
-  }
-  for(const [n,t] of Object.entries(s.tracker||{}))
-    r.push([lbl(n),'az '+fmt(t.az)+'°  el '+fmt(t.el)+'°  '+(t.mode||'')]);
-  document.getElementById('rows').innerHTML=r.map(([k,v])=>
-    `<div class="row"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('');
-  document.getElementById('age').textContent=new Date(s.t*1000).toLocaleTimeString();
-}
-function connect(){
-  const ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
-  ws.onmessage=e=>render(JSON.parse(e.data));
-  ws.onclose=()=>setTimeout(connect,1000);
-}
-connect();
-</script></body></html>"""
+WEB_DIR = Path(__file__).with_name("overlay_web")
+THEMES = ("orbit", "hud", "minimal")
+LAYOUTS = ("full", "pip", "split")
+ELEMENTS = ("clock", "timeline", "stages", "map", "attitude", "callouts", "countdown", "brand",
+            "live", "lower_third")
+
+
+class DirectorRule(BaseModel):
+    """On flight ``event`` (of ``vehicle``, any if unset): cut to ``program`` (and ``pip``).
+
+    With ``hold_s``, cut back to ``then`` (default: the previous program) afterwards.
+    """
+
+    event: str
+    vehicle: str | None = None
+    program: str
+    pip: str | None = None
+    hold_s: float | None = None
+    then: str | None = None
+
+
+DEFAULT_RULES = [
+    DirectorRule(event="liftoff", program="@booster", pip="@sustainer"),
+    DirectorRule(event="separation", program="@sustainer", pip="@booster"),
+    DirectorRule(event="apogee", vehicle="booster", program="@booster", pip="@sustainer",
+                 hold_s=6, then="@sustainer"),
+    DirectorRule(event="main", vehicle="booster", program="@booster", pip="@sustainer",
+                 hold_s=10, then="@sustainer"),
+    DirectorRule(event="apogee", vehicle="sustainer", program="@sustainer", pip="@booster"),
+    DirectorRule(event="main", vehicle="sustainer", program="@sustainer", pip="@booster"),
+]
 
 
 class OverlayOptions(BaseModel):
@@ -89,12 +92,33 @@ class OverlayOptions(BaseModel):
     push_hz: float = 10.0
     mjpeg_fps: float = 30.0
     jpeg_quality: int = 80
-    patterns: list[str] = ["telemetry.*", "position.*", "tracker.*", "autoaim.*", "stream.*"]
+    patterns: list[str] = ["telemetry.*", "position.*", "tracker.*", "autoaim.*", "stream.*",
+                           "vehicle.*", "mission.*"]
+    #: Folder with replacement page files (``index.html``, ``overlay.css``, ``overlay.js``).
+    web_dir: Path | None = None
+    #: Offline maps for the mini-map (default: ``ui_settings.maps_dir``).
+    maps_dir: Path | None = None
+    # ---- director defaults (the Stream panel changes them live)
+    theme: str = "orbit"
+    layout: str = "pip"
+    units: str | None = None  # default: ui_settings.units
+    program: str | None = None  # camera name; default: the first camera
+    pip: str | None = None
+    auto_director: bool = True
+    director_rules: list[DirectorRule] = DEFAULT_RULES
+    show: dict[str, bool] = {}
+    #: Gauge full-scale values (SI: m, m/s) per stage for the broadcast gauges.
+    gauge_max: dict[str, dict[str, float]] = {
+        "sustainer": {"alt": 27_500.0, "speed": 900.0},
+        "booster": {"alt": 4_600.0, "speed": 450.0},
+    }
+    #: Timeline half-width (s) and the event-label language.
+    timeline_s: float = 120.0
 
 
 @register_plugin("overlay")
 class OverlayServer(Plugin):
-    """HTTP overlay page, live-state websocket and MJPEG video for OBS."""
+    """Broadcast overlay page, director, live-state websocket, MJPEG video and map tiles for OBS."""
 
     Options = OverlayOptions
     stop_order = 50
@@ -106,24 +130,212 @@ class OverlayServer(Plugin):
         self._loop: asyncio.AbstractEventLoop | None = None
         self._ready = threading.Event()
         self.url = f"http://{self.opts.host}:{self.opts.port}"
+        o = self.opts
+        self.director: dict[str, Any] = {
+            "theme": o.theme if o.theme in THEMES else "orbit",
+            "layout": o.layout if o.layout in LAYOUTS else "pip",
+            "units": o.units,
+            "program": o.program, "pip": o.pip,
+            "auto": o.auto_director,
+            "show": {e: bool(o.show.get(e, True)) for e in ELEMENTS},
+            "message": None,
+            "last_cut": None,
+        }
+        self._revert: tuple[float, str, str | None] | None = None  # (at, program, pip)
+        self._tiles: Any = None
+        self._tiles_checked = False
+
+    # ---------------------------------------------------------------- cameras
+    def cameras(self) -> list[dict[str, Any]]:
+        app = self.ctx.app
+        out = []
+        for p in (app.plugins.values() if app else []):
+            if p.type_name == "video":
+                age = time.time() - p.latest_t if getattr(p, "latest_t", 0) else None
+                label = p.name.replace("_", " ").upper()
+                out.append({"name": p.name, "vehicle": p.vehicle, "label": label,
+                            "age_s": None if age is None else round(age, 2)})
+        return out
+
+    def resolve_camera(self, ref: str | None) -> str | None:
+        """``@stage`` -> that stage's first camera; a name -> itself if it exists; else ``None``."""
+        if not ref:
+            return None
+        cams = self.cameras()
+        if ref.startswith("@"):
+            stage = ref[1:]
+            return next((c["name"] for c in cams if c["vehicle"] == stage), None)
+        return ref if any(c["name"] == ref for c in cams) else None
+
+    # --------------------------------------------------------------- director
+    def director_state(self) -> dict[str, Any]:
+        with self._lock:
+            d = dict(self.director)
+            d["show"] = dict(d["show"])
+        cams = self.cameras()
+        names = [c["name"] for c in cams]
+        if d["program"] not in names:
+            d["program"] = names[0] if names else None
+        if d["pip"] not in names or d["pip"] == d["program"]:
+            d["pip"] = next((n for n in names if n != d["program"]), None)
+        msg = d.get("message")
+        if msg and msg.get("until") and msg["until"] < time.time():
+            d["message"] = None
+        d["cameras"] = cams
+        d["themes"], d["layouts"], d["elements"] = list(THEMES), list(LAYOUTS), list(ELEMENTS)
+        return d
+
+    def _cut(self, program: str | None, pip: str | None, why: str) -> None:
+        if program:
+            self.director["program"] = program
+        if pip is not None:
+            self.director["pip"] = pip or None
+        self.director["last_cut"] = {"t": time.time(), "why": why}
+        self.count("cuts")
+
+    def _on_event(self, ev: dict[str, Any]) -> None:
+        if not self.director["auto"]:
+            return
+        for r in self.opts.director_rules:
+            if r.event != ev.get("event") or (r.vehicle and r.vehicle != ev.get("vehicle")):
+                continue
+            prog = self.resolve_camera(r.program)
+            if not prog:
+                continue
+            pip = self.resolve_camera(r.pip) if r.pip else None
+            prev = (self.director["program"], self.director["pip"])
+            self._cut(prog, pip or "", f"auto: {ev.get('vehicle', '')} {ev.get('event')}")
+            if r.hold_s:
+                back = self.resolve_camera(r.then) if r.then else prev[0]
+                self._revert = (time.time() + r.hold_s, back or prev[0], prev[1] if not r.then else None)
+            else:
+                self._revert = None
+            break
+
+    def _tick_director(self) -> None:
+        with self._lock:
+            rv = self._revert
+            if rv and time.time() >= rv[0] and self.director["auto"]:
+                self._revert = None
+                prog, pip = rv[1], rv[2]
+                if pip is None and prog:  # keep the other camera in the PiP
+                    pip = next((c["name"] for c in self.cameras() if c["name"] != prog), "")
+                self._cut(prog, pip, "auto: hold over")
+
+    def handle_command(self, cmd: dict[str, Any]) -> None:
+        c = cmd.get("cmd")
+        with self._lock:
+            d = self.director
+            if c == "set_program":
+                cam = self.resolve_camera(cmd.get("camera"))
+                if not cam:
+                    raise ValueError(f"no camera {cmd.get('camera')!r}")
+                d["auto"] = False if cmd.get("manual", True) else d["auto"]
+                self._revert = None
+                self._cut(cam, None, "manual")
+            elif c == "set_pip":
+                ref = cmd.get("camera")
+                cam = self.resolve_camera(ref) if ref else ""
+                if ref and not cam:
+                    raise ValueError(f"no camera {ref!r}")
+                d["pip"] = cam or None
+            elif c == "swap":
+                d["program"], d["pip"] = d["pip"] or d["program"], d["program"]
+                d["auto"] = False
+            elif c == "set_layout":
+                if cmd.get("layout") not in LAYOUTS:
+                    raise ValueError(f"layout must be one of {LAYOUTS}")
+                d["layout"] = cmd["layout"]
+            elif c == "set_theme":
+                if cmd.get("theme") not in THEMES:
+                    raise ValueError(f"theme must be one of {THEMES}")
+                d["theme"] = cmd["theme"]
+            elif c == "set_units":
+                d["units"] = cmd.get("units") if cmd.get("units") in ("imperial", "metric") else None
+            elif c == "show":
+                el = cmd.get("element")
+                if el not in ELEMENTS:
+                    raise ValueError(f"element must be one of {ELEMENTS}")
+                d["show"][el] = bool(cmd.get("on", True))
+            elif c == "message":
+                secs = float(cmd.get("seconds") or 0)
+                d["message"] = {"text": str(cmd.get("text", ""))[:200], "sub": str(cmd.get("sub", ""))[:200],
+                                "t": time.time(), "until": time.time() + secs if secs > 0 else None}
+            elif c == "clear_message":
+                d["message"] = None
+            elif c == "auto":
+                d["auto"] = bool(cmd.get("on", True))
+                self._revert = None
+            else:
+                super().handle_command(cmd)
+                return
+        self.publish("director", self.director_state())
 
     # --------------------------------------------------------------- state cache
     def on_start(self) -> None:
-        self.subscribe(*self.opts.patterns, handler=self._on_msgs, maxsize=20_000)
+        self.subscribe(*self.opts.patterns, "event.*", handler=self._on_msgs, maxsize=20_000)
+        self.accept_commands()
 
     def _on_msgs(self, msgs: list[Message]) -> None:
         with self._lock:
             for m in msgs:
                 cat, _, name = m.topic.partition(".")
+                if cat == "event":
+                    self._on_event(m.data)
+                    continue
                 self.latest.setdefault(cat, {})[name] = m.data
+                if cat == "mission" and m.data.get("mode") == "idle" and not m.data.get("events"):
+                    self._revert = None
+
+    def site(self) -> dict[str, Any]:
+        app = self.ctx.app
+        if app is None:
+            return {}
+        st = app.config.station
+        loc = st.location.model_dump() if st.location else None
+        pad = st.pad.model_dump() if getattr(st, "pad", None) else loc
+        return {"pad": pad, "station": loc, "mission_name": getattr(st, "mission_name", ""),
+                "station_name": st.name, "logo": bool(getattr(st, "logo", None)),
+                "units": getattr(app.config.ui_settings, "units", "imperial"),
+                "map": self._map_info(), "gauge_max": self.opts.gauge_max,
+                "timeline_s": self.opts.timeline_s}
 
     def state_json(self) -> str:
+        self._tick_director()
         with self._lock:
             snap = {k: dict(v) for k, v in self.latest.items()}
         snap["t"] = time.time()
         app = self.ctx.app
         snap["vehicles"] = app.vehicles() if app else {}
+        snap["director"] = self.director_state()
+        snap["site"] = self.site()
         return json.dumps(snap, default=_json_default)
+
+    # ------------------------------------------------------------------ tiles
+    def _store(self) -> Any:
+        if not self._tiles_checked:
+            self._tiles_checked = True
+            from ..maps.tiles import TileStore
+
+            app = self.ctx.app
+            d = self.opts.maps_dir or (app.config.ui_settings.maps_dir if app else Path("maps"))
+            files = sorted(Path(d).glob("*.mbtiles")) if Path(d).is_dir() else []
+            files.sort(key=lambda p: ("imagery" not in p.name, "topo" in p.name))
+            if files:
+                try:
+                    self._tiles = TileStore(files[0])
+                except OSError as e:
+                    self.log.warning("map %s: %s", files[0], e)
+        return self._tiles
+
+    def _map_info(self) -> dict[str, Any] | None:
+        s = self._store()
+        if s is None:
+            return None
+        zr = s.zoom_range()
+        meta = s.metadata()
+        return {"minzoom": zr[0] if zr else 0, "maxzoom": zr[1] if zr else 0,
+                "attribution": meta.get("attribution", "")}
 
     # -------------------------------------------------------------------- server
     def run(self) -> None:
@@ -141,10 +353,14 @@ class OverlayServer(Plugin):
         app = web.Application()
         app.add_routes([
             web.get("/", self._index),
+            web.get("/static/{file}", self._static),
             web.get("/ws", self._ws),
             web.get("/api/state", self._api_state),
+            web.get("/api/director", self._api_director),
             web.get("/video/{name}.mjpg", self._mjpeg),
             web.get("/video/{name}.jpg", self._jpeg),
+            web.get("/tiles/{z}/{x}/{y}", self._tile),
+            web.get("/brand/logo", self._logo),
         ])
         runner = web.AppRunner(app)
         await runner.setup()
@@ -154,16 +370,69 @@ class OverlayServer(Plugin):
         self.log.info("overlay at %s/", self.url)
         self._ready.set()
         try:
+            last_pub = 0.0
             while not self.stopping:
                 await asyncio.sleep(0.1)
+                self._tick_director()
+                if time.monotonic() - last_pub >= 1.0:  # director state for the UI and recordings
+                    last_pub = time.monotonic()
+                    self.publish("director", self.director_state())
         finally:
             await runner.cleanup()
+            if self._tiles is not None:
+                self._tiles.close()
 
     def wait_ready(self, timeout: float = 5.0) -> bool:
         return self._ready.wait(timeout)
 
+    def _web_file(self, name: str) -> Path | None:
+        for d in (self.opts.web_dir, WEB_DIR):
+            if d is not None:
+                f = (Path(d) / name).resolve()
+                if f.parent == Path(d).resolve() and f.is_file():  # no path traversal
+                    return f
+        return None
+
     async def _index(self, request: web.Request) -> web.Response:
-        return web.Response(text=OVERLAY_HTML, content_type="text/html")
+        f = self._web_file("index.html")
+        if f is None:
+            raise web.HTTPNotFound(text="overlay page missing")
+        return web.Response(text=f.read_text(encoding="utf-8"), content_type="text/html",
+                            headers={"Cache-Control": "no-cache"})
+
+    async def _static(self, request: web.Request) -> web.Response:
+        name = request.match_info["file"]
+        f = self._web_file(name)
+        if f is None:
+            raise web.HTTPNotFound()
+        types = {".js": "application/javascript", ".css": "text/css", ".svg": "image/svg+xml",
+                 ".png": "image/png", ".woff2": "font/woff2", ".html": "text/html"}
+        return web.Response(body=f.read_bytes(), content_type=types.get(f.suffix, "application/octet-stream"),
+                            headers={"Cache-Control": "no-cache"})
+
+    async def _api_director(self, request: web.Request) -> web.Response:
+        return web.Response(text=json.dumps(self.director_state(), default=_json_default),
+                            content_type="application/json")
+
+    async def _tile(self, request: web.Request) -> web.Response:
+        try:
+            z, x = int(request.match_info["z"]), int(request.match_info["x"])
+            y = int(request.match_info["y"].split(".")[0])
+        except ValueError as e:
+            raise web.HTTPBadRequest() from e
+        store = self._store()
+        data = store.get(z, x, y) if store is not None else None
+        if not data:
+            raise web.HTTPNotFound()
+        ctype = "image/png" if data[:4] == b"\x89PNG" else "image/jpeg"
+        return web.Response(body=data, content_type=ctype, headers={"Cache-Control": "max-age=86400"})
+
+    async def _logo(self, request: web.Request) -> web.Response:
+        app = self.ctx.app
+        logo = getattr(app.config.station, "logo", None) if app else None
+        if not logo or not Path(logo).is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(Path(logo))
 
     async def _api_state(self, request: web.Request) -> web.Response:
         return web.Response(text=self.state_json(), content_type="application/json")

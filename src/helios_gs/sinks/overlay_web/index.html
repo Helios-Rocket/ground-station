@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Helios broadcast</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/overlay.css">
+</head>
+<body>
+<!--
+  Helios broadcast overlay. Designed on a 1920x1080 canvas and scaled to fit,
+  so it looks the same in a 720p or 4K OBS browser source.
+  Layers (bottom to top): cameras, slate, vignette, theme overlays, callouts.
+-->
+<div id="stage" class="theme-orbit layout-pip">
+  <div id="cams"></div>
+  <div id="slate"><div class="slate-inner"><div class="slate-title">NO SIGNAL</div><div class="slate-sub" id="slate-sub"></div></div></div>
+  <div id="vignette"></div>
+
+  <!-- Shared elements -->
+  <div id="brand" class="el-brand"><img id="logo" alt=""><div><div id="mission-name"></div><div id="brand-sub"></div></div></div>
+  <div id="live" class="el-live"><span class="live-dot"></span><span id="live-text">LIVE</span></div>
+  <div id="pip-label"></div>
+  <div id="split-labels"><div class="sl" id="sl-left"></div><div class="sl" id="sl-right"></div></div>
+
+  <!-- ORBIT: clean, cinematic, SpaceX-like -->
+  <div class="theme-layer orbit">
+    <div class="orbit-band"></div>
+    <div class="orbit-stage el-stages" id="orbit-sustainer" data-v="sustainer"></div>
+    <div class="orbit-stage el-stages right" id="orbit-booster" data-v="booster"></div>
+    <div class="orbit-center">
+      <div class="orbit-mission" id="orbit-mission"></div>
+      <div class="orbit-clock el-clock" id="orbit-clock">T  00:00:00</div>
+      <svg class="orbit-timeline el-timeline" id="orbit-timeline" viewBox="0 0 1000 150"></svg>
+    </div>
+  </div>
+
+  <!-- HUD: data-rich mission-control look -->
+  <div class="theme-layer hud">
+    <div class="hud-frame"><i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i></div>
+    <div class="hud-top el-clock"><div class="hud-clock" id="hud-clock"></div><div class="hud-mode" id="hud-mode"></div></div>
+    <div class="hud-col left el-stages" id="hud-sustainer" data-v="sustainer"></div>
+    <div class="hud-col right el-stages" id="hud-booster" data-v="booster"></div>
+    <canvas class="hud-map el-map" id="hud-map" width="400" height="400"></canvas>
+    <canvas class="hud-horizon el-attitude" id="hud-horizon" width="300" height="300"></canvas>
+    <div class="hud-ticker el-timeline" id="hud-ticker"></div>
+  </div>
+
+  <!-- MINIMAL: the camera, a clock and one line per stage -->
+  <div class="theme-layer minimal">
+    <div class="min-clock el-clock" id="min-clock"></div>
+    <div class="min-stages el-stages" id="min-stages"></div>
+  </div>
+
+  <div id="countdown" class="el-countdown"></div>
+  <div id="callout" class="el-callouts"><div class="co-kicker" id="co-kicker"></div><div class="co-title" id="co-title"></div><div class="co-sub" id="co-sub"></div></div>
+  <div id="lower3" class="el-lower_third"><div class="l3-bar"></div><div><div class="l3-text" id="l3-text"></div><div class="l3-sub" id="l3-sub"></div></div></div>
+  <div id="conn">CONNECTING…</div>
+</div>
+<script src="/static/overlay.js"></script>
+</body>
+</html>

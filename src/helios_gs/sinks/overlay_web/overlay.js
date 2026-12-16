@@ -1,0 +1,600 @@
+/* Helios broadcast overlay.
+ *
+ * Data: the server pushes the whole live state over /ws (~10 Hz). Values are
+ * eased toward their targets every animation frame, so numbers and gauges
+ * move smoothly at 60 fps without more network traffic. The mission clock is
+ * computed locally from T-0. Everything else (theme, layout, cameras,
+ * visible elements, lower-thirds) follows the server's "director" state, which
+ * the ground station operator controls (or ?lock=1 + query parameters).
+ */
+(() => {
+  "use strict";
+  const W = 1920, H = 1080;
+  const Q = new URLSearchParams(location.search);
+  const LOCK = Q.get("lock") === "1";
+  const $ = (id) => document.getElementById(id);
+  const stage = $("stage");
+  const STAGES = ["sustainer", "booster"];
+  const COLORS = { sustainer: "#4aa3ff", booster: "#ffa726" };
+  const TITLES = { sustainer: "SUSTAINER", booster: "BOOSTER" };
+  const PHASES = { pad: "ON PAD", boost: "POWERED", coast: "COAST", drogue: "DROGUE", main: "MAIN",
+                   landed: "LANDED" };
+
+  if (Q.get("bg") === "transparent") stage.classList.add("transparent");
+
+  // ------------------------------------------------------------ scaling
+  function fit() {
+    const s = Math.min(innerWidth / W, innerHeight / H);
+    stage.style.transform = `translate(${(innerWidth - W * s) / 2}px, ${(innerHeight - H * s) / 2}px) scale(${s})`;
+  }
+  addEventListener("resize", fit);
+  fit();
+
+  // --------------------------------------------------------------- units
+  let UNITS = Q.get("units") || "imperial";
+  const FT = 0.3048, MPH = 0.44704;
+  const fmtInt = (v) => Math.round(v).toLocaleString("en-US");
+  const U = {
+    alt(m) { return UNITS === "metric" ? (Math.abs(m) >= 10000 ? [(m / 1000).toFixed(1), "KM"] : [fmtInt(m), "M"])
+                                        : [fmtInt(m / FT), "FT"]; },
+    speed(v) { return UNITS === "metric" ? [fmtInt(v * 3.6), "KM/H"] : [fmtInt(v / MPH), "MPH"]; },
+    vspeed(v) { return UNITS === "metric" ? [fmtInt(v), "M/S"] : [fmtInt(v / FT), "FT/S"]; },
+    dist(m) { return UNITS === "metric" ? [(m / 1000).toFixed(2), "KM"] : [(m / 1609.344).toFixed(2), "MI"]; },
+  };
+
+  // --------------------------------------------------------------- state
+  let S = null;            // latest server state
+  let recvAt = 0;          // performance.now() of the last message
+  let serverSkew = 0;      // server time - local time (s)
+  const smooth = {};       // eased display values
+  function ease(key, target, dt, rate = 8) {
+    if (target == null || !isFinite(target)) { delete smooth[key]; return null; }
+    const cur = smooth[key];
+    if (cur == null || Math.abs(target - cur) > Math.abs(target) * 0.6 + 500) { smooth[key] = target; return target; }
+    const k = 1 - Math.exp(-rate * dt);
+    return (smooth[key] = cur + (target - cur) * k);
+  }
+  const veh = (v) => (S && S.vehicle && S.vehicle[v]) || null;
+  const mission = () => {
+    if (!S || !S.mission) return null;
+    const ms = Object.values(S.mission);
+    return ms.length ? ms[0] : null;
+  };
+  const isLost = (st) => !st || (st.stale || []).includes("alt_agl") || st.alt_agl == null;
+  function tPlus(m) {
+    if (!m) return null;
+    const now = Date.now() / 1000 + serverSkew;
+    if (m.t0 != null && (m.mode === "flight" || m.mode === "countdown")) return now - m.t0;
+    return m.t_plus;
+  }
+  function fmtClock(t) {
+    if (t == null) return "T  --:--:--";
+    const neg = t < 0, s = neg ? Math.ceil(-t) : Math.floor(t);
+    const p = (n) => String(n).padStart(2, "0");
+    return `T${neg ? "−" : "+"} ${p(Math.floor(s / 3600))}:${p(Math.floor(s % 3600 / 60))}:${p(s % 60)}`;
+  }
+
+  // ------------------------------------------------------------ director
+  let D = { theme: Q.get("theme") || "orbit", layout: Q.get("layout") || "pip", show: {} };
+  const camImgs = {};
+  const camOk = {};
+  function camera(name) {
+    if (!name) return null;
+    if (!camImgs[name]) {
+      const img = new Image();
+      img.alt = name;
+      img.onload = () => { camOk[name] = true; };
+      img.onerror = () => {
+        camOk[name] = false;
+        setTimeout(() => { img.src = `/video/${name}.mjpg?r=${Date.now()}`; }, 2000);
+      };
+      img.src = `/video/${name}.mjpg`;
+      $("cams").appendChild(img);
+      camImgs[name] = img;
+    }
+    return camImgs[name];
+  }
+  function applyDirector(d) {
+    if (!LOCK && d) D = { ...d };
+    if (LOCK) {
+      D.theme = Q.get("theme") || "orbit";
+      D.layout = Q.get("layout") || "pip";
+      D.program = Q.get("program") || D.program || (S && S.director && S.director.program);
+      D.pip = Q.get("pip") || D.pip || (S && S.director && S.director.pip);
+      D.cameras = (S && S.director && S.director.cameras) || [];
+      D.show = (S && S.director && S.director.show) || {};
+    }
+    stage.className = stage.className.replace(/\b(theme|layout)-\S+/g, "").trim()
+      + ` theme-${D.theme} layout-${D.layout}`;
+    if (!LOCK && D.units) UNITS = D.units;
+    else if (!Q.get("units") && S && S.site && S.site.units) UNITS = S.site.units;
+    for (const el of ["clock", "timeline", "stages", "map", "attitude", "callouts", "countdown", "brand", "live",
+                      "lower_third"]) {
+      const on = !D.show || D.show[el] !== false;
+      document.querySelectorAll(".el-" + el).forEach((n) => n.classList.toggle("hide-el", !on));
+    }
+    const cams = D.cameras || [];
+    cams.forEach((c) => camera(c.name));
+    for (const [name, img] of Object.entries(camImgs)) {
+      img.classList.toggle("program", name === D.program);
+      img.classList.toggle("pip", name === D.pip && D.layout !== "full" && name !== D.program);
+    }
+    const label = (n) => { const c = cams.find((c) => c.name === n); return c ? c.label : (n || ""); };
+    const pl = $("pip-label");
+    pl.textContent = label(D.pip);
+    pl.classList.toggle("on", !!D.pip);
+    $("sl-left").textContent = label(D.program);
+    $("sl-right").textContent = label(D.pip);
+    // Slate when the program camera has no picture (never loaded, or frames stale > 3 s).
+    const prog = cams.find((c) => c.name === D.program);
+    const stale = !prog || prog.age_s == null || prog.age_s > 3 || camOk[D.program] === false;
+    $("slate").classList.toggle("on", stale);
+    $("slate-sub").textContent = prog ? prog.label : "NO CAMERA";
+    // Lower third.
+    const msg = D.message;
+    $("l3-text").textContent = msg ? msg.text : "";
+    $("l3-sub").textContent = msg ? msg.sub || "" : "";
+    $("lower3").classList.toggle("on", !!(msg && msg.text));
+  }
+
+  // ------------------------------------------------------------ branding
+  let brandDone = false;
+  function applySite(site) {
+    if (!site || brandDone) return;
+    brandDone = true;
+    $("mission-name").textContent = (site.mission_name || "").toUpperCase();
+    $("orbit-mission").textContent = (site.mission_name || "").toUpperCase();
+    $("brand-sub").textContent = (site.station_name || "").toUpperCase();
+    if (site.logo) { $("logo").src = "/brand/logo"; $("logo").classList.add("on"); }
+    if (/SIM/i.test(site.station_name || "")) {
+      $("live").classList.add("rehearsal");
+      $("live-text").textContent = "SIMULATION";
+    }
+  }
+
+  // ------------------------------------------------------------- ORBIT
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const svg = (tag, attrs = {}, parent) => {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (parent) parent.appendChild(e);
+    return e;
+  };
+  // 270° gauge arc of radius r centred in a 168 px box.
+  const GA = { cx: 84, cy: 84, r: 72, start: 135, span: 270 };
+  function arcPath(f) {
+    const a0 = (GA.start) * Math.PI / 180, a1 = (GA.start + GA.span * f) * Math.PI / 180;
+    const p = (a) => [GA.cx + GA.r * Math.cos(a), GA.cy + GA.r * Math.sin(a)];
+    const [x0, y0] = p(a0), [x1, y1] = p(a1);
+    return `M ${x0} ${y0} A ${GA.r} ${GA.r} 0 ${GA.span * f > 180 ? 1 : 0} 1 ${x1} ${y1}`;
+  }
+  const FULL_ARC = arcPath(1);
+  const ARC_LEN = GA.r * Math.PI * 2 * GA.span / 360;
+  function makeGauge(label, color) {
+    const g = document.createElement("div");
+    g.className = "gauge";
+    const s = svg("svg", { viewBox: "0 0 168 168" }, g);
+    svg("path", { d: FULL_ARC, fill: "none", stroke: "rgba(255,255,255,.18)", "stroke-width": 7, "stroke-linecap": "round" }, s);
+    const val = svg("path", { d: FULL_ARC, fill: "none", stroke: color, "stroke-width": 7, "stroke-linecap": "round",
+                              "stroke-dasharray": `${ARC_LEN} ${ARC_LEN}`, "stroke-dashoffset": ARC_LEN }, s);
+    const peak = svg("line", { stroke: "#fff", "stroke-width": 3, opacity: 0 }, s);
+    g.insertAdjacentHTML("beforeend", `<div class="g-val num">—</div><div class="g-unit"></div><div class="g-label">${label}</div>`);
+    return { el: g, val, peak, num: g.querySelector(".g-val"), unit: g.querySelector(".g-unit"), last: "" };
+  }
+  function setGauge(g, frac, text, unit, peakFrac) {
+    frac = Math.max(0, Math.min(1, frac || 0));
+    g.val.setAttribute("stroke-dashoffset", ARC_LEN * (1 - frac));
+    if (text !== g.last) { g.num.textContent = text; g.last = text; }
+    if (g.unit.textContent !== unit) g.unit.textContent = unit;
+    if (peakFrac != null && peakFrac > 0.01) {
+      const a = (GA.start + GA.span * Math.min(1, peakFrac)) * Math.PI / 180;
+      const c = Math.cos(a), s = Math.sin(a);
+      g.peak.setAttribute("x1", GA.cx + (GA.r - 9) * c); g.peak.setAttribute("y1", GA.cy + (GA.r - 9) * s);
+      g.peak.setAttribute("x2", GA.cx + (GA.r + 9) * c); g.peak.setAttribute("y2", GA.cy + (GA.r + 9) * s);
+      g.peak.setAttribute("opacity", 0.9);
+    } else g.peak.setAttribute("opacity", 0);
+  }
+  const ROCKET = (color) => `<svg viewBox="-16 -60 32 120"><g class="rk">
+    <path d="M0 -58 C 9 -44 10 -30 10 -14 L10 40 L-10 40 L-10 -14 C -10 -30 -9 -44 0 -58 Z" fill="${color}" opacity=".95"/>
+    <path d="M10 22 L16 46 L10 40 Z M-10 22 L-16 46 L-10 40 Z" fill="${color}"/>
+    <path class="flame" d="M-6 41 Q0 70 6 41 Z" fill="#ffd27a" opacity="0"/></g></svg>`;
+  const orbit = {};
+  for (const v of STAGES) {
+    const root = $("orbit-" + v);
+    root.innerHTML = `<div class="os-title" style="color:${COLORS[v]}"><span>${TITLES[v]}</span>
+      <span class="phase"></span><span class="lost">SIGNAL LOST</span></div>
+      <div class="os-gauges"></div><div class="os-extra num"></div>`;
+    const box = root.querySelector(".os-gauges");
+    const speed = makeGauge("SPEED", COLORS[v]), alt = makeGauge("ALTITUDE", COLORS[v]);
+    const icon = document.createElement("div");
+    icon.className = "os-icon";
+    icon.innerHTML = ROCKET(COLORS[v]);
+    box.append(speed.el, alt.el, icon);
+    orbit[v] = { root, speed, alt, icon: icon.querySelector("svg"), flame: icon.querySelector(".flame"),
+                 phase: root.querySelector(".phase"), extra: root.querySelector(".os-extra") };
+  }
+  function drawOrbitStage(v, dt) {
+    const o = orbit[v], st = veh(v);
+    const lost = isLost(st);
+    o.root.classList.toggle("lost-on", lost && !!st);
+    o.root.style.visibility = st ? "visible" : "hidden";
+    if (!st) return;
+    const gm = (S.site && S.site.gauge_max && S.site.gauge_max[v]) || { alt: 30000, speed: 1000 };
+    const spd = ease(v + ".speed", st.speed, dt), alt = ease(v + ".alt", st.alt_agl, dt);
+    const sMax = Math.max(gm.speed, (st.max_speed || 0) * 1.1), aMax = Math.max(gm.alt, (st.max_alt_agl || 0) * 1.1);
+    if (spd != null) { const [t, u] = U.speed(spd); setGauge(o.speed, spd / sMax, t, u, (st.max_speed || 0) / sMax); }
+    if (alt != null) { const [t, u] = U.alt(alt); setGauge(o.alt, alt / aMax, t, u, (st.max_alt_agl || 0) / aMax); }
+    const ph = PHASES[st.phase] || (st.phase || "").toUpperCase();
+    if (o.phase.textContent !== ph) o.phase.textContent = ph;
+    const att = st.attitude;
+    const pitch = att && att.pitch_deg != null ? att.pitch_deg : 90;
+    const lean = ease(v + ".lean", 90 - pitch, dt, 5) || 0;
+    o.icon.style.transform = `rotate(${(v === "booster" ? -1 : 1) * lean}deg)`;
+    o.flame.setAttribute("opacity", st.phase === "boost" || (st.accel || 0) > 15 ? 0.95 : 0);
+    const mach = st.mach != null ? `MACH ${st.mach.toFixed(2)}` : "";
+    const vs = st.vvel != null ? U.vspeed(st.vvel) : null;
+    const g = st.accel != null ? `${(st.accel / 9.80665).toFixed(1)} G` : "";
+    const extra = [mach, vs ? `V/S ${vs[0]} ${vs[1]}` : "", g].filter(Boolean).join("   ·   ");
+    if (o.extra.textContent !== extra) o.extra.textContent = extra;
+  }
+
+  // Curved timeline: now at the top of the arc, past to the left, future to the right.
+  // Time is compressed logarithmically so the busy first seconds stay readable.
+  const TL = $("orbit-timeline");
+  const TLG = { cx: 500, cy: 1700, r: 1700, half: 0.29 }; // gentle arc; half-angle (rad)
+  const TL_TOP = 62; // y of "now" (the top of the arc) inside the svg
+  const EVENT_NAMES = { liftoff: "Liftoff", mach1: "Mach 1", max_q: "Max-Q", burnout: "Burnout",
+    separation: "Stage sep", ignition: "Stage 2 ignition", burnout2: "Stage 2 burnout", apogee: "Apogee",
+    main: "Main chute", landing: "Landing" };
+  function tlPos(dt, span) {
+    const k = 8;
+    const f = Math.sign(dt) * Math.log1p(Math.abs(dt) / k) / Math.log1p(span / k);
+    const a = Math.max(-1, Math.min(1, f)) * TLG.half;
+    return [TLG.cx + TLG.r * Math.sin(a), TLG.cy - TLG.r * Math.cos(a) + 0, Math.abs(f) <= 1];
+  }
+  let tlLast = 0;
+  function drawTimeline(now) {
+    if (now - tlLast < 100) return; // 10 Hz is plenty
+    tlLast = now;
+    const m = mission();
+    TL.textContent = "";
+    if (!m) return;
+    const span = (S.site && S.site.timeline_s) || 120;
+    const t = tPlus(m) ?? 0;
+    const yTop = TLG.cy - TLG.r - TL_TOP;
+    // Arc (past half solid).
+    const p0 = tlPos(-span, span), p1 = tlPos(span, span);
+    svg("path", { class: "arc", d: `M ${p0[0]} ${p0[1] - yTop} A ${TLG.r} ${TLG.r} 0 0 1 ${p1[0]} ${p1[1] - yTop}` }, TL);
+    svg("path", { class: "arc-done", d: `M ${p0[0]} ${p0[1] - yTop} A ${TLG.r} ${TLG.r} 0 0 1 500 ${TL_TOP}` }, TL);
+    svg("circle", { class: "now", cx: 500, cy: TL_TOP, r: 4, fill: "#fff" }, TL);
+    const done = new Set((m.events || []).map((e) => e.vehicle + ":" + e.event));
+    const items = [];
+    const name = (e) => e.label && e.label !== e.event ? e.label : (EVENT_NAMES[e.event] || e.event);
+    for (const e of m.events || []) items.push({ t: e.t_plus, label: name(e), v: e.vehicle, done: true });
+    for (const p of m.plan || []) {
+      const vs = p.vehicle ? [p.vehicle] : STAGES;
+      for (const v of vs) if (!done.has(v + ":" + p.event)) items.push({ t: p.t, label: name(p), v, done: false });
+    }
+    // Merge same-label events within 1.5 s (both stages' liftoff) into one node.
+    items.sort((a, b) => a.t - b.t);
+    const merged = [];
+    for (const it of items) {
+      const prev = merged[merged.length - 1];
+      if (prev && prev.label === it.label && Math.abs(prev.t - it.t) < 1.5) { prev.v = "both"; continue; }
+      merged.push({ ...it });
+    }
+    const placed = [];
+    for (const it of merged) {
+      if (it.t == null) continue;
+      const [x, y, inside] = tlPos(it.t - t, span);
+      if (!inside) continue;
+      const yy = y - yTop;
+      const col = it.v === "both" ? "#ffffff" : COLORS[it.v] || "#fff";
+      svg("circle", { cx: x, cy: yy, r: it.done ? 8 : 7, class: "ev " + (it.done ? "done" : "todo"),
+                      stroke: col, fill: it.done ? col : undefined }, TL);
+      // Labels: above first, then below; skip if it would collide.
+      const text = it.label.toUpperCase();
+      const w = text.length * 9 + 10;
+      for (const dy of [-16, 28, -34, 46]) {
+        const box = [x - w / 2, yy + dy - 14, x + w / 2, yy + dy + 2];
+        if (placed.some((b) => !(box[2] < b[0] || box[0] > b[2] || box[3] < b[1] || box[1] > b[3]))) continue;
+        placed.push(box);
+        const tx = svg("text", { x, y: yy + dy, class: it.done ? "done" : "todo" }, TL);
+        tx.textContent = text;
+        break;
+      }
+    }
+  }
+
+  // --------------------------------------------------------------- HUD
+  const hud = {};
+  const spark = { sustainer: [], booster: [] };
+  for (const v of STAGES) {
+    const root = $("hud-" + v);
+    const rows = [["ALT", "alt"], ["SPD", "speed"], ["V/S", "vs"], ["ACC", "acc"], ["MACH", "mach"], ["Q", "q"], ["RNG", "rng"]];
+    root.innerHTML = `<h3 style="color:${COLORS[v]}"><span>${TITLES[v]}</span><span class="phase"></span></h3>
+      <div class="lost">◆ SIGNAL LOST</div>` + rows.map(([k, id]) =>
+      `<div class="hud-row"><span class="k">${k}</span><span><span class="v num" data-k="${id}">—</span><span class="u" data-u="${id}"></span></span></div>`).join("")
+      + `<canvas class="hud-spark" width="330" height="70"></canvas>`;
+    hud[v] = { root, phase: root.querySelector(".phase"), spark: root.querySelector("canvas"),
+               v: Object.fromEntries(rows.map(([, id]) => [id, root.querySelector(`[data-k="${id}"]`)])),
+               u: Object.fromEntries(rows.map(([, id]) => [id, root.querySelector(`[data-u="${id}"]`)])) };
+  }
+  const setTxt = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+  function drawHudStage(v, dt) {
+    const h = hud[v], st = veh(v);
+    h.root.style.visibility = st ? "visible" : "hidden";
+    if (!st) return;
+    h.root.classList.toggle("lost-on", isLost(st));
+    const set = (id, pair) => { setTxt(h.v[id], pair ? pair[0] : "—"); setTxt(h.u[id], pair ? pair[1] : ""); };
+    const alt = ease("h" + v + ".alt", st.alt_agl, dt), spd = ease("h" + v + ".spd", st.speed, dt);
+    set("alt", alt != null ? U.alt(alt) : null);
+    set("speed", spd != null ? U.speed(spd) : null);
+    set("vs", st.vvel != null ? U.vspeed(st.vvel) : null);
+    set("acc", st.accel != null ? [(st.accel / 9.80665).toFixed(1), "G"] : null);
+    set("mach", st.mach != null ? [st.mach.toFixed(2), ""] : null);
+    set("q", st.q_pa != null ? [(st.q_pa / 1000).toFixed(1), "KPA"] : null);
+    set("rng", st.range_m != null ? U.dist(st.range_m) : null);
+    setTxt(h.phase, PHASES[st.phase] || "");
+  }
+  function drawSparks() {
+    for (const v of STAGES) {
+      const c = hud[v].spark, ctx = c.getContext("2d"), pts = spark[v];
+      ctx.clearRect(0, 0, c.width, c.height);
+      if (pts.length < 2) continue;
+      const t1 = pts[pts.length - 1][0], t0 = t1 - 180;
+      const max = Math.max(10, ...pts.map((p) => p[1]));
+      ctx.strokeStyle = COLORS[v]; ctx.lineWidth = 2.5; ctx.beginPath();
+      pts.forEach(([t, a], i) => {
+        const x = (t - t0) / 180 * c.width, y = c.height - 4 - a / max * (c.height - 10);
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      });
+      ctx.stroke();
+      ctx.fillStyle = "rgba(111,247,255,.7)"; ctx.font = "12px monospace";
+      ctx.fillText("ALT · 3 MIN", 4, 12);
+    }
+  }
+  // Mini-map: offline tiles from the ground station, both tracks, pad.
+  const tiles = {};
+  const tracks = { sustainer: [], booster: [] };
+  function lonlatToWorld(lon, lat, z) {
+    const s = 256 * 2 ** z, la = Math.max(-85, Math.min(85, lat)) * Math.PI / 180;
+    return [(lon + 180) / 360 * s, (1 - Math.log(Math.tan(la) + 1 / Math.cos(la)) / Math.PI) / 2 * s];
+  }
+  function drawMap() {
+    const c = $("hud-map"), ctx = c.getContext("2d");
+    const site = S.site || {}, pad = site.pad;
+    ctx.fillStyle = "#081018"; ctx.fillRect(0, 0, c.width, c.height);
+    if (!pad) return;
+    const pts = [[pad.lon, pad.lat]];
+    for (const v of STAGES) { const st = veh(v); if (st && st.lat != null) pts.push([st.lon, st.lat]); }
+    // Zoom so everything fits with margin.
+    let z = 15;
+    const map = site.map;
+    for (; z > 5; z--) {
+      const w = pts.map((p) => lonlatToWorld(p[0], p[1], z));
+      const xs = w.map((p) => p[0]), ys = w.map((p) => p[1]);
+      if (Math.max(...xs) - Math.min(...xs) < c.width * 0.7 && Math.max(...ys) - Math.min(...ys) < c.height * 0.7) break;
+    }
+    const tz = map ? Math.min(z, map.maxzoom) : z;
+    const scale = 2 ** (z - tz);
+    const w = pts.map((p) => lonlatToWorld(p[0], p[1], z));
+    const cx = (Math.min(...w.map((p) => p[0])) + Math.max(...w.map((p) => p[0]))) / 2;
+    const cy = (Math.min(...w.map((p) => p[1])) + Math.max(...w.map((p) => p[1]))) / 2;
+    const ox = cx - c.width / 2, oy = cy - c.height / 2;
+    if (map) {
+      const ts = 256 * scale;
+      for (let tx = Math.floor(ox / ts); tx <= Math.floor((ox + c.width) / ts); tx++) {
+        for (let ty = Math.floor(oy / ts); ty <= Math.floor((oy + c.height) / ts); ty++) {
+          const key = `${tz}/${tx}/${ty}`;
+          let img = tiles[key];
+          if (!img) { img = tiles[key] = new Image(); img.src = `/tiles/${key}`; }
+          if (img.complete && img.naturalWidth) ctx.drawImage(img, tx * ts - ox, ty * ts - oy, ts, ts);
+        }
+      }
+      ctx.fillStyle = "rgba(0,10,20,.35)"; ctx.fillRect(0, 0, c.width, c.height);
+    }
+    const P = (lon, lat) => { const [x, y] = lonlatToWorld(lon, lat, z); return [x - ox, y - oy]; };
+    const [px, py] = P(pad.lon, pad.lat);
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.strokeRect(px - 6, py - 6, 12, 12);
+    for (const v of STAGES) {
+      const tr = tracks[v];
+      if (tr.length > 1) {
+        ctx.strokeStyle = COLORS[v]; ctx.lineWidth = 3; ctx.beginPath();
+        tr.forEach(([lon, lat], i) => { const [x, y] = P(lon, lat); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+        ctx.stroke();
+      }
+      const st = veh(v);
+      if (st && st.lat != null) {
+        const [x, y] = P(st.lon, st.lat);
+        ctx.fillStyle = COLORS[v]; ctx.beginPath(); ctx.arc(x, y, 7, 0, 7); ctx.fill();
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 2; ctx.stroke();
+      }
+      if (st && st.landing_est) {
+        const [x, y] = P(st.landing_est.lon, st.landing_est.lat);
+        ctx.strokeStyle = COLORS[v]; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.arc(x, y, 10, 0, 7); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+  }
+  // Artificial horizon for the stage on the program camera.
+  function drawHorizon(dt) {
+    const c = $("hud-horizon"), ctx = c.getContext("2d");
+    const cams = (D.cameras || []);
+    const prog = cams.find((x) => x.name === D.program);
+    const v = (prog && STAGES.includes(prog.vehicle)) ? prog.vehicle : "sustainer";
+    const att = (veh(v) || {}).attitude;
+    const R = c.width / 2;
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.save(); ctx.translate(R, R);
+    ctx.beginPath(); ctx.arc(0, 0, R - 4, 0, 7); ctx.clip();
+    ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(-R, -R, 2 * R, 2 * R);
+    if (att && att.pitch_deg != null) {
+      const pitch = ease("hz.p", att.pitch_deg, dt, 6), roll = att.tilt_only ? 0 : ease("hz.r", att.roll_deg || 0, dt, 6);
+      ctx.rotate(-roll * Math.PI / 180);
+      const pxDeg = R / 45;
+      ctx.translate(0, pitch * pxDeg);
+      ctx.strokeStyle = "#6ff7ff"; ctx.fillStyle = "#6ff7ff"; ctx.lineWidth = 2; ctx.font = "14px monospace";
+      ctx.beginPath(); ctx.moveTo(-R * 2, 0); ctx.lineTo(R * 2, 0); ctx.stroke();
+      for (let p = -90; p <= 90; p += 10) {
+        if (!p) continue;
+        const y = -p * pxDeg, w = p % 30 ? 30 : 60;
+        ctx.beginPath(); ctx.moveTo(-w, y); ctx.lineTo(w, y); ctx.stroke();
+        if (!(p % 30)) ctx.fillText(String(p), w + 6, y + 5);
+      }
+    }
+    ctx.restore();
+    ctx.strokeStyle = "rgba(111,247,255,.7)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(R, R, R - 4, 0, 7); ctx.stroke();
+    ctx.strokeStyle = "#ffd54f"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(R - 40, R); ctx.lineTo(R - 12, R); ctx.lineTo(R, R + 10); ctx.lineTo(R + 12, R);
+    ctx.lineTo(R + 40, R); ctx.stroke();
+    ctx.fillStyle = COLORS[v]; ctx.font = "bold 13px monospace"; ctx.textAlign = "center";
+    ctx.fillText(TITLES[v] + (att && att.tilt_only ? " · TILT" : ""), R, c.height - 14);
+  }
+  function drawTicker() {
+    const m = mission(), el = $("hud-ticker");
+    if (!m) { el.textContent = ""; return; }
+    const evs = (m.events || []).slice(-4).map((e) => `<span class="tk" style="border-color:${COLORS[e.vehicle]}">${e.label.toUpperCase()} T+${e.t_plus.toFixed(1)}</span>`);
+    const done = new Set((m.events || []).map((e) => e.vehicle + ":" + e.event));
+    const t = tPlus(m) ?? -1e9;
+    const next = (m.plan || []).filter((p) => p.t > t && !done.has((p.vehicle || "sustainer") + ":" + p.event))
+      .sort((a, b) => a.t - b.t)[0];
+    if (next) evs.push(`<span class="tk next">NEXT ${(next.label || next.event).toUpperCase()} T+${Math.round(next.t)}</span>`);
+    const html = evs.join("");
+    if (el.innerHTML !== html) el.innerHTML = html;
+  }
+
+  // ----------------------------------------------------------- MINIMAL
+  function drawMinimal(dt) {
+    const rows = STAGES.map((v) => {
+      const st = veh(v);
+      if (!st) return "";
+      const a = st.alt_agl != null ? U.alt(st.alt_agl) : ["—", ""], s = st.speed != null ? U.speed(st.speed) : ["—", ""];
+      return `<div class="${isLost(st) ? "lost-on" : ""}"><span class="tag" style="color:${COLORS[v]}">${TITLES[v]}</span>`
+        + `<span class="num">${a[0]} ${a[1]}</span><span class="num">${s[0]} ${s[1]}</span></div>`;
+    }).join("");
+    const el = $("min-stages");
+    if (el.innerHTML !== rows) el.innerHTML = rows;
+  }
+
+  // ----------------------------------------------- callouts and countdown
+  const seen = new Set();
+  let firstState = true;
+  const callQ = [];
+  let callUntil = 0;
+  function queueCallouts() {
+    const m = mission();
+    if (!m) return;
+    if (m.mode === "idle" && !(m.events || []).length) seen.clear();
+    for (const e of m.events || []) {
+      const key = e.vehicle + ":" + e.event;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (firstState) continue; // don't replay history when the page (re)loads
+      const st = veh(e.vehicle);
+      let sub = `T+${(e.t_plus || 0).toFixed(1)} S`;
+      if (e.alt_agl != null) { const [a, u] = U.alt(e.alt_agl); sub += `   ·   ${a} ${u}`; }
+      // Merge both stages' simultaneous events (e.g. liftoff) into one callout.
+      const dup = callQ.find((c) => c.event === e.event && Math.abs(c.t - (e.t_plus || 0)) < 1.5);
+      if (dup) { dup.kicker = "BOTH STAGES"; dup.color = "#ffffff"; continue; }
+      callQ.push({ event: e.event, t: e.t_plus || 0, title: (e.label || e.event).toUpperCase(),
+                   kicker: TITLES[e.vehicle] || "", sub, color: COLORS[e.vehicle] || "#fff", st });
+    }
+    firstState = false;
+  }
+  function drawCallout(now) {
+    const el = $("callout");
+    if (now < callUntil) return;
+    // Never fall behind the flight: drop callouts more than 10 s old.
+    const t = tPlus(mission());
+    while (callQ.length && t != null && t - callQ[0].t > 10) callQ.shift();
+    if (!callQ.length) { el.classList.remove("on"); return; }
+    const c = callQ.shift();
+    $("co-kicker").textContent = c.kicker;
+    $("co-title").textContent = c.title;
+    $("co-sub").textContent = c.sub;
+    el.style.setProperty("--accent", c.color);
+    el.classList.add("on");
+    callUntil = now + (callQ.length ? 2200 : 4200); // quicker when more are waiting
+  }
+  let cdLast = null;
+  function drawCountdown(m) {
+    const el = $("countdown");
+    const t = tPlus(m);
+    if (!m || m.mode !== "countdown" || t == null || t < -10 || t >= 0) {
+      el.classList.remove("on", "tick"); cdLast = null; return;
+    }
+    const n = Math.ceil(-t);
+    if (n !== cdLast) {
+      cdLast = n;
+      el.textContent = String(n);
+      el.classList.remove("tick"); void el.offsetWidth; el.classList.add("tick", "on");
+    }
+  }
+
+  // --------------------------------------------------------------- loop
+  let lastFrame = performance.now(), slow = 0;
+  function frame(now) {
+    const dt = Math.min(0.25, (now - lastFrame) / 1000);
+    lastFrame = now;
+    if (S) {
+      const m = mission();
+      const clock = fmtClock(tPlus(m));
+      const hold = m && m.mode === "hold";
+      for (const id of ["orbit-clock", "hud-clock", "min-clock"]) {
+        const el = $(id);
+        setTxt(el, clock);
+        el.classList.toggle("hold", !!hold);
+      }
+      setTxt($("hud-mode"), m ? ({ idle: "STANDBY", countdown: "COUNTDOWN", hold: "HOLD", flight: "FLIGHT" }[m.mode] || "") : "");
+      if (D.theme === "orbit") { for (const v of STAGES) drawOrbitStage(v, dt); drawTimeline(now); }
+      else if (D.theme === "hud") {
+        for (const v of STAGES) drawHudStage(v, dt);
+        drawHorizon(dt);
+        if (now - slow > 200) { slow = now; drawMap(); drawSparks(); drawTicker(); }
+      } else drawMinimal(dt);
+      drawCountdown(m);
+      drawCallout(now);
+      $("conn").classList.toggle("on", now - recvAt > 3000);
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  function onState(s) {
+    S = s;
+    recvAt = performance.now();
+    serverSkew = s.t - Date.now() / 1000;
+    applySite(s.site);
+    applyDirector(s.director);
+    queueCallouts();
+    const t = s.t;
+    for (const v of STAGES) {
+      const st = veh(v);
+      if (!st) continue;
+      if (st.alt_agl != null) {
+        const sp = spark[v];
+        if (!sp.length || t - sp[sp.length - 1][0] > 0.5) sp.push([t, st.alt_agl]);
+        while (sp.length && sp[0][0] < t - 180) sp.shift();
+      }
+      if (st.lat != null) {
+        const tr = tracks[v], last = tr[tr.length - 1];
+        if (!last || Math.abs(last[0] - st.lon) + Math.abs(last[1] - st.lat) > 2e-5) tr.push([st.lon, st.lat]);
+        if (tr.length > 5000) tr.shift();
+      }
+    }
+    const m = mission();
+    if (m && m.mode === "idle" && !(m.events || []).length) {
+      for (const v of STAGES) { tracks[v].length = 0; spark[v].length = 0; }
+    }
+  }
+
+  function connect() {
+    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+    ws.onmessage = (e) => onState(JSON.parse(e.data));
+    ws.onclose = () => setTimeout(connect, 1000);
+  }
+  connect();
+  window.HELIOS = { get state() { return S; }, get director() { return D; }, fmtClock, U };
+})();

@@ -34,7 +34,10 @@ def test_overlay_endpoints(make_station):
     ov = gs.plugin("overlay")
     assert ov.wait_ready() and ov.status.state is State.OK
     base = f"http://127.0.0.1:{port}"
-    assert b"HELIOS LIVE TELEMETRY" in urllib.request.urlopen(base + "/").read()
+    page = urllib.request.urlopen(base + "/").read()
+    assert b"/static/overlay.js" in page and b'id="stage"' in page
+    assert b"connect()" in urllib.request.urlopen(base + "/static/overlay.js").read()
+    assert urllib.request.urlopen(base + "/static/overlay.css").headers["Content-Type"].startswith("text/css")
     assert wait_for(lambda: "fw" in json.loads(
         urllib.request.urlopen(base + "/api/state").read()).get("position", {}))
     assert wait_for(lambda: gs.plugin("cam").latest is not None)
