@@ -21,8 +21,7 @@ config ([docs/PLUGINS.md](docs/PLUGINS.md)).
 ## Quick start
 
 ```bash
-# 1. Install uv (once): https://docs.astral.sh/uv/getting-started/installation/
-#    macOS: brew install uv    Windows: winget install astral-sh.uv    Linux: curl -LsSf https://astral.sh/uv/install.sh | sh
+# 1. Install Git + uv (once): see docs/INSTALL.md for your OS
 # 2. Run the fully simulated station (no hardware needed):
 uv run helios-gs config/sim.yaml
 # 3. Run the tests:
@@ -46,6 +45,7 @@ first use.
 
 | Doc | For |
 |---|---|
+| [docs/INSTALL.md](docs/INSTALL.md) | **Step-by-step installation** on macOS, Windows and Linux |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Installing on each OS, finding ports and cameras, OBS/YouTube setup, **launch-day checklist**, recordings, troubleshooting |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How it works: message bus, threads, topics, performance numbers, design decisions |
 | [docs/PLUGINS.md](docs/PLUGINS.md) | Adding a data source, output, service or UI |

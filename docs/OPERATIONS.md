@@ -2,22 +2,10 @@
 
 ## Install
 
-1. Install **uv**: `brew install uv` (macOS), `winget install astral-sh.uv` (Windows), or
-   `curl -LsSf https://astral.sh/uv/install.sh | sh` (Linux).
-2. Clone the repo, then run `uv run helios-gs config/sim.yaml`. The first run installs Python
-   3.12 and all dependencies into `.venv/`.
-3. Install **OBS Studio** ≥ 28 for the livestream (obs-websocket is built in).
-
-**Do this before launch day:** the first run downloads about 300 MB (Qt, OpenCV). Run
-`uv sync` while you still have internet. After that, everything works offline.
-
-### OS-specific setup
-
-| | |
-|---|---|
-| **Linux** | Serial permissions: `sudo usermod -aG dialout $USER` then log out and back in. Prefer `/dev/serial/by-id/...` paths, which stay the same across reboots. Cameras: `v4l2-ctl --list-devices`. Qt may need `sudo apt install libxcb-cursor0`. |
-| **macOS** | Use `/dev/cu.*` ports, not `/dev/tty.*`. The first camera access triggers a permission prompt for the terminal app; allow it under *System Settings → Privacy & Security → Camera*. |
-| **Windows** | Ports are `COMn` (Device Manager). Most devices need no driver; CP210x/FTDI drivers come from Windows Update. Camera backend `msmf` (default) or `dshow` if a capture card misbehaves. |
+Full step-by-step instructions for macOS, Windows and Linux are in **[INSTALL.md](INSTALL.md)**.
+In short: install Git and uv, then `git clone`, `uv sync`, and
+`uv run helios-gs config/sim.yaml` to verify. On Linux, also join the `dialout` group and
+disable ModemManager.
 
 ## Finding ports and cameras
 
