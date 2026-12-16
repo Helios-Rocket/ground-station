@@ -1,0 +1,265 @@
+"""Simulated devices reachable as ``sim://<device>?param=value`` ports.
+
+Each emits the *real wire format* of the hardware it stands in for, so the
+same plugin code path (framing, parsing, CRC checks, recording) is exercised
+as on launch day.
+
+=====================  ===========================================================
+``sim://featherweight`` GPS_STAT (+ RX_NOMTK, GS fix) lines. ``rate`` (Hz, 1),
+                        ``id``, ``corrupt`` (fraction of lines with a bit flip).
+``sim://telebt``        AltOS TELEM lines. ``model`` = mega|mini, ``serial``,
+                        ``rate`` (Hz of sensor packets, 10), ``corrupt``.
+``sim://apro``          APro binary frames. ``rate`` (Hz, 50), ``noise`` (bytes of
+                        garbage injected between frames, 0).
+``sim://tracker``       Antenna tracker: obeys ENABLE/DISABLE/HOME/RESET/POINT,
+                        slews at ``slew`` deg/s, reports POS at ``rate`` Hz (10).
+``sim://flood``         Valid Featherweight lines at ``rate`` Hz (stress testing).
+=====================  ===========================================================
+"""
+
+from __future__ import annotations
+
+import random
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+
+from ..core.transport import FakeSerial
+from ..protocols import altos, apro
+from ..protocols import featherweight as fw
+from ..protocols.tracker import TrackerCodec
+from .flight import FlightProfile, shared_profile
+
+M_TO_FT = 1 / 0.3048
+
+
+class _PeriodicSim(FakeSerial):
+    """Runs ``tick()`` at ``rate`` Hz on a background thread while open."""
+
+    def __init__(self, params: dict[str, str], timeout: float, default_rate: float):
+        super().__init__(timeout=timeout)
+        self.params = params
+        self.rate = float(params.get("rate", default_rate))
+        self.corrupt = float(params.get("corrupt", 0.0))
+        self.rng = random.Random(params.get("seed", 1))
+        self.profile: FlightProfile = shared_profile()
+        self._thr = threading.Thread(target=self._loop, name=f"sim-{type(self).__name__}",
+                                     daemon=True)
+        self._thr.start()
+
+    def _loop(self) -> None:
+        period = 1.0 / self.rate if self.rate > 0 else 0.1
+        nxt = time.monotonic()
+        while self.is_open:
+            self.tick()
+            nxt += period
+            delay = nxt - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            elif delay < -1.0:
+                nxt = time.monotonic()  # fell far behind; don't try to catch up in a burst
+
+    def tick(self) -> None:
+        raise NotImplementedError
+
+    def feed_line(self, line: str) -> None:
+        data = line.encode("ascii") + b"\r\n"
+        if self.corrupt and self.rng.random() < self.corrupt:
+            b = bytearray(data)
+            i = self.rng.randrange(max(1, len(b) - 2))
+            b[i] ^= 1 << self.rng.randrange(7)
+            data = bytes(b)
+        self.feed(data)
+
+
+class FeatherweightSim(_PeriodicSim):
+    def __init__(self, params: dict[str, str], timeout: float):
+        self.id = params.get("id", "simTrk")
+        self.n = 0
+        super().__init__(params, timeout, default_rate=1.0)
+
+    def _stamp(self) -> str:
+        t = time.gmtime()
+        frac = f"{time.time() % 1:.3f}"[1:]
+        return f"{t.tm_year} {t.tm_mon} {t.tm_mday} {t.tm_hour:02d}:{t.tm_min:02d}:{t.tm_sec:02d}{frac}"
+
+    def gps_line(self, unit: str, lora_id: str, lat: float, lon: float, alt_m: float,
+                 vvel: float = 0.0, hvel: float = 0.0) -> str:
+        body = (f"@ GPS_STAT 203 {self._stamp()} CRC_OK {unit} {lora_id} Alt {alt_m * M_TO_FT:.0f} "
+                f"lt {lat:.5f} ln {lon:.5f} Vel {hvel * M_TO_FT:.0f} 90 {vvel * M_TO_FT:.0f} "
+                f"Fix 3 # 14 12 6 2 045_60_41 120_30_35 300_15_28")
+        return fw.make_line(body)
+
+    def tick(self) -> None:
+        s = self.profile.now()
+        self.n += 1
+        self.feed_line(self.gps_line("TRK", self.id, s.lat, s.lon, s.alt_msl, s.vvel, s.hvel))
+        rssi = -60 - int(s.alt_agl / 100)
+        self.feed_line(fw.make_line(
+            f"@ RX_NOMTK 202 {self._stamp()} CRC_OK Rx NomTrk {self.id} PkRx {self.n} PkTx "
+            f"{self.n} RSSI {rssi} SNR 8 AckRx 0 AckTx 0 RSSI -50 SNR +0 SF 7 frq 915000000 "
+            f"trk_B_V 4100 25 C"))
+        if self.n % 5 == 1:
+            p = self.profile
+            self.feed_line(self.gps_line("GS", "simGS", p.lat0 - 0.003, p.lon0 - 0.003, p.alt0))
+
+    def on_write(self, data: bytes) -> None:
+        for line in data.decode(errors="replace").splitlines():
+            if line.startswith("?state"):
+                self.feed_line("+state")
+            elif line.startswith("?DT4"):
+                self.feed_line("+DT4 Nov 7 2020 18:09:15 freq: 915000000 SF: 7 lora_ID: simGS")
+
+
+class TeleBTSim(_PeriodicSim):
+    def __init__(self, params: dict[str, str], timeout: float):
+        self.model = params.get("model", "mega")
+        self.serial = int(params.get("serial", 4242 if self.model == "mega" else 2121))
+        self.n = 0
+        self.monitoring = False
+        super().__init__(params, timeout, default_rate=10.0)
+
+    def tick(self) -> None:
+        if not self.monitoring:
+            return
+        s = self.profile.now()
+        tick = int(s.t * 100)
+        state = {"pad": "pad", "boost": "boost", "coast": "coast", "drogue": "drogue",
+                 "main": "main", "landed": "landed"}[s.phase]
+        if self.model == "mega":
+            pkt = altos.build_mega_kalman(self.serial, tick, state, s.alt_agl, s.vvel, s.accel)
+        else:
+            pkt = altos.build_mini3(self.serial, tick, state, s.alt_agl, s.vvel, s.accel)
+        rssi = -55 - s.alt_agl / 150
+        self.feed_line(altos.make_telem_line(pkt, rssi_dbm=rssi))
+        self.n += 1
+        if self.model == "mega" and self.n % int(max(1, self.rate)) == 0:
+            loc = altos.build_location(self.serial, tick, s.lat, s.lon, s.alt_msl, nsats=10,
+                                       climb_mps=s.vvel, speed_mps=s.hvel)
+            self.feed_line(altos.make_telem_line(loc, rssi_dbm=rssi))
+
+    def on_write(self, data: bytes) -> None:
+        for line in data.decode(errors="replace").splitlines():
+            parts = line.split()
+            if parts[:1] == ["m"] and len(parts) == 2:
+                self.monitoring = parts[1] != "0"
+
+
+class AProSim(_PeriodicSim):
+    def __init__(self, params: dict[str, str], timeout: float):
+        self.noise = int(params.get("noise", 0))
+        super().__init__(params, timeout, default_rate=50.0)
+
+    def tick(self) -> None:
+        s = self.profile.now()
+        phase_idx = ["pad", "boost", "coast", "drogue", "main", "landed"].index(s.phase)
+        frame = apro.encode_telemetry(int(s.t * 1000) & 0xFFFFFFFF, s.alt_agl, s.vvel, s.accel,
+                                      s.lat, s.lon, phase_idx)
+        if self.noise:
+            frame = bytes(self.rng.randrange(256) for _ in range(self.noise)) + frame
+        self.feed(frame)
+
+
+class TrackerSim(_PeriodicSim):
+    """Simulated pan/tilt tracker using the placeholder ASCII protocol."""
+
+    def __init__(self, params: dict[str, str], timeout: float):
+        self.codec = TrackerCodec()
+        self.slew = float(params.get("slew", 60.0))
+        self.az = float(params.get("az", 0.0))
+        self.el = float(params.get("el", 0.0))
+        self.target = (self.az, self.el)
+        self.enabled = False
+        self.state = "disabled"
+        self._last = time.monotonic()
+        self._lock = threading.Lock()
+        self._rx = b""
+        super().__init__(params, timeout, default_rate=10.0)
+
+    def tick(self) -> None:
+        now = time.monotonic()
+        dt, self._last = now - self._last, now
+        with self._lock:
+            if self.enabled:
+                step = self.slew * dt
+                d_az = (self.target[0] - self.az + 540) % 360 - 180  # shortest way round
+                d_el = self.target[1] - self.el
+                self.az = (self.az + max(-step, min(step, d_az))) % 360
+                self.el += max(-step, min(step, d_el))
+                if self.state == "homing" and abs(d_az) < 0.01 and abs(d_el) < 0.01:
+                    self.state = "enabled"
+            line = f"POS {self.az:.2f} {self.el:.2f} {self.state}"
+        self.feed_line(line)
+
+    def on_write(self, data: bytes) -> None:
+        self._rx += data
+        *lines, self._rx = self._rx.split(b"\n")
+        for raw in lines:
+            toks = raw.decode(errors="replace").strip().upper().split()
+            if not toks:
+                continue
+            cmd = toks[0]
+            with self._lock:
+                if cmd == "ENABLE":
+                    self.enabled, self.state = True, "enabled"
+                elif cmd == "DISABLE":
+                    self.enabled, self.state = False, "disabled"
+                elif cmd == "HOME":
+                    if not self.enabled:
+                        self.feed_line("ERR not enabled")
+                        continue
+                    self.target, self.state = (0.0, 0.0), "homing"
+                elif cmd == "RESET":
+                    self.enabled, self.state, self.target = False, "disabled", (self.az, self.el)
+                elif cmd == "POINT" and len(toks) == 3:
+                    if not self.enabled:
+                        self.feed_line("ERR not enabled")
+                        continue
+                    try:
+                        self.target = (float(toks[1]) % 360, max(0.0, min(90.0, float(toks[2]))))
+                    except ValueError:
+                        self.feed_line("ERR bad args")
+                        continue
+                elif cmd == "STATUS":
+                    pass
+                else:
+                    self.feed_line(f"ERR unknown {cmd}")
+                    continue
+            self.feed_line(f"ACK {cmd}")
+
+
+class FloodSim(_PeriodicSim):
+    """Emits batches of valid Featherweight lines to reach very high line rates."""
+
+    def __init__(self, params: dict[str, str], timeout: float):
+        self.target_rate = float(params.get("rate", 10_000))
+        self.sent = 0
+        self._line = (fw.make_line(
+            "@ GPS_STAT 203 2026 12 15 12:00:00.000 CRC_OK TRK flood Alt 5000 lt 32.99000 "
+            "ln -106.97000 Vel 0 0 0 Fix 3 # 10 8 6 2") + "\r\n").encode()
+        params = {**params, "rate": "100"}  # tick at 100 Hz, emit rate/100 lines per tick
+        super().__init__(params, timeout, default_rate=100.0)
+        self.max_buffer = 256 << 20
+
+    def tick(self) -> None:
+        n = max(1, int(self.target_rate / 100))
+        self.feed(self._line * n)
+        self.sent += n
+
+
+SIM_DEVICES: dict[str, Callable[[dict[str, str], float], FakeSerial]] = {
+    "featherweight": FeatherweightSim,
+    "telebt": TeleBTSim,
+    "apro": AProSim,
+    "tracker": TrackerSim,
+    "flood": FloodSim,
+}
+
+
+def create_sim_device(name: str, params: dict[str, Any], timeout: float = 0.1) -> FakeSerial:
+    try:
+        cls = SIM_DEVICES[name]
+    except KeyError:
+        raise ValueError(f"unknown sim device {name!r}; known: {sorted(SIM_DEVICES)}") from None
+    return cls(params, timeout)

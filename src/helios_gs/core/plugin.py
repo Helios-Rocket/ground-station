@@ -20,7 +20,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-class State(str, Enum):
+class State(StrEnum):
     """Lifecycle / health state shown in the UI status panel."""
 
     STOPPED = "stopped"
@@ -257,6 +257,6 @@ class Plugin:
     def _run_guard(self) -> None:
         try:
             self.run()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             self.log.exception("run loop crashed")
             self.set_state(State.ERROR, f"crashed: {e}")

@@ -8,7 +8,6 @@ publishes health snapshots. UIs talk to the station only through this class
 
 from __future__ import annotations
 
-import dataclasses
 import logging
 import threading
 import time
@@ -74,10 +73,12 @@ class GroundStation:
         self.session_dir.mkdir(parents=True, exist_ok=True)
         logging.getLogger().addHandler(self._log_handler)
         log.info("session directory: %s", self.session_dir)
-        for p in self.plugins.values():
+        # Sinks (high stop_order) start first so they are subscribed before any
+        # source publishes its first byte; otherwise the start of a recording is lost.
+        for p in sorted(self.plugins.values(), key=lambda p: -p.stop_order):
             try:
                 p.start()
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 log.exception("plugin %s failed to start", p.name)
                 p.set_state(State.ERROR, f"start failed: {e}")
         self._stop_evt.clear()
@@ -93,7 +94,7 @@ class GroundStation:
         for p in sorted(self.plugins.values(), key=lambda p: p.stop_order):
             try:
                 p.stop()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 log.exception("plugin %s failed to stop", p.name)
         if self._status_thread:
             self._status_thread.join(timeout=2)
@@ -125,25 +126,39 @@ class GroundStation:
         """Return a JSON-friendly health snapshot of all plugins."""
         out = {}
         for p in self.plugins.values():
-            d = dataclasses.asdict(p.status)
-            d["state"] = p.status.state.value
-            d["data_age"] = p.status.data_age
-            out[p.name] = d
+            st = p.status
+            out[p.name] = {
+                "name": st.name,
+                "type": st.type,
+                "state": st.state.value,
+                "detail": st.detail,
+                # dict(...) copies atomically under the GIL; asdict() would iterate
+                # while reader threads insert keys and can raise RuntimeError.
+                "counters": dict(st.counters),
+                "last_data_wall": st.last_data_wall,
+                "data_age": st.data_age,
+            }
         return out
 
     def _status_loop(self) -> None:
         period = self.config.station.status_period
         while not self._stop_evt.wait(period):
-            t0 = time.monotonic()
-            for name, snap in self.snapshot().items():
-                self.bus.publish(f"status.{name}", snap, source="station")
-            self.bus.publish(
-                "status._bus",
-                {
-                    "published": self.bus.published,
-                    "dropped": self.bus.total_dropped(),
-                    "subscriptions": len(self.bus.subscriptions()),
-                    "status_cost_ms": (time.monotonic() - t0) * 1000,
-                },
-                source="station",
-            )
+            try:
+                self._publish_status()
+            except Exception:
+                log.exception("status publication failed")
+
+    def _publish_status(self) -> None:
+        t0 = time.monotonic()
+        for name, snap in self.snapshot().items():
+            self.bus.publish(f"status.{name}", snap, source="station")
+        self.bus.publish(
+            "status._bus",
+            {
+                "published": self.bus.published,
+                "dropped": self.bus.total_dropped(),
+                "subscriptions": len(self.bus.subscriptions()),
+                "status_cost_ms": (time.monotonic() - t0) * 1000,
+            },
+            source="station",
+        )

@@ -80,8 +80,7 @@ def check_crc(line: str) -> bool | None:
     except ValueError:
         return False
     start = line.find("@")
-    if start < 0:
-        start = 0
+    start = max(start, 0)
     without_label = line[start:idx].rstrip().encode("ascii", "replace")
     with_label = line[start : idx + 4].encode("ascii", "replace")
     return want in (crc16_buypass(without_label), crc16_buypass(with_label))
@@ -106,7 +105,7 @@ def parse_line(line: str) -> dict[str, Any] | None:
     line = line.strip()
     if not line or line.startswith("FWT"):
         return None
-    if line.startswith("+DT4") or line.startswith("+"):
+    if line.startswith("+"):
         # Command responses ('+state', '+save', '+DT4 ...').
         return {"type": "RESPONSE", "text": line, "crc_ok": None}
     if not line.startswith("@"):

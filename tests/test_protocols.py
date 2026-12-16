@@ -6,7 +6,8 @@ import struct
 
 import pytest
 
-from helios_gs.protocols import altos, apro, featherweight as fw
+from helios_gs.protocols import altos, apro
+from helios_gs.protocols import featherweight as fw
 from helios_gs.protocols.tracker import TrackerCodec, clamp_el, normalize_az
 
 GPS_STAT_BODY = (

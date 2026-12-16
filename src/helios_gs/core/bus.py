@@ -196,12 +196,21 @@ class SubscriptionWorker(threading.Thread):
     def _call(self, fn: Callable[..., None], *args: Iterable[Any]) -> None:
         try:
             fn(*args)
-        except Exception:  # noqa: BLE001 - a buggy handler must not kill the worker
+        except Exception:
             self.errors += 1
             log.exception("handler error in %s", self.name)
 
-    def stop(self, timeout: float = 2.0) -> None:
+    def stop(self, timeout: float = 30.0) -> bool:
+        """Stop after processing everything already queued. Returns False on timeout.
+
+        The generous default timeout matters: a recorder that is behind after a
+        burst must be allowed to finish writing, otherwise data is lost.
+        """
         self._stop_evt.set()
         self.sub.close()
         if self.is_alive() and threading.current_thread() is not self:
             self.join(timeout)
+            if self.is_alive():
+                log.error("%s did not finish draining within %.0fs", self.name, timeout)
+                return False
+        return True
