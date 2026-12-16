@@ -300,7 +300,13 @@ class OverlayServer(Plugin):
                 "map": self._map_info(), "gauge_max": self.opts.gauge_max,
                 "timeline_s": self.opts.timeline_s}
 
-    def state_json(self) -> str:
+    def state_json(self, max_age_s: float = 0.0) -> str:
+        """Everything the page needs, as JSON. With ``max_age_s``, reuse a snapshot that
+        recent (several browser clients then share one encode per push)."""
+        now = time.monotonic()
+        cached = getattr(self, "_state_cache", None)
+        if max_age_s > 0 and cached and now - cached[0] < max_age_s:
+            return cached[1]
         self._tick_director()
         with self._lock:
             snap = {k: dict(v) for k, v in self.latest.items()}
@@ -309,7 +315,9 @@ class OverlayServer(Plugin):
         snap["vehicles"] = app.vehicles() if app else {}
         snap["director"] = self.director_state()
         snap["site"] = self.site()
-        return json.dumps(snap, default=_json_default)
+        out = json.dumps(snap, default=_json_default)
+        self._state_cache = (now, out)
+        return out
 
     # ------------------------------------------------------------------ tiles
     def _store(self) -> Any:
@@ -329,13 +337,18 @@ class OverlayServer(Plugin):
         return self._tiles
 
     def _map_info(self) -> dict[str, Any] | None:
+        if hasattr(self, "_map_info_cache"):
+            return self._map_info_cache
         s = self._store()
         if s is None:
+            self._map_info_cache = None
             return None
         zr = s.zoom_range()
         meta = s.metadata()
-        return {"minzoom": zr[0] if zr else 0, "maxzoom": zr[1] if zr else 0,
-                "attribution": meta.get("attribution", "")}
+        self._map_info_cache: dict[str, Any] | None = {
+            "minzoom": zr[0] if zr else 0, "maxzoom": zr[1] if zr else 0,
+            "attribution": meta.get("attribution", "")}
+        return self._map_info_cache
 
     # -------------------------------------------------------------------- server
     def run(self) -> None:
@@ -456,7 +469,7 @@ class OverlayServer(Plugin):
         reader = asyncio.create_task(drain_incoming())
         try:
             while not ws.closed and not reader.done() and not self.stopping:
-                await ws.send_str(self.state_json())
+                await ws.send_str(self.state_json(max_age_s=period * 0.5))
                 await asyncio.sleep(period)
         except (ConnectionResetError, RuntimeError):
             pass

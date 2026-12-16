@@ -167,3 +167,21 @@ def test_director_published_on_bus(overlay):
     sub = gs.bus.subscribe("director.*")
     gs.send_command("overlay", "set_theme", theme="minimal")
     assert wait_for(lambda: any(m.data["theme"] == "minimal" for m in sub.drain()), timeout=3)
+
+
+def test_state_json_is_cheap_and_shared(overlay, tmp_path, qapp):
+    from tests.conftest import make_mbtiles
+
+    maps = tmp_path / "maps2"
+    maps.mkdir()
+    make_mbtiles(maps / "far-usgs_imagery.mbtiles", "#123456", zooms=range(8, 13), radius=3)
+    gs, ov, base = overlay(maps_dir=str(maps))
+    ov.state_json()
+    t0 = time.perf_counter()
+    for _ in range(50):
+        ov.state_json()
+    ms = (time.perf_counter() - t0) / 50 * 1000
+    assert ms < 3, f"state_json {ms:.2f} ms"
+    a = ov.state_json(max_age_s=10)
+    assert ov.state_json(max_age_s=10) is a  # reused while fresh
+    assert json.loads(a)["site"]["map"]["maxzoom"] == 12
