@@ -21,6 +21,7 @@ from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
+    QFontMetricsF,
     QImage,
     QPainter,
     QPainterPath,
@@ -135,6 +136,7 @@ class MapView(QWidget):
         self._drag: QPointF | None = None
         self._cursor: QPointF | None = None
         self.paint_ms = 0.0
+        self._placed: list[QRectF] = []  # label rects drawn this frame
         self.attribution = (store.metadata().get("attribution", "") if store else "")
 
     # ------------------------------------------------------------ projection
@@ -278,6 +280,7 @@ class MapView(QWidget):
     def paintEvent(self, _ev: Any) -> None:  # noqa: N802 - Qt API
         t0 = time.perf_counter()
         p = QPainter(self)
+        self._placed: list[QRectF] = []
         p.fillRect(self.rect(), QColor("#10151c"))
         self._draw_tiles(p)
         if self.dim > 0:
@@ -446,6 +449,15 @@ class MapView(QWidget):
         f.setPointSize(9)
         f.setBold(bold)
         p.setFont(f)
+        # Never overprint another label: move down a line until free (max 4 tries).
+        fm = QFontMetricsF(f)
+        r = QRectF(at.x(), at.y() - fm.ascent(), fm.horizontalAdvance(text), fm.height())
+        for _ in range(4):
+            if not any(r.intersects(o) for o in self._placed):
+                break
+            r.translate(0, fm.height())
+        self._placed.append(r)
+        at = QPointF(at.x(), r.y() + fm.ascent())
         p.setPen(QColor(0, 0, 0, 200))
         for dx, dy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
             p.drawText(at + QPointF(dx, dy), text)

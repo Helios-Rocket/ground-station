@@ -1048,6 +1048,8 @@ class HealthPanel(Panel):
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.verticalHeader().setVisible(False)
         self.bus = QLabel()
+        self.banner.setWordWrap(True)  # long NO-GO lists must not widen the window
+        self.bus.setWordWrap(True)
         lay = QVBoxLayout(self)
         lay.addWidget(self.banner)
         lay.addWidget(self.table)

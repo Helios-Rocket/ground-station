@@ -621,3 +621,41 @@ def test_only_changed_options_are_saved(qtbot, window):
     assert video.save_state()["options"] == {}
     video.set_options({"columns": 1})
     assert video.save_state()["options"] == {"columns": 1}
+
+
+def test_every_layout_fits_a_laptop_screen(qtbot, window):
+    """Docked panels' minimum sizes must never force the window wider than a small laptop."""
+    win, gs = window
+    for name, fn in win.presets().items():
+        fn()
+        qtbot.wait(20)
+        w, h = win.minimumSizeHint().toTuple()
+        assert w <= 1280 and h <= 720, f"{name}: window minimum {w}x{h}"
+
+
+def test_no_stale_tab_bars_after_switching_layouts(qtbot, window):
+    from PySide6.QtWidgets import QTabBar
+
+    win, gs = window
+    for fn in list(win.presets().values()) * 2:
+        fn()
+        qtbot.wait(30)
+        win.prune_tab_bars()
+        groups = []
+        for d in win.docks.values():
+            tabs = win.tabifiedDockWidgets(d)
+            if d.isVisible() and tabs:
+                groups.append({d.windowTitle(), *(t.windowTitle() for t in tabs)})
+        bars = [tb for tb in win.findChildren(QTabBar) if tb.isVisible()]
+        keys = [{tb.tabText(i) for i in range(tb.count())} for tb in bars]
+        assert all(k in groups for k in keys), keys
+        assert len(keys) == len({frozenset(k) for k in keys})  # no duplicates
+    # The surviving bars still switch tabs.
+    win.layout_flight()
+    qtbot.wait(30)
+    win.prune_tab_bars()
+    bar = next(tb for tb in win.findChildren(QTabBar) if tb.isVisible()
+               and "Video" in [tb.tabText(i) for i in range(tb.count())])
+    bar.setCurrentIndex([bar.tabText(i) for i in range(bar.count())].index("Video"))
+    qtbot.wait(50)
+    assert win.panel_visible(panel(win, "Video"))

@@ -10,8 +10,8 @@ import math
 import time
 from typing import Any
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -22,8 +22,10 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSpinBox,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -280,6 +282,15 @@ class AttitudePanel(Panel):
                     self.grid.addWidget(wd, 2 * i + 1, j)
             for wd in [w["head"], *body]:
                 wd.show()
+        # Navball gets the larger share; titles stay compact.
+        for r in range(self.grid.rowCount()):
+            self.grid.setRowStretch(r, 0)
+        if side:
+            self.grid.setRowStretch(1, 3 if o["navball"] else 2)
+            self.grid.setRowStretch(2, 2)
+        else:
+            for i in range(len(STAGES)):
+                self.grid.setRowStretch(2 * i + 1, 1)
 
     def tick(self, visible: bool) -> None:
         for m in self.sub.drain():
@@ -375,10 +386,10 @@ class GaugesPanel(Panel):
 
     def options(self) -> list[Opt]:
         return [
-            Opt("columns", "Columns", 6, minimum=1, maximum=12),
+            Opt("columns", "Columns (0 = fit to width)", 0, minimum=0, maximum=24),
             Opt("hidden", "Hide stages", [], "set", list(STAGES)),
             Opt("peaks", "Show peak markers", True),
-            Opt("min_px", "Minimum gauge size (px)", 120, minimum=60, maximum=600),
+            Opt("min_px", "Minimum gauge size (px)", 100, minimum=60, maximum=600),
             Opt("fps", "Max redraw rate (fps)", 20, minimum=1, maximum=60),
         ]
 
@@ -410,9 +421,23 @@ class GaugesPanel(Panel):
         for g in self.gauges:
             g.show_peak = self.opts["peaks"]
             g.setMinimumSize(self.opts["min_px"], self.opts["min_px"])
-        regrid(self.grid, shown, self.opts["columns"])
+        self._cols = self.columns()
+        regrid(self.grid, shown, self._cols)
         for g in self.gauges:
             g.setVisible(g in shown)
+
+    def columns(self) -> int:
+        """Fixed column count, or as many minimum-size gauges as fit the width."""
+        if self.opts["columns"]:
+            return int(self.opts["columns"])
+        n = len([g for g in self.gauges if g.spec.get("vehicle") not in self.opts["hidden"]])  # type: ignore[attr-defined]
+        fit = max(1, (self.width() - 12) // (self.opts["min_px"] + 8))
+        return max(1, min(n or 1, fit))
+
+    def resizeEvent(self, ev: Any) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(ev)
+        if not self.opts["columns"] and self.gauges and self.columns() != getattr(self, "_cols", 0):
+            self.apply_options()
 
     def save_state(self) -> dict[str, Any]:
         return {**super().save_state(), "gauges": self.specs}
@@ -536,11 +561,24 @@ class TimelineWidget(QWidget):
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setMinimumHeight(150)
+        self.setMinimumHeight(90)
         self.mission: dict[str, Any] = {}
         self.window = "full"  # full | follow
         self.follow_s = 120.0
         self.show_plan = True
+        self._hits: list[tuple[float, float, str]] = []  # dot positions for tooltips
+        self.setMouseTracking(True)
+
+    def event(self, ev: Any) -> bool:
+        if ev.type() == QEvent.Type.ToolTip:
+            pos = ev.pos()
+            near = [t for x, y, t in self._hits if abs(x - pos.x()) <= 8 and abs(y - pos.y()) <= 10]
+            if near:
+                QToolTip.showText(ev.globalPos(), "\n".join(near), self)
+            else:
+                QToolTip.hideText()
+            return True
+        return super().event(ev)
 
     def x_range(self, now_t: float | None) -> tuple[float, float]:
         plan = self.mission.get("plan") or []
@@ -566,7 +604,9 @@ class TimelineWidget(QWidget):
         def X(t: float) -> float:
             return left + (t - lo) / ((hi - lo) or 1) * (right - left)
 
-        lanes = {"sustainer": h * 0.36, "booster": h * 0.74}
+        lanes = {"sustainer": 14 + (h - 14) * 0.30, "booster": 14 + (h - 14) * 0.75}
+        mid = (lanes["sustainer"] + lanes["booster"]) / 2
+        bands = {"sustainer": (13.0, mid), "booster": (mid, float(h))}
         small = QFont()
         small.setPointSize(8)
         bold = QFont()
@@ -596,36 +636,62 @@ class TimelineWidget(QWidget):
             if now_t is not None:
                 p.setPen(QPen(col, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 p.drawLine(QPointF(max(left, X(lo)), y), QPointF(min(right, max(left, X(now_t))), y))
-        # Planned events (hollow) and actual events (filled).
-        p.setFont(small)
-        if self.show_plan:
-            for i, ev in enumerate(m.get("plan") or []):
-                for v in ([ev["vehicle"]] if ev.get("vehicle") else list(lanes)):
-                    if v not in lanes:
-                        continue
-                    x, y = X(ev["t"]), lanes[v]
-                    p.setPen(QPen(vcolor(v), 2))
-                    p.setBrush(QColor("#0f141a"))
-                    p.drawEllipse(QPointF(x, y), 5, 5)
-                    p.setPen(QColor(255, 255, 255, 130))
-                    off = -22 if i % 2 == 0 else 12
-                    p.drawText(QRectF(x - 50, y + off, 100, 12), Qt.AlignmentFlag.AlignCenter,
-                               ev.get("label") or ev["event"].replace("_", " ").title())
-        for ev in m.get("events") or []:
-            v, t = ev.get("vehicle"), ev.get("t_plus")
-            if v not in lanes or t is None:
-                continue
+        # Planned events (hollow) and actual events (filled). Labels are placed
+        # greedily into free rows (actual events first); one that fits nowhere
+        # keeps its dot only (hover for details) instead of overprinting others.
+        done = {(ev.get("vehicle"), ev.get("event")) for ev in m.get("events") or []}
+        placed: dict[str, list[QRectF]] = {v: [] for v in lanes}
+        fm_small, fm_bold = QFontMetricsF(small), QFontMetricsF(bold)
+        self._hits = []
+
+        def place(v: str, x: float, y: float, text: str, fm: QFontMetricsF,
+                  rows: list[float]) -> QRectF | None:
+            tw = fm.horizontalAdvance(text) + 6
+            for dy in rows:
+                r = QRectF(x - tw / 2, y + dy, tw, fm.height())
+                r.moveLeft(max(left - 30, min(r.left(), w - tw)))
+                band_lo, band_hi = bands[v]
+                if r.top() < band_lo or r.bottom() > band_hi:
+                    continue  # stay inside this stage's lane
+                if not any(r.intersects(o) for o in placed[v]):
+                    placed[v].append(r)
+                    return r
+            return None
+
+        actual = sorted((ev for ev in m.get("events") or []
+                         if ev.get("vehicle") in lanes and ev.get("t_plus") is not None),
+                        key=lambda e: e["t_plus"])
+        for ev in actual:
+            v, t = ev["vehicle"], ev["t_plus"]
             x, y = X(t), lanes[v]
+            self._hits.append((x, y, f"{v.upper()} {ev.get('label', ev['event'])}  T+{t:.1f} s"))
             p.setPen(QPen(QColor("#ffffff"), 1.5))
             p.setBrush(vcolor(v))
-            p.drawEllipse(QPointF(x, y), 7, 7)
-            p.setFont(bold)
-            p.setPen(QColor("#ffffff"))
-            p.drawText(QRectF(x - 60, y + 9, 120, 14), Qt.AlignmentFlag.AlignCenter,
-                       ev.get("label", ev["event"]))
+            p.drawEllipse(QPointF(x, y), 6, 6)
+            text = ev.get("label", ev["event"])
+            hb = fm_bold.height() + 1
+            r = place(v, x, y, text, fm_bold, [9, 9 + hb, -8 - hb, 9 + 2 * hb, -8 - 2 * hb])
+            if r is not None:
+                p.setFont(bold)
+                p.setPen(QColor("#ffffff"))
+                p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
+        if self.show_plan:
             p.setFont(small)
-            p.setPen(QColor("#9aa5b1"))
-            p.drawText(QRectF(x - 60, y + 22, 120, 12), Qt.AlignmentFlag.AlignCenter, f"T+{t:.1f}s")
+            for ev in m.get("plan") or []:
+                for v in ([ev["vehicle"]] if ev.get("vehicle") else list(lanes)):
+                    if v not in lanes or (v, ev["event"]) in done:
+                        continue
+                    x, y = X(ev["t"]), lanes[v]
+                    label = ev.get("label") or ev["event"].replace("_", " ").title()
+                    self._hits.append((x, y, f"{v.upper()} {label} (planned T+{ev['t']:.0f} s)"))
+                    p.setPen(QPen(vcolor(v), 2))
+                    p.setBrush(QColor("#0f141a"))
+                    p.drawEllipse(QPointF(x, y), 4.5, 4.5)
+                    hs = fm_small.height() + 1
+                    r = place(v, x, y, label, fm_small, [-7 - hs, 8, -7 - 2 * hs, 8 + hs])
+                    if r is not None:
+                        p.setPen(QColor(255, 255, 255, 130))
+                        p.drawText(r, Qt.AlignmentFlag.AlignCenter, label)
         if now_t is not None and lo <= now_t <= hi:
             x = X(now_t)
             p.setPen(QPen(QColor("#ff5252"), 2))
@@ -644,7 +710,7 @@ class TimelinePanel(Panel):
         self.sub = api.subscribe("mission.*")
         self.clock = QLabel(fmt_clock(None))
         f = QFont("Menlo, Consolas, DejaVu Sans Mono, monospace")
-        f.setPointSize(30)
+        f.setPointSize(26)
         f.setBold(True)
         self.clock.setFont(f)
         self.mode = QLabel("NO T-0")
@@ -655,6 +721,7 @@ class TimelinePanel(Panel):
                          ("Hold", lambda: self._cmd("hold")), ("Resume", lambda: self._cmd("resume")),
                          ("T-0 now", lambda: self._cmd("set_t0")), ("Recycle", lambda: self._cmd("recycle"))):
             b = QPushButton(text)
+            b.setStyleSheet("padding:3px 8px")
             b.clicked.connect(fn)
             b.setEnabled(self.fs is not None)
             btns.append(b)
@@ -673,10 +740,18 @@ class TimelinePanel(Panel):
         self.table.setHorizontalHeaderLabels(["Stage", "Event", "Planned", "Actual", "Δ", "Altitude"])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
+        self.table.setMinimumHeight(60)
+        self.split = QSplitter(Qt.Orientation.Vertical)
+        self.split.addWidget(self.timeline)
+        self.split.addWidget(self.table)
+        self.split.setStretchFactor(0, 3)
+        self.split.setStretchFactor(1, 1)
+        self.split.setChildrenCollapsible(True)
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(4, 2, 4, 2)
+        lay.setSpacing(2)
         lay.addLayout(top)
-        lay.addWidget(self.timeline, 2)
-        lay.addWidget(self.table, 1)
+        lay.addWidget(self.split, 1)
         self.mission: dict[str, Any] = {}
         self._n_events = -1
         self.apply_options()
@@ -688,7 +763,7 @@ class TimelinePanel(Panel):
             Opt("follow_s", "Follow window (s)", 120, minimum=10, maximum=3600),
             Opt("plan", "Show planned events", True),
             Opt("table", "Show event table", True),
-            Opt("clock_pt", "Clock size (pt)", 30, minimum=10, maximum=120),
+            Opt("clock_pt", "Clock size (pt)", 26, minimum=10, maximum=120),
         ]
 
     def apply_options(self) -> None:

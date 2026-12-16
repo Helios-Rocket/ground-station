@@ -25,12 +25,15 @@ from PySide6.QtWidgets import (
     QApplication,
     QDockWidget,
     QFileDialog,
+    QFrame,
     QInputDialog,
     QLabel,
     QMainWindow,
     QMenu,
     QMessageBox,
+    QScrollArea,
     QSizePolicy,
+    QTabBar,
     QTabWidget,
     QToolBar,
     QWidget,
@@ -95,7 +98,7 @@ class MainWindow(QMainWindow):
         for p in self.panels:
             d = QDockWidget(p.title, self)
             d.setObjectName(f"dock_{type(p).__name__}")  # key for save/restoreState
-            d.setWidget(p)
+            d.setWidget(scrollable(p))
             d.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetClosable
                           | QDockWidget.DockWidgetFeature.DockWidgetMovable
                           | QDockWidget.DockWidgetFeature.DockWidgetFloatable)
@@ -125,6 +128,7 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self._tick)
         self.timer.start(max(1, int(1000 / api.ui_settings.tick_hz)))
         self.tick_cost_ms = 0.0
+        self._last_prune = 0.0
 
     # ------------------------------------------------------------------ header
     def _build_header(self) -> None:
@@ -524,7 +528,49 @@ class MainWindow(QMainWindow):
         go = self.health.go
         self.go.setText("GO" if go else "NO-GO")
         self.go.setStyleSheet(f"color:{'#4caf50' if go else '#ef5350'}")
+        now = time.monotonic()
+        if now - self._last_prune >= 0.5:
+            self._last_prune = now
+            self.prune_tab_bars()
         self.tick_cost_ms = (time.perf_counter() - t0) * 1000
+
+    def prune_tab_bars(self) -> int:
+        """Hide stale dock tab bars; returns how many were hidden.
+
+        After docks are re-arranged (switching layouts, restoring a setup) Qt can
+        leave old tab bars from intermediate tab groups visible on top of the
+        real ones. A bar is real if its tabs are exactly one current tab group;
+        for duplicates, the newest bar is the live one.
+        """
+        groups = set()
+        for d in self.docks.values():
+            if d.isVisible() and not d.isFloating():
+                tabs = self.tabifiedDockWidgets(d)
+                if tabs:
+                    groups.add(frozenset([d.windowTitle()] + [t.windowTitle() for t in tabs]))
+        seen: set[frozenset[str]] = set()
+        hidden = 0
+        for tb in reversed(self.findChildren(QTabBar, options=Qt.FindChildOption.FindDirectChildrenOnly)):
+            key = frozenset(tb.tabText(i) for i in range(tb.count()))
+            if tb.isVisible() and (key not in groups or key in seen):
+                tb.hide()
+                hidden += 1
+            seen.add(key)
+        return hidden
+
+
+def scrollable(panel: Panel) -> QScrollArea:
+    """Host a panel so a small dock scrolls it instead of forcing the window wider.
+
+    Without this, the sum of every docked panel's minimum size becomes the
+    window's minimum, which can exceed a laptop screen.
+    """
+    area = QScrollArea()
+    area.setWidget(panel)
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setMinimumSize(160, 90)
+    return area
 
 
 def dark_palette(app: QApplication) -> None:

@@ -151,11 +151,12 @@ class NavballWidget(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         text_h = 34 if self.show_readouts else 0
-        side = max(40, min(self.width(), self.height() - text_h) - 16)
+        top = 14  # status tag strip (TILT ONLY / STALE ...)
+        side = max(40, min(self.width(), self.height() - text_h - top) - 16)
         px = min(side, self.max_px)
         if self._renderer is None or self._renderer.size != px:
             self._renderer = NavballRenderer(px)
-        cx, cy = self.width() / 2, (self.height() - text_h) / 2
+        cx, cy = self.width() / 2, top + (self.height() - text_h - top) / 2
         rect = QRectF(cx - side / 2, cy - side / 2, side, side)
         # Bezel
         p.setPen(Qt.PenStyle.NoPen)
@@ -203,7 +204,7 @@ class NavballWidget(QWidget):
                                   QPointF(cx + w, cy)]))
         p.drawPoint(QPointF(cx, cy))
         if self.show_readouts:
-            self._readouts(p, att)
+            self._readouts(p, att, min(self.width(), side + 90))
         if att and (att.get("tilt_only") or att.get("estimated") or att.get("stale")):
             tag = ("TILT ONLY" if att.get("tilt_only") else "STALE" if att.get("stale")
                    else "EST. FROM VELOCITY")
@@ -236,7 +237,7 @@ class NavballWidget(QWidget):
                 p.drawLine(c + QPointF(-5, -5), c + QPointF(5, 5))
                 p.drawLine(c + QPointF(-5, 5), c + QPointF(5, -5))
 
-    def _readouts(self, p: QPainter, att: dict[str, Any] | None) -> None:
+    def _readouts(self, p: QPainter, att: dict[str, Any] | None, width: float) -> None:
         f = QFont()
         f.setPointSize(9)
         f.setBold(True)
@@ -245,12 +246,13 @@ class NavballWidget(QWidget):
         cols = (("PITCH", att.get("pitch_deg") if att else None),
                 ("HDG", None if not att or att.get("tilt_only") else att.get("heading_deg")),
                 ("ROLL", None if not att or att.get("tilt_only") else att.get("roll_deg")))
-        w = self.width() / 3
+        w = width / 3
+        x0 = (self.width() - width) / 2
         for i, (k, v) in enumerate(cols):
             p.setPen(QColor("#8a96a3"))
-            p.drawText(QRectF(i * w, y, w, 14), Qt.AlignmentFlag.AlignHCenter, k)
+            p.drawText(QRectF(x0 + i * w, y, w, 14), Qt.AlignmentFlag.AlignHCenter, k)
             p.setPen(QColor("#ffffff"))
-            p.drawText(QRectF(i * w, y + 14, w, 16), Qt.AlignmentFlag.AlignHCenter,
+            p.drawText(QRectF(x0 + i * w, y + 14, w, 16), Qt.AlignmentFlag.AlignHCenter,
                        "—" if v is None else f"{v:.0f}°")
 
 
