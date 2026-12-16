@@ -46,7 +46,9 @@ Code: [protocols/altos.py](../src/helios_gs/protocols/altos.py).
    (monitor 32-byte packets), recalled from AltOS's `AltosLink`. All three are configurable
    (`stop_command`, `freq_command`, `monitor_command`), and the Debug tab can send anything raw.
 2. TeleMega battery/pyro voltage scaling: the documented divider formula is used.
-3. IMU raw axes are not converted to units (the doc doesn't give scale factors per IMU part).
+3. TeleMega IMU packets (0x08/0x12–0x14): gyro rates are converted assuming an MPU-6000 at
+   ±2000 °/s (`gyro_dps`). Accelerometer and magnetometer stay raw. `orient_deg` (tilt from
+   vertical) drives the navball as **TILT ONLY**; the packet doesn't carry a full attitude.
 4. Wire-format limits: GPS altitude is int16 (±32 km) and climb rate is int16 cm/s (±327 m/s).
    Faster climbs saturate in the packet itself.
 
@@ -64,7 +66,9 @@ placeholder so the pipeline is built and tested now:
 
 The framer resynchronises on garbage and on split or corrupt frames (tested byte by byte). Type
 0x01 is a placeholder telemetry struct `<IfffffB`: `time_ms, height_m, speed_mps, accel_mps2,
-lat, lon, state`. **When the real spec exists**, update `DECODERS` and, if the framing differs,
+lat, lon, state`. Type 0x02 is a placeholder attitude message `<I4f3f>`: `time_ms`, quaternion
+`w, x, y, z` (body→ENU, body +Z = nose, see [core/attitude.py](../src/helios_gs/core/attitude.py)),
+body rates `x, y, z` in deg/s. It feeds the navball and 3D view. **When the real spec exists**, update `DECODERS` and, if the framing differs,
 `AProFramer`.
 
 ## Teensy dual-E32 diversity receiver (WINTER link): ✅

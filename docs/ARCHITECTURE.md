@@ -64,6 +64,11 @@ file.
 | `tracker.<name>` | `{az, el, mode, target, location, device_state, …}` | tracker |
 | `autoaim.<name>` | chosen source, target, per-tracker az/el/range solutions | autoaim |
 | `stream.<name>` | OBS status | obs |
+| `vehicle.<stage>` | fused best estimate per stage: `alt_agl`, `speed`, `vvel`, `accel`, `mach`, `q_pa`, `lat`/`lon`, range/bearing, maxima, `phase`, `attitude`, `events`, `stale` | flight_state |
+| `attitude.<src>` | `{q: [w,x,y,z] body→ENU, tilt_deg, heading_deg, roll_deg, pitch_deg, rates_dps?, source: imu/tilt/velocity}` | apro, altos |
+| `event.flight` | one detected flight event `{vehicle, event, label, t, t_plus, alt_agl, …}` | flight_state |
+| `mission.<name>` | mission clock: `t0`, `mode` (idle/countdown/hold/flight), `t_plus`, `hold_left_s`, `events`, `plan` | flight_state |
+| `director.<overlay>` | broadcast director state (program/PiP cameras, theme, layout, auto, last cut), 1 Hz and on change | overlay |
 | `cmd.<plugin>` | `{"cmd": "...", **args}` addressed to a plugin | UI, autoaim |
 | `status.<plugin>`, `status._bus` | health snapshots (1 Hz) | station |
 | `event.<name>` | discrete events (e.g. apogee, from the example plugin) | anything |
@@ -71,6 +76,47 @@ file.
 
 Because positions are normalised, auto-aim, the overlay and the plots work with any radio,
 including ones added later.
+
+## Flight state, displays and the broadcast
+
+```mermaid
+flowchart LR
+  R[radio sources] -->|telemetry / position / attitude| FS[flight_state]
+  FS -->|vehicle.*| UI[Map, Attitude, Gauges, header]
+  FS -->|event.flight, mission.*| TL[Timeline, header clock]
+  FS --> OV[overlay]
+  OV -->|director.*| SP[Stream panel]
+  SP -->|cmd.overlay| OV
+  OV -->|WebSocket + MJPEG| PAGE[broadcast page in OBS]
+  MB[(maps/*.mbtiles)] --> UI
+  MB --> OV
+```
+
+- **flight_state** ([services/flight.py](../src/helios_gs/services/flight.py)) merges every
+  source tagged with a stage into one `vehicle.<stage>` record. Each field comes from the
+  highest-priority fresh source, so displays don't care which radio is working. It also detects
+  flight events (from reported phases, or kinematics when no phase is available) and runs the
+  mission clock. Displays and the livestream subscribe only to these topics.
+- **Attitude** ([core/attitude.py](../src/helios_gs/core/attitude.py)) uses quaternions,
+  body→ENU, with body +Z along the nose. Angles are tilt from vertical, heading (the compass
+  direction the nose leans toward), roll about the nose and pitch = 90° − tilt, which avoid
+  gimbal lock at vertical. Tilt-only sources (TeleMega `orient_deg`) are marked and the
+  displays say so instead of inventing a heading.
+- **Offline maps** ([maps/](../src/helios_gs/maps/)): a thread-safe MBTiles reader (TMS row
+  flip, one shared SQLite connection behind a lock) and a resumable, rate-limited downloader. The Qt map
+  loads and decodes tiles on a background thread and keeps a bounded cache, so panning never
+  blocks the UI.
+- **Broadcast overlay** ([sinks/overlay.py](../src/helios_gs/sinks/overlay.py) and
+  [sinks/overlay_web/](../src/helios_gs/sinks/overlay_web/)): an aiohttp server for a static page
+  plus a WebSocket that pushes one JSON state snapshot at `push_hz`. The snapshot is cached and
+  shared by every client. The page eases between pushes at 60 fps. The director (program/PiP,
+  theme, layout, element toggles, lower third, auto-director rules) is plugin state changed by
+  `cmd.overlay`, so the Stream panel, scripts and other plugins all drive it the same way.
+- **Simulated onboard cameras** ([sim/rocketcam.py](../src/helios_gs/sim/rocketcam.py)):
+  vectorised numpy ray casting against a spherical earth textured with mosaics stitched once
+  from the MBTiles (three nested levels, 2.5 km / 25 km / 160 km), plus sky, sun, plume and
+  airframe. They plug in as video devices (`sim:rocket?…`), so the recording, MJPEG and
+  broadcast paths are the real ones.
 
 ## Threads
 
@@ -112,6 +158,17 @@ Startup and shutdown order matters, and the stress tests found bugs in both:
 | Bus, 8 publishers × 4 subscribers | > 50k msg/s floor asserted; typically several hundred k/s |
 | One Featherweight source flooded at 20,000 lines/s, parsed + raw-recorded + JSONL-recorded | 20k lines/s sustained, **0 lost** |
 | Full station soak: 7 radio sources at 50–5000 Hz + 2 cameras + tracker + auto-aim + both recorders + a UI-like consumer | ~17k msg/s, **0 dropped**, every plugin OK |
+
+Display and broadcast costs (same machine, simulated two-stage flight):
+
+| Item | Cost |
+|---|---|
+| Whole UI tick (all panels, Flight layout) | 1–2 ms (budget asserted in tests: < 30 ms) |
+| Navball / 3D view repaint | about 2 ms each |
+| Map repaint with imagery, trails and labels | a few ms (asserted in tests) |
+| Overlay state snapshot (≈10 KB JSON) | 0.16 ms, shared by every client |
+| Simulated rocket camera frame (640×360) | 4–7 ms |
+| Whole simulated station (`config/sim.yaml`, two sim cameras) | about one CPU core, mostly the two simulated cameras |
 
 Real hardware is far slower (Featherweight about 1 Hz, AltOS about 10–20 Hz), which leaves a
 large margin.

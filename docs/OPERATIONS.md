@@ -29,26 +29,64 @@ High-resolution UVC cameras usually need `fourcc: MJPG` to reach 30 fps.
 2. *Settings → Stream*: choose YouTube and connect your account, **or** set `stream_key:` in the
    config (custom RTMP to `rtmp://a.rtmp.youtube.com/live2`). Don't commit keys to git.
 3. Start the station, open the **Stream** tab and click **Setup scene**. This creates a "Helios"
-   scene with a browser source showing the overlay plus the camera tiles listed in `videos:`.
-   It's safe to click again: it updates the source instead of duplicating it.
-4. Arrange or add sources in OBS as you like. Camera feeds are available to OBS as
-   `http://127.0.0.1:8765/video/<camera>.mjpg` (Media Source or Browser Source). **Don't** add
-   the cameras directly in OBS: the ground station already holds them open for recording.
+   scene with one full-canvas browser source showing the broadcast page, which contains the
+   cameras and all the graphics. It's safe to click again: it updates the source instead of
+   duplicating it. Set the OBS canvas to 1920×1080.
+4. **Don't** add the cameras directly in OBS: the ground station already holds them open for
+   recording. Each one is also available as `http://127.0.0.1:8765/video/<camera>.mjpg`.
 5. **Start stream** / **Start record** buttons are in the Stream tab (or use OBS itself).
+6. During the flight, cut cameras and change the look from the Stream tab's **Broadcast
+   director**, or leave **AUTO** on.
 
-To preview the overlay in a browser: <http://127.0.0.1:8765/?video=eos_cam1,booster_cam>
+Preview the broadcast in a browser at <http://127.0.0.1:8765/>. Themes, layouts, the
+auto-director, lower thirds and branding are covered in **[LIVESTREAM.md](LIVESTREAM.md)**.
+
+## Offline maps
+
+The Map panel and the broadcast mini-map use map files stored on disk, so they work at the
+launch site with no internet. The repo's `maps/` folder holds
+`far-usgs_imagery.mbtiles`: USGS aerial imagery (public domain) around Friends of Amateur
+Rocketry, about 105 MB (the `far` preset):
+
+| Zoom | Radius around the pad | Detail |
+|---|---|---|
+| 5–9 | 250 km | Region: Mojave, Edwards, Ridgecrest |
+| 10–12 | 80 km | Whole recovery area, including worst-case drift from 80,000 ft |
+| 13 / 14 / 15 | 60 / 40 / 25 km | About 20 / 10 / 5 m per pixel (dirt roads visible from 14) |
+| 16 | 10 km | About 2 m per pixel around the pad and likely landing zones |
+
+Past the most detailed zoom, the map keeps zooming by enlarging the tiles. `far-small` is a
+quicker download; `far-xl` adds zoom 17 within 3 km.
+
+Download more, at home, with `helios-maps`:
+
+```bash
+uv run helios-maps providers                       # what's available
+uv run helios-maps plan --preset far               # how many tiles / MB, without downloading
+uv run helios-maps fetch --preset far --provider usgs_imagery_topo   # roads + names, for recovery
+uv run helios-maps fetch --preset far-xl           # bigger area
+uv run helios-maps fetch --center 35.35,-117.81 --radius-km 2 --out maps/custom.mbtiles
+uv run helios-maps info maps/far-usgs_imagery.mbtiles
+```
+
+Fetching is resumable (run it again after an interruption) and rate-limited to be polite to the
+server. Any `*.mbtiles` file in `ui_settings.maps_dir` (default `maps/`) appears in the Map
+panel's **Map** menu.
+
+The site coordinates (pad 35.35333, −117.80717) come from public FAR descriptions. Check them,
+and the ground-station location in your config, on site with a GPS.
 
 ## Arranging and customising the window
 
-**Panels.** Every panel (Telemetry, Trackers, Radios, Video, Health / Preflight, Debug, Stream)
-is a dock, so you can have as many on screen at once as you like:
+**Panels.** Every panel (Telemetry, Trackers, Radios, Video, Stream, Health / Preflight,
+Debug, Map, Attitude, Gauges, Timeline) is a dock, so you can have as many on screen at once as you like:
 
 - **Rearrange:** drag a panel by its title bar or tab. Drop it on an edge of another panel to
   split the space, or on the middle of a panel to stack them as tabs.
 - **Pop out:** double-click the title bar, or click the float button at its top right. The panel
   becomes its own window, so you can move it to a second monitor. Double-click again to dock it.
 - **Close / reopen:** use the × button to close a panel. Reopen it from **View**, or with
-  **Ctrl+1 … Ctrl+7** (⌘ on macOS). A closed panel keeps processing data in the background.
+  **Ctrl+1 … Ctrl+9** (⌘ on macOS) for the first nine. A closed panel keeps processing data in the background.
 
 **Panel options.** Right-click a panel's title bar (or **View → Panel options**) to change it.
 Every panel has options, for example:
@@ -59,7 +97,11 @@ Every panel has options, for example:
 | Trackers | hide trackers (`hidden`), `columns`, az/el font (`angle_pt`), show buttons (`show_controls`) / auto-aim (`show_aim`) / details (`show_details`) |
 | Radios | `hidden`, `columns`, `show_buttons`, reply lines (`message_lines`), quality colours (`good_pct`, `warn_pct`) |
 | Video | `hidden` cameras, `columns`, display `fps`, `keep_aspect`, `smooth` scaling, `show_titles`, tile size (`min_width`) |
-| Stream | `status_pt`, `show_buttons`, `show_urls` |
+| Stream | `status_pt`, `show_buttons`, broadcast director (`show_director`), element toggles (`show_elements`), `show_urls`, embedded live `preview` |
+| Map | map file (`layer`), `follow` (both/sustainer/booster/off), `dim`, range `rings` and `ring_steps`, `trails` and `trail_s`, tracker beams (`trackers`), `landing` estimates, `labels`, `event_markers`, `icon_px`, `fps`, `clear_on_recycle` |
+| Attitude | `hidden` stages, `navball`, 3D view (`view3d`), `layout` (side by side/stacked), 3D `camera` (world/chase), `navball_px`, `readouts`, `fps` |
+| Gauges | `columns` (0 = fit), `hidden` stages, `peaks`, `min_px`, `fps`; **Edit gauges…** chooses the gauges |
+| Timeline | time axis `window` (full/follow), `follow_s`, planned events (`plan`), event `table`, `clock_pt` |
 | Health | `refresh_s`, `sort` (vehicle/name/type/state), only problems (`hide_ok`), `hidden_columns`, `banner_pt`, `show_banner`, `show_bus` |
 | Debug | lines kept (`max_lines`), `max_lines_per_tick`, `timestamps`, `wrap`, `font_pt`, command bar (`show_send`) |
 
@@ -87,7 +129,8 @@ popped-out windows), every panel's options, the graphs and the text size.
 
 - *Built-in layouts* only change the arrangement:
   - **Dashboard** (the default)
-  - **Flight** (big plots)
+  - **Flight**: big map, navballs and 3D, gauges, timeline
+  - **Mission control**: everything at a glance on one large screen
   - **Preflight** (health, radios, trackers, debug)
   - **Tabs**
 - **Save current setup as…** (Ctrl+Shift+S) adds it under *My setups*, stored on this computer.
@@ -115,6 +158,79 @@ ui_settings:
 ```
 
 An unknown key or a bad value is logged and ignored, so a typo never stops the station.
+
+## Flight displays
+
+![The Flight layout during the simulated flight](images/station_flight.jpg)
+
+**Header bar** (top of the window): mission name and logo, the mission clock, one chip per stage
+(flight phase, altitude, speed; **STALE** if the altitude is old), the GO / NO-GO pill, the
+blinking **REC** time, and UTC and local time. Click the clock to show the Timeline, the GO pill
+for Health, or a stage chip for Attitude.
+
+**Map**: both stages on one offline map with trails, range rings around the pad, the
+ground-station position, tracker pointing beams, landing estimates with an uncertainty circle,
+and markers where apogee, main and landing happened. **Follow** keeps both stages (or one) in
+view, **Fit all** shows everything, **Pad** returns to the pad. Scroll to zoom and drag to pan.
+
+**Attitude**: a navball per stage (pitch, heading and roll as seen from the vehicle) and a 3D
+view of the airframe (drag to orbit the camera; the arrow is the velocity vector). A stage
+whose radio only reports tilt (for example TeleMega orientation) is marked **TILT ONLY**: its
+navball shows the tilt from vertical, and heading and roll read "—".
+
+**Gauges**: arc gauges with peak markers and warning/danger bands. **Edit gauges…** adds,
+removes and edits them. Any field of the fused vehicle state (`alt_agl`, `alt_msl`, `speed`,
+`vvel`, `hvel`, `accel`, `mach`, `q_pa`, `range_m`, `downrange_m`, `attitude.tilt_deg`, …) or of a
+raw telemetry source can be a gauge. Ranges are stored in SI, so switching units never breaks a
+gauge. Gauges can also be set in the config:
+
+```yaml
+ui_settings:
+  panels:
+    Gauges:
+      gauges:
+        - {vehicle: sustainer, field: alt_agl, label: Altitude, kind: alt, lo: 0, hi: 27500}
+        - {vehicle: booster, field: accel, label: Accel, kind: accel_g, lo: -50, hi: 150,
+           warn: 120, danger: 140}
+```
+
+`kind` sets the unit conversion: `alt`, `speed`, `vspeed`, `dist`, `accel_g`, `mach`, `q_kpa`,
+`deg` or `raw`.
+
+**Timeline and mission clock**: the big T− / T+ clock and a lane per stage with the planned
+events (hollow) and what actually happened (filled), plus a table of planned vs actual times.
+
+- **T-0 is automatic**: the first detected liftoff sets it, unless someone set it by hand first
+  (`flight_state` option `t0_mode: manual` disables the automatic one).
+- **Countdown** starts a T− count of the chosen length. **Hold** / **Resume** pause it.
+  **T-0 now** marks liftoff by hand. **Recycle** clears events and T-0 after a scrub.
+- The planned events come from the `flight_state` plugin's `plan`, for example copied from your
+  OpenRocket simulation:
+
+```yaml
+- name: flight
+  type: flight_state
+  plan:
+    - {event: liftoff, t: 0}
+    - {event: separation, t: 4.5}
+    - {event: ignition, t: 6.5, vehicle: sustainer}
+    - {event: apogee, t: 71.6, vehicle: sustainer}
+```
+
+Events are detected from the flight computers' reported phases when available, and otherwise
+from the kinematics. The thresholds (`liftoff_accel_mps2`, `apogee_drop_m`, `main_rate_mps`, …)
+are `flight_state` options.
+
+**Themes and units.** **View → Theme** switches between **dark**, **light** and **sunlight**
+(high contrast, for a laptop outdoors in the desert). **View → Units** switches imperial and
+metric for the whole window. Both are remembered. Config defaults are `ui_settings.theme` and
+`ui_settings.units`. The livestream has its own units setting (see LIVESTREAM.md).
+Recordings are always SI.
+
+![Header in the dark, light and sunlight themes](images/header_themes.jpg)
+
+**Branding.** `station.mission_name`, `station.logo`, `ui_settings.sustainer_color` and
+`ui_settings.booster_color` apply to the window and the livestream alike.
 
 ## Launch-day checklist
 
