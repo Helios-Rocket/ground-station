@@ -54,6 +54,17 @@ EVENT_LABELS = {"liftoff": "Liftoff", "mach1": "Mach 1", "max_q": "Max-Q", "burn
                 "landing": "Landing"}
 
 
+def enu_offset(origin: Any, lat: float, lon: float) -> tuple[float, float]:
+    """(east, north) metres of lat/lon from ``origin`` (small-area approximation)."""
+    return ((lon - origin.lon) * 111_320.0 * math.cos(math.radians(origin.lat)),
+            (lat - origin.lat) * 111_320.0)
+
+
+def enu_to_latlon(origin: Any, east: float, north: float) -> tuple[float, float]:
+    return (origin.lat + north / 111_320.0,
+            origin.lon + east / (111_320.0 * math.cos(math.radians(origin.lat))))
+
+
 def speed_of_sound(alt_msl: float) -> float:
     t = 288.15 - 0.0065 * max(0.0, min(alt_msl, 11000.0))
     return math.sqrt(1.4 * 287.05 * t)
@@ -168,6 +179,7 @@ class FlightStateService(Plugin):
         self.tracks = {v: VehicleTrack() for v in self.opts.vehicles}
         loc = getattr(self.ctx.station, "location", None)
         self.station = loc
+        self.pad = getattr(self.ctx.station, "pad", None) or loc
         self.ground_alt = self.opts.ground_alt_m if self.opts.ground_alt_m is not None else (
             loc.alt_m if loc else None)
         self.t0: float | None = None
@@ -313,6 +325,17 @@ class FlightStateService(Plugin):
                 {"lat": st["lat"], "lon": st["lon"], "alt_m": st["alt_msl"] or s.alt_m},
                 {"lat": s.lat, "lon": s.lon, "alt_m": s.alt_m})
             st.update(bearing_deg=az, elev_deg=el, range_m=rng)
+        if self.pad and st["lat"] is not None and st["lon"] is not None:
+            e, n = enu_offset(self.pad, st["lat"], st["lon"])
+            st["downrange_m"] = math.hypot(e, n)
+            vv = st["vvel"]
+            if vv is not None and vv < -1.0 and st.get("ve") is not None and (st["alt_agl"] or 0) > 0:
+                # Descending: where will it land if the drift stays as it is now?
+                t_land = st["alt_agl"] / -vv
+                le, ln = e + st["ve"] * t_land, n + st["vn"] * t_land
+                lat, lon = enu_to_latlon(self.pad, le, ln)
+                st["landing_est"] = {"lat": lat, "lon": lon, "t_s": t_land,
+                                     "radius_m": 0.15 * math.hypot(st["ve"], st["vn"]) * t_land + 50}
         if f.attitude is not None and now - f.attitude[1] <= ma:
             a, t, src = f.attitude
             st["attitude"] = {**a, "age_s": round(now - t, 2), "from": src}

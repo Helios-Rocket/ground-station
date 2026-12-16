@@ -42,3 +42,28 @@ def wait_for(pred, timeout=5.0, interval=0.02):
             return True
         time.sleep(interval)
     return False
+
+
+def make_mbtiles(path, color="#ff0000", zooms=range(8, 13), radius=1, center=(-117.807167, 35.353333)):
+    """Tiny offline map: solid-colour PNG tiles in a (2r+1)^2 block around ``center``."""
+    from PySide6.QtCore import QBuffer, QIODevice
+    from PySide6.QtGui import QColor, QImage
+
+    from helios_gs.maps.tiles import TileStore, lonlat_to_tile
+
+    img = QImage(256, 256, QImage.Format.Format_RGB32)
+    img.fill(QColor(color))
+    buf = QBuffer()
+    buf.open(QIODevice.OpenModeFlag.WriteOnly)
+    img.save(buf, "PNG")
+    png = bytes(buf.data())
+    store = TileStore(path, create=True)
+    rows = []
+    for z in zooms:
+        tx, ty = lonlat_to_tile(*center, z)
+        rows += [(z, tx + dx, ty + dy, png) for dx in range(-radius, radius + 1)
+                 for dy in range(-radius, radius + 1)]
+    store.put_many(rows)
+    store.set_metadata(name="test", format="png", attribution="test tiles")
+    store.close()
+    return path

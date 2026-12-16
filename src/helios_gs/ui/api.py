@@ -82,6 +82,26 @@ class StationAPI:
         return self._gs.config.ui_settings
 
     @property
+    def station_location(self) -> dict[str, float] | None:
+        loc = self._gs.config.station.location
+        return loc.model_dump() if loc else None
+
+    @property
+    def pad_location(self) -> dict[str, float] | None:
+        st = self._gs.config.station
+        loc = st.pad or st.location
+        return loc.model_dump() if loc else None
+
+    @property
+    def mission_name(self) -> str:
+        return self._gs.config.station.mission_name
+
+    @property
+    def logo_path(self) -> str | None:
+        logo = self._gs.config.station.logo
+        return str(logo) if logo else None
+
+    @property
     def station_name(self) -> str:
         return self._gs.config.station.name
 

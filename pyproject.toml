@@ -23,6 +23,7 @@ dependencies = [
 [project.scripts]
 helios-gs = "helios_gs:main"
 helios-export = "helios_gs.tools.export:main"
+helios-maps = "helios_gs.tools.maps:main"
 
 [build-system]
 requires = ["uv_build>=0.13.15,<0.14.0"]

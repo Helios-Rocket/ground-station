@@ -40,6 +40,7 @@ from ..api import StationAPI
 from . import setups
 from .options import OptionsDialog
 from .panels import (
+    VEHICLE_COLORS,
     DebugPanel,
     HealthPanel,
     Panel,
@@ -49,13 +50,15 @@ from .panels import (
     TrackerPanel,
     VideoPanel,
 )
+from .panels_flight import AttitudePanel, GaugesPanel, MapPanel, TimelinePanel
 
 #: Panels available in the window, in menu order. Add your own Panel subclass here.
 PANELS: list[type[Panel]] = [TelemetryPanel, TrackerPanel, RadiosPanel, VideoPanel, StreamPanel,
-                             HealthPanel, DebugPanel]
+                             HealthPanel, DebugPanel, MapPanel, AttitudePanel, GaugesPanel,
+                             TimelinePanel]
 
 #: Bump when the set/meaning of panels changes so stale saved layouts are ignored.
-LAYOUT_VERSION = 2
+LAYOUT_VERSION = 3
 SETTINGS_ORG, SETTINGS_APP = "Helios", "GroundStation"
 log = logging.getLogger(__name__)
 
@@ -81,6 +84,9 @@ class MainWindow(QMainWindow):
         filler.setMaximumSize(0, 0)
         self.setCentralWidget(filler)
 
+        ui = api.ui_settings
+        VEHICLE_COLORS.update(sustainer=getattr(ui, "sustainer_color", VEHICLE_COLORS["sustainer"]),
+                              booster=getattr(ui, "booster_color", VEHICLE_COLORS["booster"]))
         self._build_header()
 
         self.panels = [cls(api) for cls in PANELS]
@@ -238,6 +244,10 @@ class MainWindow(QMainWindow):
         self._tab(VideoPanel, RadiosPanel)
         self._tab(VideoPanel, StreamPanel)
         self._tab(TelemetryPanel, DebugPanel)
+        self._tab(TrackerPanel, AttitudePanel)
+        self._tab(VideoPanel, MapPanel)
+        self._tab(TelemetryPanel, GaugesPanel)
+        self._tab(TelemetryPanel, TimelinePanel)
         d = self.docks
         for cls in (TrackerPanel, VideoPanel, TelemetryPanel):
             d[cls].raise_()
@@ -253,20 +263,41 @@ class MainWindow(QMainWindow):
         self.docks[first].raise_()
 
     def layout_flight(self) -> None:
-        """Big telemetry left; trackers over video right. For watching a flight."""
+        """Map + timeline on the left; attitude over gauges on the right. For watching a flight."""
         V, H = Qt.Orientation.Vertical, Qt.Orientation.Horizontal
-        self._place([(TelemetryPanel, L)])
-        self._split(TelemetryPanel, TrackerPanel, H)
-        self._split(TrackerPanel, VideoPanel, V)
-        self._tab(TelemetryPanel, DebugPanel)
-        self._tab(TrackerPanel, HealthPanel)
-        self._tab(VideoPanel, RadiosPanel)
-        self._tab(VideoPanel, StreamPanel)
+        self._place([(MapPanel, L)])
+        self._split(MapPanel, AttitudePanel, H)
+        self._split(AttitudePanel, GaugesPanel, V)
+        self._split(MapPanel, TimelinePanel, V)
+        self._tab(MapPanel, VideoPanel)
+        self._tab(MapPanel, TelemetryPanel)
+        self._tab(AttitudePanel, TrackerPanel)
+        self._tab(GaugesPanel, HealthPanel)
+        self._tab(TimelinePanel, DebugPanel)
+        self._tab(TimelinePanel, RadiosPanel)
+        self._tab(TimelinePanel, StreamPanel)
         d = self.docks
-        for cls in (TelemetryPanel, TrackerPanel, VideoPanel):
+        for cls in (MapPanel, AttitudePanel, GaugesPanel, TimelinePanel):
             d[cls].raise_()
-        self.resizeDocks([d[TelemetryPanel], d[TrackerPanel]], [1050, 550], H)
-        self.resizeDocks([d[TrackerPanel], d[VideoPanel]], [450, 450], V)
+        self.resizeDocks([d[MapPanel], d[AttitudePanel]], [1000, 650], H)
+        self.resizeDocks([d[MapPanel], d[TimelinePanel]], [700, 250], V)
+        self.resizeDocks([d[AttitudePanel], d[GaugesPanel]], [480, 470], V)
+
+    def layout_mission_control(self) -> None:
+        """Gauges across the top; map, attitude and video in the middle; timeline below."""
+        V, H = Qt.Orientation.Vertical, Qt.Orientation.Horizontal
+        self._place([(GaugesPanel, T)])
+        self._split(GaugesPanel, MapPanel, V)
+        self._split(MapPanel, AttitudePanel, H)
+        self._split(AttitudePanel, VideoPanel, H)
+        self._split(MapPanel, TimelinePanel, V)
+        for other in (TelemetryPanel, TrackerPanel, HealthPanel, DebugPanel, RadiosPanel, StreamPanel):
+            self._tab(TimelinePanel, other)
+        d = self.docks
+        for cls in (GaugesPanel, MapPanel, AttitudePanel, VideoPanel, TimelinePanel):
+            d[cls].raise_()
+        self.resizeDocks([d[GaugesPanel], d[MapPanel], d[TimelinePanel]], [260, 480, 220], V)
+        self.resizeDocks([d[MapPanel], d[AttitudePanel], d[VideoPanel]], [700, 420, 520], H)
 
     def layout_preflight(self) -> None:
         """Health on top; radios, trackers and the debug console below. For pad checks."""
@@ -287,7 +318,8 @@ class MainWindow(QMainWindow):
     def presets(self) -> dict[str, Callable[[], None]]:
         """Built-in arrangements (panel options are left as they are)."""
         return {"Dashboard (default)": self.layout_dashboard,
-                "Flight: big plots": self.layout_flight,
+                "Flight: map, attitude, gauges": self.layout_flight,
+                "Mission control": self.layout_mission_control,
                 "Preflight: health and links": self.layout_preflight,
                 "Tabs: one panel at a time": self.layout_tabs}
 

@@ -39,6 +39,11 @@ class StationConfig(BaseModel):
     recording_dir: Path = Path("recordings")
     #: Default ground station position; trackers fall back to this.
     location: GeoPoint | None = None
+    #: Launch pad position (map rings, downrange distance). Default: ``location``.
+    pad: GeoPoint | None = None
+    #: Mission branding (header, livestream). ``logo`` = path to a PNG/SVG.
+    mission_name: str = "HELIOS"
+    logo: Path | None = None
     #: Seconds between status.* publications.
     status_period: float = 1.0
     log_level: str = "INFO"
@@ -90,6 +95,17 @@ class UiSettings(BaseModel):
     #: Setup to start with when there is no saved layout (a name from
     #: ``setups_dir`` or a path to a ``.json`` file); ``None`` = built-in Dashboard.
     default_setup: str | None = None
+    #: Units for display (ground station and livestream): ``imperial`` (ft, mph,
+    #: mi) or ``metric`` (m, km/h, km). Recordings are always SI.
+    units: Literal["imperial", "metric"] = "imperial"
+    #: Colour theme: ``dark`` (default), ``light``, or ``sunlight`` (high contrast,
+    #: for a laptop outdoors in the desert).
+    theme: Literal["dark", "light", "sunlight"] = "dark"
+    #: Accent colours (branding): sustainer and booster.
+    sustainer_color: str = "#42a5f5"
+    booster_color: str = "#ffa726"
+    #: Folder of offline map files (``*.mbtiles``, see ``helios-maps``).
+    maps_dir: Path = Path("maps")
 
 
 class SimSettings(BaseModel):

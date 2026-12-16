@@ -6,3 +6,5 @@ __pycache__/
 recordings/
 *.log
 .DS_Store
+maps/*.mbtiles
+maps/*.mbtiles-journal

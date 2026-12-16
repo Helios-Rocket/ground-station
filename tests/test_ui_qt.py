@@ -25,6 +25,12 @@ def window(qtbot, make_station, tmp_path):
     from helios_gs.sim.devices import set_rate_override
 
     set_rate_override(cfg.sim.rate_hz)  # same data rates as `helios-gs config/sim.yaml`
+    maps = tmp_path / "maps"
+    maps.mkdir()
+    from tests.conftest import make_mbtiles
+
+    make_mbtiles(maps / "test-usgs_imagery.mbtiles", "#c04040")
+    gs.config.ui_settings.maps_dir = maps  # hermetic: never the real maps/ folder
     gs.start()
     win = MainWindow(StationAPI(gs), settings=temp_settings(tmp_path))
     qtbot.addWidget(win)
@@ -39,6 +45,11 @@ def temp_settings(tmp_path):
     return QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
 
 
+def panel(win, title):
+    """Look a panel up by title, so tests don't depend on panel order."""
+    return next(p for p in win.panels if p.title == title)
+
+
 def pump(qtbot, seconds):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -50,22 +61,22 @@ def test_all_panels_render_live_data(qtbot, window):
     for p in win.panels:  # bring each panel to the front so every one renders
         win.show_panel(p)
         pump(qtbot, 0.6)
-    tel = win.panels[0]
+    tel = panel(win, "Telemetry")
     assert "position.sustainer_fw" in tel.items and "telemetry.booster_telemega" in tel.items
     assert tel.series  # plots have data
-    trk = win.panels[1]
+    trk = panel(win, "Trackers")
     assert set(trk.widgets) == {"tracker_sustainer", "tracker_booster"}
     assert "tracks SUSTAINER" in trk.widgets["tracker_sustainer"].title()
     assert "tracks BOOSTER" in trk.widgets["tracker_booster"].title()
     assert any("SUSTAINER" in i.text(0) for i in tel.items.values())
-    radios = win.panels[2]
+    radios = panel(win, "Radios")
     assert "selected radio" in radios.widgets["sustainer_winter_div"].head.text()
     health = win.health
     assert health.table.rowCount() == len(gs.plugins)
-    debug = win.panels[-1]
+    debug = panel(win, "Debug")
     assert "sustainer_fw" in debug.text.toPlainText()
     assert win.tick_cost_ms < 200, win.tick_cost_ms
-    win.show_panel(win.panels[0])
+    win.show_panel(panel(win, "Telemetry"))
     pump(qtbot, 0.5)
     out = os.environ.get("HELIOS_SCREENSHOT")
     if out:
@@ -74,7 +85,7 @@ def test_all_panels_render_live_data(qtbot, window):
 
 def test_tracker_buttons_send_commands(qtbot, window):
     win, gs = window
-    w = win.panels[1].widgets["tracker_booster"]
+    w = panel(win, "Trackers").widgets["tracker_booster"]
     from PySide6.QtWidgets import QPushButton
 
     enable = next(b for b in w.findChildren(QPushButton) if b.text() == "Enable")
@@ -93,7 +104,7 @@ def test_tracker_buttons_send_commands(qtbot, window):
 
 def test_debug_raw_send(qtbot, window):
     win, gs = window
-    debug = win.panels[-1]
+    debug = panel(win, "Debug")
     debug.target.setCurrentText("sustainer_fw")
     debug.cmd.setText("?DT4")
     debug.eol.setCurrentText("\\r\\n")
@@ -104,7 +115,7 @@ def test_debug_raw_send(qtbot, window):
 
 def test_debug_autoscroll_toggle(qtbot, window):
     win, _gs = window
-    debug = win.panels[-1]
+    debug = panel(win, "Debug")
     win.show_panel(debug)
     sb = debug.text.verticalScrollBar()
     for i in range(300):  # enough lines to scroll
@@ -126,7 +137,7 @@ def test_debug_autoscroll_toggle(qtbot, window):
 
 def test_debug_autoscroll_off_keeps_place_when_buffer_trims(qtbot, window):
     win, _gs = window
-    debug = win.panels[-1]
+    debug = panel(win, "Debug")
     win.show_panel(debug)
     debug.pause.setChecked(True)  # isolate from live data
     debug.text.clear()
@@ -168,7 +179,7 @@ def test_plots_fast_at_100hz_sim(qtbot, tmp_path):
         win = MainWindow(StationAPI(gs), settings=temp_settings(tmp_path))
         qtbot.addWidget(win)
         win.show()
-        tel = win.panels[0]
+        tel = panel(win, "Telemetry")
         win.show_panel(tel)
         calls = []
         curve = None
@@ -207,8 +218,8 @@ def test_panels_are_docks_that_float_and_rearrange(qtbot, window):
 
     win, _gs = window
     assert len(win.docks) == len(win.panels)
-    tel_dock = win.docks[type(win.panels[0])]
-    dbg = win.panels[-1]
+    tel_dock = win.docks[type(panel(win, "Telemetry"))]
+    dbg = panel(win, "Debug")
     dbg_dock = win.docks[type(dbg)]
 
     # Dashboard preset: several panels visible at the same time.
@@ -235,7 +246,7 @@ def test_panels_are_docks_that_float_and_rearrange(qtbot, window):
 
     # Tabs preset: one panel at a time (all others are background tabs).
     win.layout_tabs()
-    win.show_panel(win.panels[0])
+    win.show_panel(panel(win, "Telemetry"))
     pump(qtbot, 0.3)
     assert [win.panel_visible(p) for p in win.panels].count(True) == 1
     assert len(win.tabifiedDockWidgets(tel_dock)) == len(win.panels) - 1
@@ -243,7 +254,7 @@ def test_panels_are_docks_that_float_and_rearrange(qtbot, window):
 
 def test_closed_panel_still_drains_and_can_be_reopened(qtbot, window):
     win, _gs = window
-    dbg = win.panels[-1]
+    dbg = panel(win, "Debug")
     dock = win.docks[type(dbg)]
     dock.close()
     pump(qtbot, 0.5)
@@ -262,7 +273,7 @@ def test_layout_saved_and_restored(qtbot, window, tmp_path):
     win, gs = window
     vid = next(p for p in win.panels if p.title == "Video")
     win.docks[type(vid)].close()
-    dbg_dock = win.docks[type(win.panels[-1])]
+    dbg_dock = win.docks[type(panel(win, "Debug"))]
     dbg_dock.setFloating(True)
     pump(qtbot, 0.2)
     win.close()  # saves layout
@@ -272,7 +283,7 @@ def test_layout_saved_and_restored(qtbot, window, tmp_path):
     win2.show()
     pump(qtbot, 0.3)
     assert not win2.docks[type(vid)].isVisible()
-    assert win2.docks[type(win2.panels[-1])].isFloating()
+    assert win2.docks[type(panel(win2, "Debug"))].isFloating()
 
     # A layout saved by an incompatible version is ignored, not half-applied.
     s = temp_settings(tmp_path)
@@ -300,7 +311,7 @@ def test_default_layout_matches_dashboard(qtbot, window):
 
 def test_plot_reset_window_and_field_choice(qtbot, window):
     win, _gs = window
-    tel = win.panels[0]
+    tel = panel(win, "Telemetry")
     win.show_panel(tel)
     pump(qtbot, 1.0)
     alt = tel.series[("telemetry.booster_telemega", "height_m")]
@@ -364,7 +375,7 @@ def test_graph_choices_persist(qtbot, window, tmp_path):
     from helios_gs.ui.qt.main_window import MainWindow
 
     win, gs = window
-    tel = win.panels[0]
+    tel = panel(win, "Telemetry")
     tel.add_graph("Battery", [("telemetry.booster_telemega", "v_batt")])
     tel.set_graph_field(0, "telemetry.booster_telemega", "height_m", False)
     tel.set_window(60)
@@ -372,7 +383,7 @@ def test_graph_choices_persist(qtbot, window, tmp_path):
 
     win2 = MainWindow(StationAPI(gs), settings=temp_settings(tmp_path))
     qtbot.addWidget(win2)
-    tel2 = win2.panels[0]
+    tel2 = panel(win2, "Telemetry")
     assert [g.title for g in tel2.graphs] == ["Altitude (m)", "Vertical speed (m/s)", "Battery"]
     assert not tel2.graphs[0].matches("telemetry.booster_telemega", "height_m")
     assert tel2.graphs[0].matches("telemetry.sustainer_telemini", "height_m")
@@ -491,7 +502,7 @@ def test_named_setups_save_load_export_import(qtbot, window, tmp_path):
     from helios_gs.ui.qt.main_window import MainWindow
 
     win, gs = window
-    tel = win.panels[0]
+    tel = panel(win, "Telemetry")
     video = next(p for p in win.panels if p.title == "Video")
     win.layout_flight()
     tel.add_graph("Battery", [("telemetry.booster_telemega", "v_batt")])
@@ -571,7 +582,7 @@ def test_plots_back_off_when_painting_is_slow(qtbot, window):
     from helios_gs.ui.qt import panels
 
     win, _gs = window
-    tel = win.panels[0]
+    tel = panel(win, "Telemetry")
     win.show_panel(tel)
     pump(qtbot, 0.5)
     assert tel.opts["line_width"] == 1  # thick lines are opt-in (much slower)
