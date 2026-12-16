@@ -1,0 +1,207 @@
+# Livestream
+
+The broadcast is a full-screen camera feed with live flight graphics on top. The ground station
+serves it as one web page, OBS shows that page as a single browser source, and the **Stream**
+panel works as the director's console: it cuts cameras, switches looks and puts up lower thirds
+during the flight. A built-in **auto-director** cuts to the right stage at liftoff, separation,
+apogee and chute deployment, so a one-person crew can leave it running.
+
+![Orbit theme, picture-in-picture](images/overlay_orbit_pip.jpg)
+
+## The three looks
+
+Switch the look at any time from the Stream panel (**Theme**). The page changes instantly and the
+stream doesn't drop.
+
+| Theme | What it is | Best for |
+|---|---|---|
+| **orbit** (default) | Clean "launch webcast" style. Each stage has an arc gauge for speed and for altitude (with a peak marker), a rocket icon that leans with pitch and shows a flame while the motor burns, and a line of Mach / vertical speed / g. In the centre are the mission clock and a curved timeline of flight events (log-time, so the busy first seconds have room). Big callouts announce each event. | The main broadcast |
+| **hud** | Data-heavy heads-up display. Per stage: ALT, SPD, V/S, ACC, MACH, Q and range from the pad, a 3-minute altitude sparkline, an artificial horizon, an offline satellite mini-map with both tracks and landing estimates, and an event ticker. | Technical audiences, or the second half of the flight when there is less to look at |
+| **minimal** | Small clock box and two compact stage rows on dark backing. The camera does the talking. | Long descent and recovery, pre-launch "pad cam" |
+
+![HUD theme](images/overlay_hud_pip.jpg)
+
+![Minimal theme, full-screen camera](images/overlay_minimal_full.jpg)
+
+## Layouts
+
+| Layout | Screen |
+|---|---|
+| **full** | Program camera only |
+| **pip** (default) | Program camera full screen plus a picture-in-picture inset (top right) |
+| **split** | Program and PiP side by side, each labelled |
+
+![Orbit theme, split screen](images/overlay_orbit_split.jpg)
+
+## The director console (Stream panel)
+
+The Stream panel (Ctrl+5, or tabbed at the bottom of the Flight layout) has:
+
+- **OBS status** and **Setup scene / Start stream / Stop stream / Start record / Stop record**.
+- **PROGRAM** row: one button per camera. The red button is on air. Clicking a camera cuts to
+  it and turns the auto-director **off**, so it won't fight you.
+- **PIP** row: the inset camera, or **None**.
+- **AUTO**: re-enable the auto-director. **Swap**: exchange program and PiP.
+- **Layout**, **Theme** and **Units** (imperial/metric) for the broadcast. The broadcast units
+  are separate from the ground-station display units.
+- **Elements**: checkboxes to hide or show each piece of the graphics: `clock`, `timeline`,
+  `stages`, `map`, `attitude`, `callouts`, `countdown`, `brand`, `live`, `lower_third`.
+- **Lower third**: a headline and a sub-line ("Sustainer passing 40,000 ft" / "Friends of Amateur
+  Rocketry · Mojave Desert"), shown for *N* seconds (0 = until **Clear**).
+- **Last cut**: what the director did last and why (`manual`, `auto: liftoff`, …).
+- **Open in browser** and an optional **Live preview** (panel option `preview`) that embeds the
+  exact page OBS is showing. The preview costs CPU, so it is off by default.
+
+Panel options (right-click the title bar): `status_pt`, `show_buttons`, `show_director`,
+`show_elements`, `show_urls`, `preview`.
+
+## Auto-director
+
+On each flight event from the `flight_state` service, the auto-director looks up a rule and cuts.
+`@sustainer` and `@booster` mean "the first camera on that stage". The defaults:
+
+| Event | Stage | Program | PiP | Then |
+|---|---|---|---|---|
+| liftoff | any | @booster | @sustainer | — |
+| separation | any | @sustainer | @booster | — |
+| apogee | booster | @booster | @sustainer | after 6 s, back to @sustainer |
+| main | booster | @booster | @sustainer | after 10 s, back to @sustainer |
+| apogee | sustainer | @sustainer | @booster | — |
+| main | sustainer | @sustainer | @booster | — |
+
+Override them in the config (the list replaces the defaults):
+
+```yaml
+- name: overlay
+  type: overlay
+  vehicle: ground
+  port: 8765
+  auto_director: true
+  director_rules:
+    - {event: liftoff, program: "@booster", pip: "@sustainer"}
+    - {event: separation, program: sustainer_eos_cam1, pip: booster_cam}
+    - {event: apogee, vehicle: booster, program: "@booster", hold_s: 8, then: "@sustainer"}
+```
+
+Events (as published by `flight_state` on `event.flight`): `liftoff`, `mach1`, `max_q`,
+`burnout`, `separation`, `ignition`, `burnout2`, `apogee`, `main`, `landing`.
+
+## Configuration (`overlay` plugin)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `host`, `port` | `127.0.0.1`, `8765` | Where the page is served. Use `0.0.0.0` to view it from another computer on the LAN. |
+| `push_hz` | 10 | How often state is pushed to the page. The page animates at 60 fps between pushes. |
+| `mjpeg_fps`, `jpeg_quality` | 30, 80 | Camera re-serving to the page and OBS |
+| `theme`, `layout` | `orbit`, `pip` | Startup look (the console changes it live) |
+| `units` | `ui_settings.units` | Startup broadcast units |
+| `program`, `pip` | first cameras | Startup cameras |
+| `auto_director` | true | Start with the auto-director on |
+| `director_rules` | see above | Auto-director rules |
+| `show` | all on | Startup element visibility, e.g. `{map: false, attitude: false}` |
+| `gauge_max` | sustainer 27.5 km / 900 m/s, booster 4.6 km / 450 m/s | Full scale of the orbit gauges (SI) |
+| `timeline_s` | 120 | Half-width of the orbit timeline (s) |
+| `maps_dir` | `ui_settings.maps_dir` | Offline maps for the HUD mini-map |
+| `web_dir` | built-in | Folder with replacement `index.html` / `overlay.css` / `overlay.js` (see *Customising*) |
+
+## Branding
+
+| Setting | Where it shows |
+|---|---|
+| `station.mission_name` (default `HELIOS`) | Top-left brand, orbit centre, ground-station header |
+| `station.logo` (PNG/SVG path) | Next to the mission name on the broadcast and in the header |
+| `station.name` | Sub-line under the brand. A name containing "SIM" turns the red **LIVE** pill into an amber **SIMULATION** pill. |
+| `ui_settings.sustainer_color`, `booster_color` | Stage colours everywhere: gauges, titles, tracks, plots |
+
+```yaml
+station:
+  name: Helios GS
+  mission_name: HELIOS II
+  logo: config/brand/logo.png
+ui_settings:
+  sustainer_color: "#42a5f5"
+  booster_color: "#ffa726"
+```
+
+## OBS setup
+
+1. In OBS, enable *Tools → WebSocket Server Settings* and put the port and password in the `obs`
+   plugin config.
+2. Start the station and click **Setup scene** in the Stream panel. It creates (or updates) a
+   scene called **Helios** with one full-canvas browser source pointing at
+   `http://127.0.0.1:8765/`. That source contains the cameras *and* the graphics, so there is
+   nothing else to arrange.
+3. Set the OBS canvas to 1920×1080. The page is designed at that size and scales to fit
+   anything else.
+4. Cut and change looks from the Stream panel, not from OBS.
+
+**Don't** add the cameras to OBS directly: the ground station already holds them open for
+recording. If you want a camera as a separate OBS source, use
+`http://127.0.0.1:8765/video/<camera>.mjpg`.
+
+### Page URL options
+
+These are for extra browser sources, previews or testing. Normally you use no options and the
+page follows the director.
+
+| Parameter | Effect |
+|---|---|
+| `?theme=hud`, `?layout=split`, `?units=metric` | Startup look |
+| `?program=<camera>&pip=<camera>` | Startup cameras |
+| `?lock=1` | Ignore the director and keep the URL's theme, layout and cameras (e.g. a fixed second output) |
+| `?bg=transparent` | No camera or background: graphics only, to put over your own OBS sources |
+
+Example: `http://127.0.0.1:8765/?theme=minimal&bg=transparent&lock=1`.
+
+### HTTP API
+
+| Path | |
+|---|---|
+| `/` | The broadcast page |
+| `/ws` | WebSocket with the live state (JSON, `push_hz`) |
+| `/api/state` | The same state, once |
+| `/api/director` | Director state: cameras, program, PiP, theme, layout, auto, last cut |
+| `/video/<camera>.mjpg`, `.jpg` | Live camera stream / latest frame |
+| `/tiles/{z}/{x}/{y}` | Offline map tiles |
+| `/brand/logo` | The configured logo |
+
+Anything else can drive the director through bus commands to the overlay plugin
+(`cmd.overlay`): `set_program {camera, manual}`, `set_pip {camera}`, `swap`,
+`set_layout {layout}`, `set_theme {theme}`, `set_units {units}`, `show {element, on}`,
+`message {text, sub, seconds}`, `clear_message` and `auto {on}`. A plugin could, for example,
+put up a lower third when a tracker reports lock.
+
+## Customising the page
+
+Copy `src/helios_gs/sinks/overlay_web/` to a folder of your own, edit it and set
+`web_dir: path/to/folder`. Any file you leave out falls back to the built-in one. The page reads
+`window.HELIOS.state` (the latest server state) and `window.HELIOS.director`. Every page file is
+tested in a real browser engine (`tests/test_overlay_page.py`), so run that test after edits.
+
+## Simulated cameras
+
+`config/sim.yaml` uses simulated onboard cameras (`device: "sim:rocket?stage=sustainer&view=down"`)
+that render the flight over the offline satellite imagery: a curved earth, the sky darkening
+with altitude, the sun, the fin and airframe in frame, and the exhaust plume while the motor
+burns. They exist so the broadcast can be rehearsed end to end without hardware.
+
+| Parameter | Values |
+|---|---|
+| `stage` | `sustainer`, `booster` |
+| `view` | `down` (along the body, looking aft), `up` (looking forward), `side` |
+| `look` | `digital`, `analog` (scan lines, noise, colour bleed, like a 5.8 GHz FPV link) |
+| `fov` | Field of view in degrees (default 100) |
+| `scale` | Internal render scale (default 0.5; 1 = sharper but slower) |
+| `maps` | MBTiles folder (default `ui_settings.maps_dir`; without maps the ground is procedural) |
+
+![Simulated sustainer camera through the flight: down, up and side views](images/rocketcam_sustainer.jpg)
+
+## Rehearsal
+
+```bash
+uv run helios-gs config/sim.yaml
+```
+
+Then open <http://127.0.0.1:8765/> in a browser (or tick **Live preview** in the Stream panel).
+The simulated flight loops. Use **Recycle** in the Timeline panel to restart it, and
+**Countdown** to rehearse a T− count.
