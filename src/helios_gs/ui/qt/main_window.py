@@ -1,20 +1,29 @@
-"""PySide6 main window: header (GO/NO-GO, clock, session) + tabbed panels."""
+"""PySide6 main window: a header bar plus dockable panels.
+
+Every panel lives in a :class:`QDockWidget`, so it can be popped out into its
+own window (drag the title bar out, double-click it, or use its float button),
+docked on any side, split, stacked as tabs (drop it onto another panel), or
+closed and reopened from the *View* menu. The arrangement is saved on exit
+and restored on the next start; *View → Layout* has presets and a reset.
+"""
 
 from __future__ import annotations
 
 import signal
 import sys
 import time
+from collections.abc import Callable
 
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtCore import QByteArray, QSettings, Qt, QTimer
+from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication,
-    QHBoxLayout,
+    QDockWidget,
     QLabel,
     QMainWindow,
+    QSizePolicy,
     QTabWidget,
-    QVBoxLayout,
+    QToolBar,
     QWidget,
 )
 
@@ -30,61 +39,208 @@ from .panels import (
     VideoPanel,
 )
 
-#: Panels shown as tabs, in order. Add your own Panel subclass here.
+#: Panels available in the window, in menu order. Add your own Panel subclass here.
 PANELS: list[type[Panel]] = [TelemetryPanel, TrackerPanel, RadiosPanel, VideoPanel, StreamPanel,
                              HealthPanel, DebugPanel]
 
+#: Bump when the set/meaning of panels changes so stale saved layouts are ignored.
+LAYOUT_VERSION = 1
+SETTINGS_ORG, SETTINGS_APP = "Helios", "GroundStation"
+
+L, R, B = (Qt.DockWidgetArea.LeftDockWidgetArea, Qt.DockWidgetArea.RightDockWidgetArea,
+           Qt.DockWidgetArea.BottomDockWidgetArea)
+
 
 class MainWindow(QMainWindow):
-    def __init__(self, api: StationAPI):
+    def __init__(self, api: StationAPI, settings: QSettings | None = None,
+                 restore_layout: bool = True):
         super().__init__()
         self.api = api
+        self.settings = settings or QSettings(SETTINGS_ORG, SETTINGS_APP)
         self.setWindowTitle(f"{api.station_name}")
-        self.resize(1400, 900)
+        self.resize(1600, 950)
+        self.setDockOptions(QMainWindow.DockOption.AllowTabbedDocks
+                            | QMainWindow.DockOption.AllowNestedDocks
+                            | QMainWindow.DockOption.AnimatedDocks
+                            | QMainWindow.DockOption.GroupedDragging)
+        self.setTabPosition(Qt.DockWidgetArea.AllDockWidgetAreas, QTabWidget.TabPosition.North)
+        self.setDockNestingEnabled(True)
+        # Docks fill the whole window: no fixed central widget.
+        filler = QWidget()
+        filler.setMaximumSize(0, 0)
+        self.setCentralWidget(filler)
 
-        self.clock = QLabel()
-        self.go = QLabel()
-        big = QFont()
-        big.setPointSize(14)
-        big.setBold(True)
-        for lbl in (self.clock, self.go):
-            lbl.setFont(big)
-        header = QHBoxLayout()
-        title = QLabel(api.station_name)
-        title.setFont(big)
-        header.addWidget(title)
-        header.addStretch()
-        header.addWidget(self.go)
-        header.addSpacing(20)
-        header.addWidget(self.clock)
+        self._build_header()
 
-        self.tabs = QTabWidget()
         self.panels = [cls(api) for cls in PANELS]
-        for p in self.panels:
-            self.tabs.addTab(p, p.title)
         self.health = next(p for p in self.panels if isinstance(p, HealthPanel))
+        self.docks: dict[type[Panel], QDockWidget] = {}
+        for p in self.panels:
+            d = QDockWidget(p.title, self)
+            d.setObjectName(f"dock_{type(p).__name__}")  # key for save/restoreState
+            d.setWidget(p)
+            d.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetClosable
+                          | QDockWidget.DockWidgetFeature.DockWidgetMovable
+                          | QDockWidget.DockWidgetFeature.DockWidgetFloatable)
+            # macOS hides floating tool windows when the app loses focus; on a
+            # multi-monitor ground station they must stay up.
+            d.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
+            self.docks[type(p)] = d
 
-        central = QWidget()
-        lay = QVBoxLayout(central)
-        lay.addLayout(header)
-        lay.addWidget(self.tabs)
-        self.setCentralWidget(central)
-        self.statusBar().showMessage(f"Recording to {api.session_dir}")
+        self._build_menus()
+        self.layout_dashboard()
+        if restore_layout:
+            self.restore_layout()
+        self.statusBar().showMessage(f"Recording to {api.session_dir}   ·   "
+                                     "drag panel titles to rearrange, double-click to pop out")
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self.timer.start(max(1, int(1000 / api.ui_settings.tick_hz)))
         self.tick_cost_ms = 0.0
 
+    # ------------------------------------------------------------------ header
+    def _build_header(self) -> None:
+        big = QFont()
+        big.setPointSize(14)
+        big.setBold(True)
+        bar = QToolBar("Header")
+        bar.setObjectName("header")
+        bar.setMovable(False)
+        bar.setFloatable(False)
+        title = QLabel(f"  {self.api.station_name}")
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.go = QLabel()
+        self.clock = QLabel()
+        for w in (title, self.go, self.clock):
+            w.setFont(big)
+        bar.addWidget(title)
+        bar.addWidget(spacer)
+        bar.addWidget(self.go)
+        bar.addWidget(QLabel("     "))
+        bar.addWidget(self.clock)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, bar)
+
+    # ------------------------------------------------------------------- menus
+    def _build_menus(self) -> None:
+        view = self.menuBar().addMenu("&View")
+        for i, p in enumerate(self.panels):
+            act = self.docks[type(p)].toggleViewAction()
+            if i < 9:
+                act.setShortcut(QKeySequence(f"Ctrl+{i + 1}"))
+            view.addAction(act)
+        view.addSeparator()
+        layout = view.addMenu("Layout")
+        presets: list[tuple[str, Callable[[], None]]] = [
+            ("Dashboard (many panels at once)", self.layout_dashboard),
+            ("Tabs (one panel at a time)", self.layout_tabs),
+        ]
+        for name, fn in presets:
+            a = QAction(name, self)
+            a.triggered.connect(fn)
+            layout.addAction(a)
+        layout.addSeparator()
+        a = QAction("Show all panels", self)
+        a.triggered.connect(self.show_all)
+        layout.addAction(a)
+        a = QAction("Dock all floating panels", self)
+        a.triggered.connect(self.dock_all)
+        layout.addAction(a)
+        a = QAction("Save layout now", self)
+        a.triggered.connect(self.save_layout)
+        layout.addAction(a)
+
+    # ----------------------------------------------------------------- layouts
+    def _place(self, placements: list[tuple[type[Panel], Qt.DockWidgetArea]]) -> None:
+        for d in self.docks.values():
+            d.setFloating(False)
+            self.removeDockWidget(d)  # note: this also hides the dock
+        for cls, area in placements:
+            d = self.docks[cls]
+            self.addDockWidget(area, d)
+            d.show()
+
+    def _split(self, first: type[Panel], second: type[Panel], orient: Qt.Orientation) -> None:
+        self.docks[second].show()  # Qt ignores splits/tabs involving hidden docks
+        self.splitDockWidget(self.docks[first], self.docks[second], orient)
+
+    def _tab(self, onto: type[Panel], other: type[Panel]) -> None:
+        self.docks[other].show()
+        self.tabifyDockWidget(self.docks[onto], self.docks[other])
+
+    def layout_dashboard(self) -> None:
+        """Telemetry left; trackers/radios over video on the right; health/debug/stream below."""
+        self._place([(TelemetryPanel, L), (TrackerPanel, R), (HealthPanel, B)])
+        self._split(TrackerPanel, VideoPanel, Qt.Orientation.Vertical)
+        self._tab(TrackerPanel, RadiosPanel)
+        self._tab(HealthPanel, DebugPanel)
+        self._tab(HealthPanel, StreamPanel)
+        d = self.docks
+        d[TrackerPanel].raise_()
+        d[HealthPanel].raise_()
+        self.resizeDocks([d[TelemetryPanel], d[TrackerPanel]], [900, 700],
+                         Qt.Orientation.Horizontal)
+        self.resizeDocks([d[TelemetryPanel], d[HealthPanel]], [620, 260],
+                         Qt.Orientation.Vertical)
+
+    def layout_tabs(self) -> None:
+        """Every panel stacked as tabs, like the original single-tab window."""
+        first = type(self.panels[0])
+        self._place([(first, L)])
+        for p in self.panels[1:]:
+            self._tab(first, type(p))
+        self.docks[first].raise_()
+
+    def show_all(self) -> None:
+        for d in self.docks.values():
+            d.show()
+
+    def dock_all(self) -> None:
+        for d in self.docks.values():
+            d.setFloating(False)
+
+    @staticmethod
+    def panel_visible(panel: Panel) -> bool:
+        """On screen right now: shown, and not a background tab (those still report
+        ``isVisible()`` but have an empty visible region)."""
+        return panel.isVisible() and not panel.visibleRegion().isEmpty()
+
+    def show_panel(self, panel: Panel) -> None:
+        """Make ``panel`` visible and bring its tab to the front."""
+        d = self.docks[type(panel)]
+        d.show()
+        d.raise_()
+
+    # ----------------------------------------------------------- persistence
+    def save_layout(self) -> None:
+        self.settings.setValue("window/geometry", self.saveGeometry())
+        self.settings.setValue("window/state", self.saveState(LAYOUT_VERSION))
+
+    def restore_layout(self) -> bool:
+        geo = self.settings.value("window/geometry")
+        state = self.settings.value("window/state")
+        if isinstance(geo, QByteArray | bytes):
+            self.restoreGeometry(geo)
+        if isinstance(state, QByteArray | bytes):
+            return bool(self.restoreState(state, LAYOUT_VERSION))
+        return False
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self.save_layout()
+        super().closeEvent(event)
+
+    # -------------------------------------------------------------------- tick
     def _tick(self) -> None:
         t0 = time.perf_counter()
-        current = self.tabs.currentWidget()
         for p in self.panels:
             try:
-                p.tick(p is current)
+                # Hidden panels (closed, or a background tab) still drain their
+                # data but skip rendering. Floating windows count as visible.
+                p.tick(self.panel_visible(p))
             except Exception as e:  # noqa: BLE001 - one broken panel must not freeze the UI
                 self.statusBar().showMessage(f"{p.title} panel error: {e}", 5000)
-        self.clock.setText(time.strftime("%H:%M:%S local  ") + time.strftime("%H:%M:%SZ",
+        self.clock.setText(time.strftime("%H:%M:%S local  ") + time.strftime("%H:%M:%SZ  ",
                                                                              time.gmtime()))
         go = self.health.go
         self.go.setText("GO" if go else "NO-GO")

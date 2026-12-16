@@ -38,6 +38,22 @@ High-resolution UVC cameras usually need `fourcc: MJPG` to reach 30 fps.
 
 To preview the overlay in a browser: <http://127.0.0.1:8765/?video=eos_cam1,booster_cam>
 
+## Arranging the window
+
+Every panel (Telemetry, Trackers, Radios, Video, Health / Preflight, Debug, Stream) is a dock,
+so you can have as many on screen at once as you like:
+
+- **Rearrange:** drag a panel by its title bar or tab. Drop it on an edge of another panel to
+  split the space, or on the middle of a panel to stack them as tabs.
+- **Pop out:** double-click the title bar, or click the float button at its top right. The panel
+  becomes its own window, so you can move it to a second monitor. Double-click again to dock it.
+- **Close / reopen:** use the × button to close a panel. Reopen it from **View**, or with
+  **Ctrl+1 … Ctrl+7** (⌘ on macOS). A closed panel keeps processing data in the background.
+- **View → Layout:** **Dashboard** (default: everything visible), **Tabs** (one panel at a
+  time), **Show all panels**, **Dock all floating panels** and **Save layout now**.
+- The layout is saved automatically when you close the window and restored on the next start.
+  If it gets messed up, choose **View → Layout → Dashboard**.
+
 ## Launch-day checklist
 
 **Before leaving**
