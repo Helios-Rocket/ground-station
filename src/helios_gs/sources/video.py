@@ -12,7 +12,8 @@ Foundation / DirectShow (Windows) and V4L2 (Linux). Frames are:
   ground station owns the device and re-serves it).
 
 ``device: sim`` produces a synthetic test pattern so everything works without
-a camera.
+a camera; ``device: "sim:rocket?stage=sustainer&view=down"`` renders a simulated
+onboard camera from the simulated flight (see :mod:`helios_gs.sim.rocketcam`).
 """
 
 from __future__ import annotations
@@ -113,6 +114,13 @@ class VideoSource(Plugin):
         o = self.opts
         if o.device == "sim":
             return _SimCamera(o.width or 640, o.height or 360, o.fps or 30.0)
+        if isinstance(o.device, str) and o.device.startswith("sim:rocket"):
+            from ..sim.rocketcam import RocketCamCapture
+
+            app = self.ctx.app
+            maps = getattr(getattr(app, "config", None), "ui_settings", None)
+            return RocketCamCapture(o.device, o.width or 640, o.height or 360, o.fps or 30.0,
+                                    maps_dir=getattr(maps, "maps_dir", "maps"))
         dev = int(o.device) if isinstance(o.device, str) and o.device.isdigit() else o.device
         cap = cv2.VideoCapture(dev, BACKENDS.get(o.backend, cv2.CAP_ANY))
         if not cap.isOpened():

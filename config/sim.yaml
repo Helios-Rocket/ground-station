@@ -64,7 +64,9 @@ plugins:
   - name: sustainer_eos_cam1       # main bay: Eos digital video
     vehicle: sustainer
     type: video
-    device: sim
+    # Simulated onboard camera rendered from the simulated flight over the real
+    # offline map imagery (maps/*.mbtiles). `device: sim` = plain test pattern.
+    device: "sim:rocket?stage=sustainer&view=down&look=digital"
     width: 640
     height: 360
     fps: 30
@@ -77,7 +79,7 @@ plugins:
   - name: booster_cam              # main bay: analog video via capture card
     vehicle: booster
     type: video
-    device: sim
+    device: "sim:rocket?stage=booster&view=down&look=analog"
     width: 640
     height: 360
     fps: 30
