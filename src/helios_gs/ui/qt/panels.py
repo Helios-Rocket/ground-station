@@ -8,6 +8,8 @@ not visible.
 from __future__ import annotations
 
 import time
+from dataclasses import asdict, dataclass, field
+from fnmatch import fnmatchcase
 from typing import Any
 
 import numpy as np
@@ -22,14 +24,17 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
+    QMenu,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -87,6 +92,10 @@ class RingSeries:
     def __len__(self) -> int:
         return self.end - self.start
 
+    def clear(self) -> None:
+        self.start = self.end = 0
+        self.dirty = True
+
     def view(self) -> tuple[np.ndarray, np.ndarray]:
         return self.t[self.start:self.end], self.y[self.start:self.end]
 
@@ -101,10 +110,81 @@ class Panel(QWidget):
     def tick(self, visible: bool) -> None:  # pragma: no cover - overridden
         pass
 
+    def save_state(self) -> dict[str, Any] | None:
+        """JSON-able settings to keep across restarts (saved with the window layout)."""
+        return None
+
+    def restore_state(self, state: dict[str, Any]) -> None:
+        """Apply what :meth:`save_state` returned in a previous session."""
+
 
 # ------------------------------------------------------------------- telemetry
+@dataclass
+class GraphSpec:
+    """One graph: which ``(topic key, field)`` series it shows.
+
+    ``include`` holds ``"<topic key>:<field>"`` patterns (fnmatch, e.g.
+    ``"telemetry.*:height_m"``) so graphs pick up sources as they appear;
+    ``exclude`` holds exact series the user switched off. Wildcard source
+    patterns skip ground-station positions (``position.<src>.gs``).
+    """
+
+    title: str
+    include: list[str] = field(default_factory=list)
+    exclude: list[str] = field(default_factory=list)
+
+    def matches(self, key: str, fld: str) -> bool:
+        if f"{key}:{fld}" in self.exclude:
+            return False
+        for pat in self.include:
+            kp, _, fp = pat.partition(":")
+            if key.endswith(".gs") and "*" in kp and not kp.endswith(".gs"):
+                continue
+            if fnmatchcase(key, kp) and fnmatchcase(fld, fp):
+                return True
+        return False
+
+    def set(self, key: str, fld: str, on: bool) -> None:
+        exact = f"{key}:{fld}"
+        if on:
+            if exact in self.exclude:
+                self.exclude.remove(exact)
+            if not self.matches(key, fld):
+                self.include.append(exact)
+        else:
+            if exact in self.include:
+                self.include.remove(exact)
+            if self.matches(key, fld):
+                self.exclude.append(exact)
+
+
+def default_graphs() -> list[GraphSpec]:
+    """Telemetry ``height_m`` is barometric/Kalman AGL; position ``alt_m`` is GPS MSL."""
+    return [GraphSpec("Altitude (m)", ["position.*:alt_m", "telemetry.*:height_m"]),
+            GraphSpec("Vertical speed (m/s)", ["position.*:vvel_mps", "telemetry.*:speed_mps"])]
+
+
+#: Friendly legend suffixes for the default series; anything else shows its field name.
+SERIES_NAMES = {("position", "alt_m"): "GPS MSL", ("telemetry", "height_m"): "AGL",
+                ("position", "vvel_mps"): "GPS", ("telemetry", "speed_mps"): ""}
+#: "Show last" choices (seconds; 0 = everything kept).
+PLOT_WINDOWS = [("all", 0), ("10 s", 10), ("30 s", 30), ("1 min", 60), ("2 min", 120),
+                ("5 min", 300), ("10 min", 600), ("30 min", 1800)]
+
+
+def is_number(v: Any) -> bool:
+    return isinstance(v, int | float) and not isinstance(v, bool)
+
+
 class TelemetryPanel(Panel):
-    """Latest value of every field per source + altitude/velocity plots."""
+    """Latest value of every field per source, plus configurable live graphs.
+
+    Plot controls: *Reset plots* clears history and restarts t = 0 (e.g. just
+    before launch after a long time on the pad; recordings are unaffected),
+    *Show last* scrolls a fixed time window, *Graphs* chooses which fields each
+    graph shows (also: right-click a field in the table). Only plotted fields
+    keep history, so a newly added field starts from the moment it's added.
+    """
 
     title = "Telemetry"
 
@@ -116,52 +196,231 @@ class TelemetryPanel(Panel):
         self.items: dict[str, QTreeWidgetItem] = {}
         self.children: dict[str, dict[str, QTreeWidgetItem]] = {}
         self.t0 = time.time()
-        self.series: dict[tuple[str, str], RingSeries] = {}
         ui = api.ui_settings
         self.plot_period = 1.0 / ui.plot_hz
         self.plot_points = ui.plot_points
-        self.curves: dict[tuple[str, str], Any] = {}
         self._last_plot = 0.0
+        self.window_s = 0.0
+        self.graphs: list[GraphSpec] = default_graphs()
+        self.numeric: dict[str, set[str]] = {}  # topic key -> numeric field names seen
+        self.series: dict[tuple[str, str], RingSeries] = {}  # (topic key, field)
+        self.curves: dict[tuple[int, str, str], Any] = {}  # (graph index, key, field)
+        self.plot_items: list[Any] = []
+        self._plotted: dict[tuple[str, str], bool] = {}  # routing cache
+        self._colors: dict[tuple[str, str], int] = {}
 
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Field", "Value"])
         self.tree.setFont(MONO)
         self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._tree_menu)
 
         pg.setConfigOptions(antialias=False)
         self.plots = pg.GraphicsLayoutWidget()
-        self.p_alt = self.plots.addPlot(row=0, col=0, title="Altitude (m)")
-        self.p_vel = self.plots.addPlot(row=1, col=0, title="Vertical speed (m/s)")
-        for p in (self.p_alt, self.p_vel):
+
+        reset = QPushButton("Reset plots")
+        reset.setToolTip("Clear plot history and restart t = 0 (recordings are not affected)")
+        reset.clicked.connect(self.reset_plots)
+        self.window_box = QComboBox()
+        for label, secs in PLOT_WINDOWS:
+            self.window_box.addItem(label, secs)
+        self.window_box.setToolTip("Only show the most recent part of the history")
+        self.window_box.currentIndexChanged.connect(
+            lambda _i: self.set_window(self.window_box.currentData()))
+        self.graph_btn = QToolButton(text="Graphs")
+        self.graph_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.graph_btn.setToolTip("Choose what each graph shows; add, rename or remove graphs")
+        self.graph_menu = QMenu(self.graph_btn)
+        self.graph_menu.aboutToShow.connect(self._fill_graph_menu)
+        self.graph_btn.setMenu(self.graph_menu)
+        bar = QHBoxLayout()
+        bar.addWidget(reset)
+        bar.addWidget(QLabel("Show last"))
+        bar.addWidget(self.window_box)
+        bar.addWidget(self.graph_btn)
+        bar.addStretch()
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.addLayout(bar)
+        rl.addWidget(self.plots)
+
+        split = QSplitter()
+        split.addWidget(self.tree)
+        split.addWidget(right)
+        split.setSizes([420, 800])
+        lay = QVBoxLayout(self)
+        lay.addWidget(split)
+        self.rebuild_graphs()
+
+    # ---------------------------------------------------------------- graphs
+    def rebuild_graphs(self) -> None:
+        """Recreate the plot items from :attr:`graphs` (after any graph change)."""
+        self.plots.clear()
+        self.plot_items, self.curves, self._plotted = [], {}, {}
+        for gi, g in enumerate(self.graphs):
+            p = self.plots.addPlot(row=gi, col=0, title=g.title)
             p.showGrid(x=True, y=True, alpha=0.3)
             # Only draw what's on screen, decimated to the pixel width: keeps
             # 30 Hz redraws cheap even with long histories at high data rates.
             p.setClipToView(True)
             p.setDownsampling(auto=True, mode="peak")
+            p.setAutoVisible(y=True)  # y autoscale follows the visible time window
             p.addLegend(offset=(5, 5))
             p.setLabel("bottom", "t (s)")
-        self.p_vel.setXLink(self.p_alt)
+            if self.plot_items:
+                p.setXLink(self.plot_items[0])
+            self.plot_items.append(p)
+        for key, fields in self.numeric.items():
+            for fld in fields:
+                self._route(key, fld)
+        for s in self.series.values():
+            s.dirty = True
+        self._apply_window()
 
-        split = QSplitter()
-        split.addWidget(self.tree)
-        split.addWidget(self.plots)
-        split.setSizes([420, 800])
-        lay = QVBoxLayout(self)
-        lay.addWidget(split)
+    def _route(self, key: str, fld: str) -> bool:
+        """Is this series on any graph? Creates its history and curves the first time."""
+        sk = (key, fld)
+        on = self._plotted.get(sk)
+        if on is not None:
+            return on
+        on = False
+        for gi, g in enumerate(self.graphs):
+            if g.matches(key, fld):
+                on = True
+                if sk not in self.series:
+                    self.series[sk] = RingSeries(self.plot_points)
+                self.curves[(gi, key, fld)] = self.plot_items[gi].plot(
+                    name=self.series_label(key, fld), pen=self._pen(key, fld))
+        self._plotted[sk] = on
+        return on
 
-    def _add_point(self, plot: Any, key: tuple[str, str], t: float, v: Any) -> None:
-        if v is None:
+    def series_label(self, key: str, fld: str) -> str:
+        cat, _, src = key.partition(".")
+        suffix = SERIES_NAMES.get((cat, fld), f"GPS {fld}" if cat == "position" else fld)
+        return f"{self.api.label(src)} {suffix}".rstrip()
+
+    def _pen(self, key: str, fld: str) -> Any:
+        # Stable colour per series; booster dashed, sustainer solid.
+        idx = self._colors.setdefault((key, fld), len(self._colors))
+        src = key.partition(".")[2]
+        dashed = self.api.vehicle(src.removesuffix(".gs")) == "booster"
+        return pg.mkPen(pg.intColor(idx, hues=9), width=2,
+                        style=Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine)
+
+    def set_graph_field(self, gi: int, key: str, fld: str, on: bool) -> None:
+        self.graphs[gi].set(key, fld, on)
+        self.rebuild_graphs()
+
+    def add_graph(self, title: str, series: list[tuple[str, str]] = ()) -> None:
+        self.graphs.append(GraphSpec(title, [f"{k}:{f}" for k, f in series]))
+        self.rebuild_graphs()
+
+    def remove_graph(self, gi: int) -> None:
+        del self.graphs[gi]
+        self.rebuild_graphs()
+
+    def restore_default_graphs(self) -> None:
+        self.graphs = default_graphs()
+        self.rebuild_graphs()
+
+    def reset_plots(self) -> None:
+        """Forget plotted history and restart the time axis at 0 (now)."""
+        self.t0 = time.time()
+        for s in self.series.values():
+            s.clear()
+        for p in self.plot_items:
+            p.enableAutoRange()
+        self._redraw()
+
+    def set_window(self, seconds: float) -> None:
+        """Show only the last ``seconds`` of data (0 = all history)."""
+        self.window_s = float(seconds or 0)
+        i = self.window_box.findData(seconds)
+        if i >= 0 and i != self.window_box.currentIndex():
+            self.window_box.setCurrentIndex(i)
+        self._apply_window()
+
+    def _apply_window(self) -> None:
+        if not self.plot_items:
             return
-        s = self.series.get(key)
-        if s is None:
-            s = self.series[key] = RingSeries(self.plot_points)
-            # Same colour order per series; booster dashed, sustainer solid.
-            pen = pg.mkPen(pg.intColor(len(self.curves), hues=9), width=2,
-                           style=Qt.PenStyle.DashLine if self.api.vehicle(key[0]) == "booster"
-                           else Qt.PenStyle.SolidLine)
-            self.curves[key] = plot.plot(name=f"{self.api.label(key[0])} {key[1]}", pen=pen)
-        s.append(t, float(v))
+        if self.window_s > 0:
+            now = time.time() - self.t0
+            self.plot_items[0].setXRange(max(0.0, now - self.window_s), max(now, self.window_s),
+                                         padding=0)
+        else:
+            for p in self.plot_items:
+                p.enableAutoRange(x=True)
+        for p in self.plot_items:
+            p.enableAutoRange(y=True)
 
+    # ------------------------------------------------------------------ menus
+    def _fill_graph_menu(self) -> None:
+        m = self.graph_menu
+        m.clear()
+        for gi, g in enumerate(self.graphs):
+            sub = m.addMenu(g.title)
+            for key in sorted(self.numeric):
+                src_menu = sub.addMenu(self._key_label(key))
+                for fld in sorted(self.numeric[key]):
+                    a = src_menu.addAction(fld)
+                    a.setCheckable(True)
+                    a.setChecked(g.matches(key, fld))
+                    a.toggled.connect(lambda on, gi=gi, k=key, f=fld: self.set_graph_field(gi, k, f, on))
+            if not self.numeric:
+                sub.addAction("(no data yet)").setEnabled(False)
+            sub.addSeparator()
+            sub.addAction("Rename…").triggered.connect(lambda _=False, gi=gi: self._rename(gi))
+            sub.addAction("Remove graph").triggered.connect(lambda _=False, gi=gi: self.remove_graph(gi))
+        m.addSeparator()
+        m.addAction("Add graph…").triggered.connect(self._add_graph_dialog)
+        m.addAction("Restore default graphs").triggered.connect(self.restore_default_graphs)
+
+    def _tree_menu(self, pos: Any) -> None:
+        item = self.tree.itemAt(pos)
+        sk = item.data(0, Qt.ItemDataRole.UserRole) if item else None
+        if not sk:
+            return
+        key, fld = sk
+        m = QMenu(self.tree)
+        plot_on = m.addMenu(f"Plot {fld} on")
+        for gi, g in enumerate(self.graphs):
+            a = plot_on.addAction(g.title)
+            a.setCheckable(True)
+            a.setChecked(g.matches(key, fld))
+            a.toggled.connect(lambda on, gi=gi: self.set_graph_field(gi, key, fld, on))
+        plot_on.addSeparator()
+        plot_on.addAction("New graph").triggered.connect(lambda: self.add_graph(fld, [(key, fld)]))
+        m.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def _rename(self, gi: int) -> None:
+        title, ok = QInputDialog.getText(self, "Rename graph", "Title:", text=self.graphs[gi].title)
+        if ok and title:
+            self.graphs[gi].title = title
+            self.rebuild_graphs()
+
+    def _add_graph_dialog(self) -> None:
+        title, ok = QInputDialog.getText(self, "Add graph", "Title (then pick fields in Graphs):")
+        if ok and title:
+            self.add_graph(title)
+
+    def _key_label(self, key: str) -> str:
+        veh = self.api.vehicle(key.partition(".")[2].removesuffix(".gs"))
+        return f"{veh.upper()} · {key}" if veh in VEHICLE_COLORS else key
+
+    # ------------------------------------------------------------ persistence
+    def save_state(self) -> dict[str, Any]:
+        return {"graphs": [asdict(g) for g in self.graphs], "window_s": self.window_s}
+
+    def restore_state(self, state: dict[str, Any]) -> None:
+        graphs = [GraphSpec(**g) for g in state.get("graphs", [])]
+        if graphs:
+            self.graphs = graphs
+            self.rebuild_graphs()
+        self.set_window(state.get("window_s", 0))
+
+    # -------------------------------------------------------------------- tick
     def tick(self, visible: bool) -> None:
         for m in self.sub.drain():
             cat, _, src = m.topic.partition(".")
@@ -174,15 +433,18 @@ class TelemetryPanel(Panel):
                 self.latest[key] = d
             self.dirty.add(key)
             t = m.t_wall - self.t0
-            # Plot conventions: telemetry height_m = barometric/Kalman AGL,
-            # position alt_m = GPS MSL. Ground-station GPS (".gs") is not plotted.
-            if cat == "position":
-                if not src.endswith(".gs"):
-                    self._add_point(self.p_alt, (src, "GPS MSL"), t, d.get("alt_m"))
-                    self._add_point(self.p_vel, (src, "GPS"), t, d.get("vvel_mps"))
-            else:
-                self._add_point(self.p_alt, (src, "AGL"), t, d.get("height_m"))
-                self._add_point(self.p_vel, (src, ""), t, d.get("speed_mps"))
+            if t < 0:  # queued before a reset
+                continue
+            known = self.numeric.get(key)
+            if known is None:
+                known = self.numeric[key] = set()
+            for fld, v in d.items():
+                if not is_number(v):
+                    continue
+                if fld not in known:
+                    known.add(fld)
+                if self._route(key, fld):
+                    self.series[(key, fld)].append(t, float(v))
         if not visible:
             return
         for key in sorted(self.dirty):
@@ -201,17 +463,27 @@ class TelemetryPanel(Panel):
                 child = children.get(k)
                 if child is None:
                     child = children[k] = QTreeWidgetItem(item, [k, text])
+                    if is_number(v):
+                        child.setData(0, Qt.ItemDataRole.UserRole, (key, k))
+                        child.setToolTip(0, "right-click to plot")
                 elif child.text(1) != text:
                     child.setText(1, text)
         self.dirty.clear()
         now = time.monotonic()
         if now - self._last_plot >= self.plot_period:
             self._last_plot = now
-            for key, s in self.series.items():
-                if s.dirty:
-                    s.dirty = False
-                    x, y = s.view()
-                    self.curves[key].setData(x, y, skipFiniteCheck=True)
+            self._redraw()
+
+    def _redraw(self) -> None:
+        for (_gi, key, fld), curve in self.curves.items():
+            s = self.series[(key, fld)]
+            if s.dirty:
+                x, y = s.view()
+                curve.setData(x, y, skipFiniteCheck=True)
+        for s in self.series.values():
+            s.dirty = False
+        if self.window_s > 0:
+            self._apply_window()
 
 
 # --------------------------------------------------------------------- trackers

@@ -9,6 +9,8 @@ and restored on the next start; *View → Layout* has presets and a reset.
 
 from __future__ import annotations
 
+import json
+import logging
 import signal
 import sys
 import time
@@ -44,11 +46,11 @@ PANELS: list[type[Panel]] = [TelemetryPanel, TrackerPanel, RadiosPanel, VideoPan
                              HealthPanel, DebugPanel]
 
 #: Bump when the set/meaning of panels changes so stale saved layouts are ignored.
-LAYOUT_VERSION = 1
+LAYOUT_VERSION = 2
 SETTINGS_ORG, SETTINGS_APP = "Helios", "GroundStation"
+log = logging.getLogger(__name__)
 
-L, R, B = (Qt.DockWidgetArea.LeftDockWidgetArea, Qt.DockWidgetArea.RightDockWidgetArea,
-           Qt.DockWidgetArea.BottomDockWidgetArea)
+L, T = Qt.DockWidgetArea.LeftDockWidgetArea, Qt.DockWidgetArea.TopDockWidgetArea
 
 
 class MainWindow(QMainWindow):
@@ -170,19 +172,20 @@ class MainWindow(QMainWindow):
         self.tabifyDockWidget(self.docks[onto], self.docks[other])
 
     def layout_dashboard(self) -> None:
-        """Telemetry left; trackers/radios over video on the right; health/debug/stream below."""
-        self._place([(TelemetryPanel, L), (TrackerPanel, R), (HealthPanel, B)])
-        self._split(TrackerPanel, VideoPanel, Qt.Orientation.Vertical)
-        self._tab(TrackerPanel, RadiosPanel)
-        self._tab(HealthPanel, DebugPanel)
-        self._tab(HealthPanel, StreamPanel)
+        """Trackers (+Health) beside Video (+Radios, Stream) on top; Telemetry (+Debug) below."""
+        V, H = Qt.Orientation.Vertical, Qt.Orientation.Horizontal
+        self._place([(TrackerPanel, T)])
+        self._split(TrackerPanel, TelemetryPanel, V)
+        self._split(TrackerPanel, VideoPanel, H)
+        self._tab(TrackerPanel, HealthPanel)
+        self._tab(VideoPanel, RadiosPanel)
+        self._tab(VideoPanel, StreamPanel)
+        self._tab(TelemetryPanel, DebugPanel)
         d = self.docks
-        d[TrackerPanel].raise_()
-        d[HealthPanel].raise_()
-        self.resizeDocks([d[TelemetryPanel], d[TrackerPanel]], [900, 700],
-                         Qt.Orientation.Horizontal)
-        self.resizeDocks([d[TelemetryPanel], d[HealthPanel]], [620, 260],
-                         Qt.Orientation.Vertical)
+        for cls in (TrackerPanel, VideoPanel, TelemetryPanel):
+            d[cls].raise_()
+        self.resizeDocks([d[TrackerPanel], d[VideoPanel]], [1000, 650], H)
+        self.resizeDocks([d[TrackerPanel], d[TelemetryPanel]], [330, 620], V)
 
     def layout_tabs(self) -> None:
         """Every panel stacked as tabs, like the original single-tab window."""
@@ -216,8 +219,21 @@ class MainWindow(QMainWindow):
     def save_layout(self) -> None:
         self.settings.setValue("window/geometry", self.saveGeometry())
         self.settings.setValue("window/state", self.saveState(LAYOUT_VERSION))
+        for p in self.panels:
+            state = p.save_state()
+            if state is not None:
+                self.settings.setValue(f"panels/{type(p).__name__}", json.dumps(state))
 
     def restore_layout(self) -> bool:
+        """Restore panel settings (e.g. graph choices) and the dock arrangement.
+        Returns whether the arrangement was restored."""
+        for p in self.panels:
+            raw = self.settings.value(f"panels/{type(p).__name__}")
+            if raw:
+                try:
+                    p.restore_state(json.loads(raw))
+                except Exception:  # noqa: BLE001 - stale/corrupt settings must not block startup
+                    log.warning("ignoring saved settings for %s", p.title, exc_info=True)
         geo = self.settings.value("window/geometry")
         state = self.settings.value("window/state")
         if isinstance(geo, QByteArray | bytes):

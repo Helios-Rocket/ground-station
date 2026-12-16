@@ -175,7 +175,7 @@ def test_plots_fast_at_100hz_sim(qtbot, tmp_path):
 
         def count_redraws():
             nonlocal curve
-            key = ("booster_telemega", "AGL")
+            key = (0, "telemetry.booster_telemega", "height_m")
             if curve is None and key in tel.curves:
                 curve = tel.curves[key]
                 orig = curve.setData
@@ -215,7 +215,7 @@ def test_panels_are_docks_that_float_and_rearrange(qtbot, window):
     win.layout_dashboard()
     pump(qtbot, 0.3)
     visible = [p.title for p in win.panels if win.panel_visible(p)]
-    assert len(visible) >= 4, visible
+    assert len(visible) >= 3, visible
     # ...and the stacked ones really are tabs (not silently left floating/hidden).
     assert win.tabifiedDockWidgets(win.docks[type(win.health)])
 
@@ -280,3 +280,93 @@ def test_layout_saved_and_restored(qtbot, window, tmp_path):
     win3 = MainWindow(StationAPI(gs), settings=s)
     qtbot.addWidget(win3)
     assert win3.restore_layout() is False
+
+
+def test_default_layout_matches_dashboard(qtbot, window):
+    """Trackers+Health | Video+Radios+Stream on top, Telemetry+Debug below."""
+    win, _gs = window
+    pump(qtbot, 0.3)
+    by_title = {p.title: p for p in win.panels}
+    d = {t: win.docks[type(p)] for t, p in by_title.items()}
+    assert d["Health / Preflight"] in win.tabifiedDockWidgets(d["Trackers"])
+    assert {d["Radios"], d["Stream"]} <= set(win.tabifiedDockWidgets(d["Video"]))
+    assert d["Debug"] in win.tabifiedDockWidgets(d["Telemetry"])
+    for t in ("Trackers", "Video", "Telemetry"):
+        assert win.panel_visible(by_title[t]), t
+    trk, vid, tel = (d[t].geometry() for t in ("Trackers", "Video", "Telemetry"))
+    assert trk.right() < vid.left()  # side by side
+    assert trk.bottom() < tel.top() and tel.height() > trk.height()  # big plots below
+
+
+def test_plot_reset_window_and_field_choice(qtbot, window):
+    win, _gs = window
+    tel = win.panels[0]
+    win.show_panel(tel)
+    pump(qtbot, 1.0)
+    alt = tel.series[("telemetry.booster_telemega", "height_m")]
+    assert len(alt) > 10
+    assert ("position.sustainer_fw.gs", "alt_m") not in tel.series  # station GPS not plotted
+
+    # Reset: history gone, time axis restarts at ~0.
+    tel.reset_plots()
+    assert len(alt) == 0
+    pump(qtbot, 0.5)
+    x, _y = alt.view()
+    assert len(x) > 0 and 0 <= x[0] < 1.0
+
+    # Show only the last 10 s: x range follows "now".
+    tel.set_window(10)
+    pump(qtbot, 0.3)
+    (x0, x1), _ = tel.plot_items[0].viewRange()
+    assert x1 - x0 == pytest.approx(10, abs=0.5)
+    tel.set_window(0)
+
+    # Choose fields: add a non-default field, remove a default one.
+    key = "telemetry.booster_telemega"
+    assert "v_batt" in tel.numeric[key]
+    tel.set_graph_field(1, key, "v_batt", True)
+    tel.set_graph_field(0, key, "height_m", False)
+    assert (1, key, "v_batt") in tel.curves and (0, key, "height_m") not in tel.curves
+    pump(qtbot, 0.3)
+    assert len(tel.series[(key, "v_batt")]) > 0
+    tel.add_graph("Battery", [(key, "v_pyro")])
+    assert len(tel.plot_items) == 3 and (2, key, "v_pyro") in tel.curves
+    tel._fill_graph_menu()  # menus build without error
+    assert [a.text() for a in tel.graph_menu.actions()][:3] == [g.title for g in tel.graphs]
+    tel.remove_graph(2)
+    assert len(tel.plot_items) == 2
+
+
+def test_graph_choices_persist(qtbot, window, tmp_path):
+    from helios_gs.ui.qt.main_window import MainWindow
+
+    win, gs = window
+    tel = win.panels[0]
+    tel.add_graph("Battery", [("telemetry.booster_telemega", "v_batt")])
+    tel.set_graph_field(0, "telemetry.booster_telemega", "height_m", False)
+    tel.set_window(60)
+    win.close()
+
+    win2 = MainWindow(StationAPI(gs), settings=temp_settings(tmp_path))
+    qtbot.addWidget(win2)
+    tel2 = win2.panels[0]
+    assert [g.title for g in tel2.graphs] == ["Altitude (m)", "Vertical speed (m/s)", "Battery"]
+    assert not tel2.graphs[0].matches("telemetry.booster_telemega", "height_m")
+    assert tel2.graphs[0].matches("telemetry.sustainer_telemini", "height_m")
+    assert tel2.window_s == 60 and tel2.window_box.currentText() == "1 min"
+
+
+def test_graph_spec_matching():
+    from helios_gs.ui.qt.panels import GraphSpec
+
+    g = GraphSpec("x", ["position.*:alt_m"])
+    assert g.matches("position.a", "alt_m") and not g.matches("position.a.gs", "alt_m")
+    assert not g.matches("telemetry.a", "alt_m")
+    g.set("position.a", "alt_m", False)
+    assert not g.matches("position.a", "alt_m") and g.matches("position.b", "alt_m")
+    g.set("position.a", "alt_m", True)
+    assert g.matches("position.a", "alt_m") and g.exclude == []
+    g.set("position.a.gs", "alt_m", True)  # explicit opt-in to station GPS
+    assert g.matches("position.a.gs", "alt_m")
+    g.set("position.a.gs", "alt_m", False)
+    assert g.include == ["position.*:alt_m"]
