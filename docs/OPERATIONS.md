@@ -341,6 +341,25 @@ The real links are much slower than 100 Hz: Featherweight about 1 Hz, AltOS abou
 the E32 diversity link about 5–8 packets/s at 2.4 kbps. The high simulator rate is for
 exercising the software.
 
+### Driving the simulated flight (Sim panel)
+
+The **Sim** panel (a tab next to Telemetry in the default layout) controls every `sim://`
+device at once. With real radios it is greyed out and does nothing.
+
+- **⏮ Restart** goes back to the start of the pad countdown.
+- **⏸ Pause / ▶ Play** freezes the flight. The radios keep sending, but the values stay put.
+- **Speed** sets 0.25× to 20×. Packet rates stay the same; only flight time moves faster.
+- **The bar** shows one whole loop: pad (grey), burns (red), coast (blue), drogue (purple),
+  main (green) and landed (brown), with a mark for each event. Click or drag anywhere to jump
+  there. While you drag, a blue label shows the T-time you'll land on.
+- **Event buttons** (Liftoff, Burnout, Separation, Stage 2, Apogee, Main, Landing, Booster
+  lands) jump 5 s before that event. Change the lead time in the panel's options.
+- **Go to T** jumps to an exact time after liftoff. Use a negative number for the pad.
+
+Each jump also clears the detected flight events, milestones and flight report. It then sets
+the mission clock's T-0 to the simulated liftoff, so the timeline, livestream and announcer
+replay the flight from that point. Events you jump past are detected when the jump happens.
+
 ## Recordings
 
 ```

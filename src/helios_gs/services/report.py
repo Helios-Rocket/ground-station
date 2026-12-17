@@ -80,6 +80,9 @@ class FlightReport(Plugin):
     def handle_command(self, cmd: dict[str, Any]) -> None:
         if cmd.get("cmd") == "generate":
             self.write()
+        elif cmd.get("cmd") == "reset":  # e.g. the simulated flight was restarted
+            self.reset()
+            self.set_state(State.OK, "waiting for a flight")
         else:
             raise ValueError(f"unknown command {cmd.get('cmd')!r}")
 

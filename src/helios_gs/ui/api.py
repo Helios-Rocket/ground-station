@@ -116,6 +116,58 @@ class StationAPI:
     def session_dir(self) -> str:
         return str(self._gs.session_dir)
 
+    # ------------------------------------------------------------- simulator
+    def sim_info(self) -> dict[str, Any] | None:
+        """Where the simulated flight is (see :func:`helios_gs.sim.flight.clock_info`),
+        or ``None`` when no ``sim://`` device is flying."""
+        from ..sim import flight as sim_flight
+
+        return sim_flight.clock_info()
+
+    def sim_control(self, action: str, value: float | None = None) -> None:
+        """Drive the simulated flight: ``restart``, ``pause``, ``resume``,
+        ``speed`` (value = multiplier) or ``seek`` (value = seconds after liftoff,
+        negative = on the pad).
+
+        Going back in time also clears flight events, maxima, milestones and the
+        flight report, so the displays show the replayed flight cleanly.
+        """
+        from ..sim import flight as sim_flight
+
+        if sim_flight.clock_info() is None:
+            return
+        if action == "restart":
+            sim_flight.restart()
+        elif action == "pause":
+            sim_flight.pause()
+        elif action == "resume":
+            sim_flight.resume()
+        elif action == "speed":
+            sim_flight.set_speed(float(value or 1.0))
+        elif action == "seek":
+            sim_flight.seek_flight(float(value or 0.0))
+        else:
+            raise ValueError(f"unknown sim action {action!r}")
+        self._sync_mission_clock(recycle=action in ("restart", "seek"))
+        if action in ("restart", "seek"):
+            for n in self.plugin_names("report"):
+                self.send(n, "reset")
+
+    def _sync_mission_clock(self, recycle: bool) -> None:
+        """Point the mission clock's T-0 at the simulated liftoff."""
+        from ..sim import flight as sim_flight
+
+        info = sim_flight.clock_info()
+        if info is None:
+            return
+        t0 = time.time() - info["t_flight"] / info["speed"]
+        for n in self.plugin_names("flight_state"):
+            if recycle:
+                self.send(n, "recycle")
+            self.send(n, "set_t0", t=t0)
+            if info["paused"] and info["t_flight"] < 0:
+                self.send(n, "hold")
+
     @staticmethod
     def serial_ports() -> list[dict[str, Any]]:
         return describe_ports()

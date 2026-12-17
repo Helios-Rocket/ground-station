@@ -122,6 +122,12 @@ flowchart LR
   from the MBTiles (three nested levels, 2.5 km / 25 km / 160 km), plus sky, sun, plume and
   airframe. They plug in as video devices (`sim:rocket?…`), so the recording, MJPEG and
   broadcast paths are the real ones.
+- **Simulated flight clock** ([sim/flight.py](../src/helios_gs/sim/flight.py)): both stages'
+  shared profiles read one `SimClock`, so every `sim://` device stays in step. The module
+  functions `restart`, `seek`/`seek_flight`, `pause`, `resume`, `set_speed` and `clock_info`
+  move that clock. `StationAPI.sim_control` wraps them. After a jump it recycles
+  `flight_state`, sets T-0 to the simulated liftoff and resets the `report` plugin. The Sim
+  panel uses only that API.
 
 ## Threads
 

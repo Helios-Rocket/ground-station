@@ -47,6 +47,10 @@ uv run pytest
 `uv run` creates the virtual environment and installs the pinned dependencies (`uv.lock`) on
 first use.
 
+In the simulated station, the **Sim** panel restarts, pauses, speeds up or scrubs the flight.
+Drag the timeline, or jump straight to liftoff, apogee or landing (see
+[docs/OPERATIONS.md](docs/OPERATIONS.md#driving-the-simulated-flight-sim-panel)).
+
 | Command | What it does |
 |---|---|
 | `uv run helios-gs [config.yaml]` | Start the station (default `config/sim.yaml`) |

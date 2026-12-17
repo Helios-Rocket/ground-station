@@ -17,13 +17,20 @@ Not a precision trajectory tool, but physically shaped so every display
 Presets (``preset=``): ``"demo"`` (short, a few km: tests and quick demos)
 and ``"far80k"`` (~80,000 ft sustainer apogee from Friends of Amateur Rocketry).
 ``time_scale`` speeds the whole flight up for demos (data rates unchanged).
+
+The shared profiles (what every ``sim://`` device flies) run on one
+:class:`SimClock`, so the whole simulated flight can be restarted, paused,
+sped up or scrubbed to any time: :func:`seek`, :func:`restart`,
+:func:`pause`, :func:`resume`, :func:`set_speed`, :func:`clock_info`.
 """
 
 from __future__ import annotations
 
 import math
+import threading
 import time
 from dataclasses import dataclass, fields
+from typing import Any
 
 import numpy as np
 import pymap3d
@@ -115,6 +122,9 @@ class FlightProfile:
     spin_dps: float | None = None
     time_scale: float = 1.0
     start: float | None = None  # monotonic start; None = now on first use
+    #: Shared clock (seconds since the pad countdown started); overrides ``start``
+    #: and ``time_scale`` when set. See :class:`SimClock`.
+    clock: SimClock | None = None
 
     def __post_init__(self) -> None:
         if self.preset not in PRESETS:
@@ -231,6 +241,8 @@ class FlightProfile:
         return ev
 
     def now(self) -> FlightState:
+        if self.clock is not None:
+            return self.at(self.clock.t() % self.period)
         if self.start is None:
             self.start = time.monotonic()
         return self.at(((time.monotonic() - self.start) * self.time_scale) % self.period)
@@ -265,9 +277,58 @@ class FlightProfile:
                            roll=roll, mach=mach, east_m=e, north_m=n)
 
 
+class SimClock:
+    """Seconds since the simulated pad countdown started, with transport controls.
+
+    Thread-safe: simulator threads read it, the UI seeks/pauses it.
+    """
+
+    def __init__(self, speed: float = 1.0):
+        self._lock = threading.Lock()
+        self._base_t = 0.0
+        self._base_mono: float | None = None  # None: starts on first read
+        self.speed = speed
+        self.paused = False
+
+    def _t(self, mono: float) -> float:
+        if self._base_mono is None:
+            self._base_mono = mono
+        if self.paused:
+            return self._base_t
+        return self._base_t + (mono - self._base_mono) * self.speed
+
+    def t(self) -> float:
+        with self._lock:
+            return self._t(time.monotonic())
+
+    def seek(self, t: float) -> None:
+        with self._lock:
+            self._base_t, self._base_mono = max(0.0, float(t)), time.monotonic()
+
+    def pause(self) -> None:
+        with self._lock:
+            mono = time.monotonic()
+            self._base_t, self._base_mono = self._t(mono), mono
+            self.paused = True
+
+    def resume(self) -> None:
+        with self._lock:
+            mono = time.monotonic()
+            self._base_t, self._base_mono = self._t(mono), mono
+            self.paused = False
+
+    def set_speed(self, speed: float) -> None:
+        if speed <= 0:
+            raise ValueError("speed must be > 0")
+        with self._lock:
+            mono = time.monotonic()
+            self._base_t, self._base_mono = self._t(mono), mono
+            self.speed = float(speed)
+
+
 _shared: dict[str, FlightProfile] = {}
 _override: FlightProfile | None = None
-_start: float | None = None
+_clock: SimClock | None = None
 #: Process-wide defaults for new shared profiles (config ``sim:``), see :func:`configure`.
 SETTINGS: dict[str, float | str] = {}
 
@@ -275,28 +336,30 @@ SETTINGS: dict[str, float | str] = {}
 def configure(**settings: float | str | None) -> None:
     """Set defaults (``preset``, ``time_scale``, ``lat0``/``lon0``/``alt0``,
     ``launch_az_deg``, ``pad_s``...) for every shared profile created after this."""
+    global _clock
     SETTINGS.clear()
     SETTINGS.update({k: v for k, v in settings.items() if v is not None})
     _shared.clear()
+    _clock = None
 
 
 def shared_profile(stage: str = "sustainer") -> FlightProfile:
     """The process-wide profile for ``stage``: all simulated radios on a stage agree.
 
-    Both stages share one liftoff time, so they fly together until separation.
+    Both stages share one clock (one liftoff), so they fly together until separation.
     """
-    global _start
+    global _clock
     if _override is not None:
         return _override
     if stage not in ("sustainer", "booster"):
         raise ValueError(f"unknown stage {stage!r} (sustainer or booster)")
     if stage not in _shared:
-        if _start is None:
-            _start = time.monotonic()
+        if _clock is None:
+            _clock = SimClock(float(SETTINGS.get("time_scale", 1.0)))
         # Build both stages together: they share liftoff and must loop with one
         # common period, or one would "relaunch" while the other is still flying.
         for st in ("sustainer", "booster"):
-            _shared[st] = FlightProfile(stage=st, start=_start, **SETTINGS)  # type: ignore[arg-type]
+            _shared[st] = FlightProfile(stage=st, clock=_clock, **SETTINGS)  # type: ignore[arg-type]
         period = max(p.period for p in _shared.values())
         for p in _shared.values():
             p.period = period
@@ -305,7 +368,86 @@ def shared_profile(stage: str = "sustainer") -> FlightProfile:
 
 def reset_shared_profile(profile: FlightProfile | None = None) -> None:
     """Tests: force every stage to ``profile`` (or clear back to defaults with ``None``)."""
-    global _override, _start
+    global _override, _clock
     _override = profile
     _shared.clear()
-    _start = None
+    _clock = None
+
+
+# ------------------------------------------------------------------ transport
+def _profiles() -> list[FlightProfile]:
+    if _override is not None:
+        return [_override]
+    return list(_shared.values())
+
+
+def active() -> bool:
+    """True once a simulated device is flying the shared profiles."""
+    return bool(_profiles())
+
+
+def _require_clock() -> SimClock:
+    """The shared clock, creating the profiles if needed (an override profile gets one too)."""
+    global _clock
+    if _override is not None:
+        if _override.clock is None:
+            _override.clock = SimClock(_override.time_scale)
+            if _override.start is not None:
+                _override.clock.seek((time.monotonic() - _override.start) * _override.time_scale)
+        return _override.clock
+    shared_profile("sustainer")
+    assert _clock is not None
+    return _clock
+
+
+def seek(t_since_start: float) -> None:
+    """Jump the simulated flight to ``t_since_start`` s after the pad countdown began."""
+    _require_clock().seek(t_since_start % _profiles()[0].period)
+
+
+def seek_flight(t_flight: float) -> None:
+    """Jump to ``t_flight`` seconds after liftoff (negative: on the pad)."""
+    seek(_profiles()[0].pad_s + t_flight)
+
+
+def restart() -> None:
+    """Back to the start of the pad countdown."""
+    seek(0.0)
+
+
+def pause() -> None:
+    _require_clock().pause()
+
+
+def resume() -> None:
+    _require_clock().resume()
+
+
+def set_speed(speed: float) -> None:
+    _require_clock().set_speed(speed)
+
+
+def clock_info() -> dict[str, Any] | None:
+    """Where the simulated flight is, or ``None`` when nothing is simulated.
+
+    ``t`` (since the pad countdown), ``t_flight`` (since liftoff), ``period``
+    (one loop), ``pad_s``, ``speed``, ``paused``, ``phase`` (sustainer) and
+    ``events`` (planned event times after liftoff, union of both stages).
+    """
+    profs = _profiles()
+    if not profs:
+        return None
+    clock = _require_clock()
+    p = profs[0] if _override is not None else _shared["sustainer"]
+    t = clock.t() % p.period
+    st = p.at(t)
+    events: dict[str, float] = {}
+    for q in profs:
+        for k, v in q.events().items():
+            if v is not None:
+                events.setdefault(k, v)
+    if _override is None and "booster" in _shared:
+        events["booster_landing"] = _shared["booster"].t_landed
+    return {"t": t, "t_flight": t - p.pad_s, "period": p.period, "pad_s": p.pad_s,
+            "speed": clock.speed, "paused": clock.paused, "phase": st.phase,
+            "alt_agl": st.alt_agl, "events": events}

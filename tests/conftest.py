@@ -1,5 +1,6 @@
 """Shared fixtures: build a GroundStation from an inline config in a temp dir."""
 
+import gc
 import time
 
 import pytest
@@ -33,6 +34,18 @@ def fast_flight():
     reset_shared_profile(FlightProfile(pad_s=0.0, landed_s=1.0, start=time.monotonic() - 1.0))
     yield
     reset_shared_profile(None)
+
+
+@pytest.fixture(autouse=True)
+def collect_garbage_on_main_thread():
+    """Free each test's Qt objects here, on the main thread.
+
+    Otherwise a later garbage collection can run on a plugin thread; PySide then
+    hands the C++ delete to the main thread, and deleting pyqtgraph's context
+    menus that way can deadlock (seen with PySide6 6.12) and hang the suite.
+    """
+    yield
+    gc.collect()
 
 
 def wait_for(pred, timeout=5.0, interval=0.02):
