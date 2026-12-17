@@ -42,6 +42,7 @@ from ..api import StationAPI
 from . import setups, theme
 from .header import HeaderBar
 from .options import OptionsDialog
+from .panel_sky import SkyPanel
 from .panel_stream import StreamPanel
 from .panels import (
     VEHICLE_COLORS,
@@ -58,10 +59,10 @@ from .panels_flight import AttitudePanel, GaugesPanel, MapPanel, TimelinePanel
 #: Panels available in the window, in menu order. Add your own Panel subclass here.
 PANELS: list[type[Panel]] = [TelemetryPanel, TrackerPanel, RadiosPanel, VideoPanel, StreamPanel,
                              HealthPanel, DebugPanel, MapPanel, AttitudePanel, GaugesPanel,
-                             TimelinePanel]
+                             TimelinePanel, SkyPanel]
 
 #: Bump when the set/meaning of panels changes so stale saved layouts are ignored.
-LAYOUT_VERSION = 3
+LAYOUT_VERSION = 4
 SETTINGS_ORG, SETTINGS_APP = "Helios", "GroundStation"
 log = logging.getLogger(__name__)
 
@@ -302,6 +303,7 @@ class MainWindow(QMainWindow):
         self._tab(VideoPanel, MapPanel)
         self._tab(TelemetryPanel, GaugesPanel)
         self._tab(TelemetryPanel, TimelinePanel)
+        self._tab(TrackerPanel, SkyPanel)
         d = self.docks
         for cls in (TrackerPanel, VideoPanel, TelemetryPanel):
             d[cls].raise_()
@@ -326,6 +328,7 @@ class MainWindow(QMainWindow):
         self._tab(MapPanel, VideoPanel)
         self._tab(MapPanel, TelemetryPanel)
         self._tab(AttitudePanel, TrackerPanel)
+        self._tab(AttitudePanel, SkyPanel)
         self._tab(GaugesPanel, HealthPanel)
         self._tab(TimelinePanel, DebugPanel)
         self._tab(TimelinePanel, RadiosPanel)
@@ -345,7 +348,8 @@ class MainWindow(QMainWindow):
         self._split(MapPanel, AttitudePanel, H)
         self._split(AttitudePanel, VideoPanel, H)
         self._split(MapPanel, TimelinePanel, V)
-        for other in (TelemetryPanel, TrackerPanel, HealthPanel, DebugPanel, RadiosPanel, StreamPanel):
+        for other in (TelemetryPanel, TrackerPanel, SkyPanel, HealthPanel, DebugPanel, RadiosPanel,
+                      StreamPanel):
             self._tab(TimelinePanel, other)
         d = self.docks
         for cls in (GaugesPanel, MapPanel, AttitudePanel, VideoPanel, TimelinePanel):
@@ -360,6 +364,7 @@ class MainWindow(QMainWindow):
         self._split(HealthPanel, RadiosPanel, V)
         self._split(RadiosPanel, TrackerPanel, H)
         self._split(TrackerPanel, DebugPanel, H)
+        self._tab(TrackerPanel, SkyPanel)
         self._tab(HealthPanel, TelemetryPanel)
         self._tab(DebugPanel, VideoPanel)
         self._tab(DebugPanel, StreamPanel)
