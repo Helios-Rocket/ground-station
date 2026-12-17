@@ -136,26 +136,16 @@ VIEWS = {
 }
 
 
-class RocketCam:
-    """Renders onboard views of a simulated stage. ``frame()`` returns BGR uint8."""
+class World:
+    """Sky, sun and a spherical Earth textured with the offline map imagery.
 
-    def __init__(self, stage: str = "sustainer", width: int = 640, height: int = 360,
-                 view: str = "down", fov_deg: float = 100.0, look: str = "digital",
-                 maps_dir: str | Path | None = "maps", scale: float = 0.5):
-        self.stage, self.view, self.look = stage, view, look
-        self.w, self.h = width, height
-        self.iw, self.ih = max(64, int(width * scale)), max(36, int(height * scale))
-        cam = VIEWS.get(view, VIEWS["down"])
-        self.cam_to_body = cam.T.astype(np.float32)  # columns: camera axes in body
-        self.rays = camera_rays(self.iw, self.ih, fov_deg).reshape(-1, 3)
+    Shared by the onboard cameras and the ground tracking camera
+    (:mod:`helios_gs.sim.trackcam`).
+    """
+
+    def __init__(self, maps_dir: str | Path | None = "maps"):
         self.mosaics = self._load_ground(maps_dir)
-        self.overlay, self.alpha = self._airframe_overlay()
-        self._rng = np.random.default_rng(1)
-        self._noise = [self._rng.integers(-18, 18, (height, width, 1), dtype=np.int16) for _ in range(6)]
-        self.n = 0
-        self.render_ms = 0.0
 
-    # ---------------------------------------------------------------- ground
     @staticmethod
     def _load_ground(maps_dir: str | Path | None) -> list[Mosaic]:
         mosaics: list[Mosaic] = []
@@ -174,7 +164,8 @@ class RocketCam:
                     store.close()
         return mosaics + [procedural_ground()]
 
-    def _sample_ground(self, e: np.ndarray, n: np.ndarray) -> np.ndarray:
+    def sample_ground(self, e: np.ndarray, n: np.ndarray) -> np.ndarray:
+        """Ground colour (BGR float) at pad-relative east/north metres."""
         out = np.empty((e.size, 3), np.float32)
         todo = np.ones(e.size, bool)
         for m in self.mosaics:  # finest first
@@ -193,6 +184,60 @@ class RocketCam:
             out[idx[valid]] = px_[valid]
             todo[idx[valid]] = False
         return out
+
+    def shade(self, d: np.ndarray, h: float, east: float, north: float) -> tuple[np.ndarray, np.ndarray]:
+        """Colours (N, 3 BGR float) for unit ENU rays ``d`` from a point ``h`` m above the
+        ground at pad-relative ``east``/``north``; also the horizon colour (for haze)."""
+        pz = EARTH_R + h  # spherical Earth, centre at (0, 0, -R) below the camera
+        b = pz * d[:, 2]
+        c = pz * pz - EARTH_R * EARTH_R
+        disc = b * b - c
+        hit = (disc >= 0) & (-b - np.sqrt(np.maximum(disc, 0)) > 0)
+        t = np.where(hit, -b - np.sqrt(np.maximum(disc, 0)), 0.0)
+        col = np.empty((d.shape[0], 3), np.float32)
+        # Sky: blue near the ground, deep blue/black at altitude; bright near the horizon.
+        el = np.clip(d[:, 2], -1, 1)
+        dark = min(1.0, h / 28_000.0) ** 0.8
+        zenith = np.array([170, 95, 35], np.float32) * (1 - dark) + np.array([25, 8, 4], np.float32) * dark
+        horizon = np.array([235, 215, 190], np.float32) * (1 - 0.5 * dark)
+        k = np.clip(el, 0, 1)[:, None] ** (0.45 + 0.4 * dark)
+        sky = horizon * (1 - k) + zenith * k
+        sun = np.clip(d @ SUN_DIR.astype(np.float32), -1, 1)
+        # Sun: a small saturated disc, a tight bloom and a faint wide halo.
+        glow = (np.exp((sun - 1) * 4000) * 400 + np.exp((sun - 1) * 300) * 120
+                + np.exp((sun - 1) * 8) * 35 * (1 - 0.5 * dark))[:, None]
+        col[:] = sky + glow
+        if hit.any():
+            dh = d[hit]
+            th = t[hit]
+            hx, hy, hz = dh[:, 0] * th, dh[:, 1] * th, pz + dh[:, 2] * th
+            g = self.sample_ground(EARTH_R * np.arctan2(hx, hz) + east,
+                                   EARTH_R * np.arctan2(hy, hz) + north)
+            light = 0.85 + 0.15 * float(SUN_DIR[2])
+            haze_k = 1 - np.exp(-th / (45_000.0 + h * 2.0))
+            col[hit] = g * light * (1 - haze_k[:, None]) + horizon * 0.95 * haze_k[:, None]
+        return col, horizon
+
+
+class RocketCam:
+    """Renders onboard views of a simulated stage. ``frame()`` returns BGR uint8."""
+
+    def __init__(self, stage: str = "sustainer", width: int = 640, height: int = 360,
+                 view: str = "down", fov_deg: float = 100.0, look: str = "digital",
+                 maps_dir: str | Path | None = "maps", scale: float = 0.5):
+        self.stage, self.view, self.look = stage, view, look
+        self.w, self.h = width, height
+        self.iw, self.ih = max(64, int(width * scale)), max(36, int(height * scale))
+        cam = VIEWS.get(view, VIEWS["down"])
+        self.cam_to_body = cam.T.astype(np.float32)  # columns: camera axes in body
+        self.rays = camera_rays(self.iw, self.ih, fov_deg).reshape(-1, 3)
+        self.world = World(maps_dir)
+        self.mosaics = self.world.mosaics
+        self.overlay, self.alpha = self._airframe_overlay()
+        self._rng = np.random.default_rng(1)
+        self._noise = [self._rng.integers(-18, 18, (height, width, 1), dtype=np.int16) for _ in range(6)]
+        self.n = 0
+        self.render_ms = 0.0
 
     # ------------------------------------------------------------- airframe
     def _airframe_overlay(self) -> tuple[np.ndarray, np.ndarray]:
@@ -231,37 +276,7 @@ class RocketCam:
         m = r_world @ self.cam_to_body  # camera -> ENU
         d = self.rays @ m.T  # (N, 3) ENU
         h = max(1.0, float(st.alt_agl) + 1.6)  # camera height above the ground
-        # Spherical Earth, centre at (0, 0, -R) below the pad.
-        pz = EARTH_R + h
-        b = pz * d[:, 2]
-        c = pz * pz - EARTH_R * EARTH_R
-        disc = b * b - c
-        hit = (disc >= 0) & (-b - np.sqrt(np.maximum(disc, 0)) > 0)
-        t = np.where(hit, -b - np.sqrt(np.maximum(disc, 0)), 0.0)
-        col = np.empty((d.shape[0], 3), np.float32)
-        # Sky: blue near the ground, deep blue/black at altitude; bright near the horizon.
-        el = np.clip(d[:, 2], -1, 1)
-        dark = min(1.0, h / 28_000.0) ** 0.8
-        zenith = np.array([170, 95, 35], np.float32) * (1 - dark) + np.array([25, 8, 4], np.float32) * dark
-        horizon = np.array([235, 215, 190], np.float32) * (1 - 0.5 * dark)
-        k = np.clip(el, 0, 1)[:, None] ** (0.45 + 0.4 * dark)
-        sky = horizon * (1 - k) + zenith * k
-        sun = np.clip(d @ SUN_DIR.astype(np.float32), -1, 1)
-        # Sun: a small saturated disc, a tight bloom and a faint wide halo.
-        glow = (np.exp((sun - 1) * 4000) * 400 + np.exp((sun - 1) * 300) * 120
-                + np.exp((sun - 1) * 8) * 35 * (1 - 0.5 * dark))[:, None]
-        col[:] = sky + glow
-        if hit.any():
-            dh = d[hit]
-            th = t[hit]
-            hx, hy, hz = dh[:, 0] * th, dh[:, 1] * th, pz + dh[:, 2] * th
-            east = EARTH_R * np.arctan2(hx, hz) + st.east_m
-            north = EARTH_R * np.arctan2(hy, hz) + st.north_m
-            g = self._sample_ground(east, north)
-            light = 0.85 + 0.15 * float(SUN_DIR[2])
-            haze_k = 1 - np.exp(-th / (45_000.0 + h * 2.0))
-            haze = horizon * 0.95
-            col[hit] = g * light * (1 - haze_k[:, None]) + haze * haze_k[:, None]
+        col, _ = self.world.shade(d, h, st.east_m, st.north_m)
         img = col.reshape(self.ih, self.iw, 3).clip(0, 255).astype(np.uint8)
         img = cv2.resize(img, (self.w, self.h), interpolation=cv2.INTER_LINEAR)
         burning = getattr(st, "phase", "") == "boost" or getattr(st, "accel", 0) > 15
