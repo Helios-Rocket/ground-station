@@ -166,13 +166,19 @@ class SkyWidget(QWidget):
             p.setFont(f)
             p.drawText(QPointF(q.x() + 10, q.y() + 16), tr.get("label", _name))
         # warnings along the bottom
-        if self.warnings:
+        if self.warnings:  # top-left, on a backing so rings and labels don't show through
             p.setFont(fb)
-            p.setPen(QColor(t.bad))
-            y = self.height() - 6
-            for w in reversed(self.warnings):
-                p.drawText(QPointF(8, y), w)
-                y -= fb.pointSize() + 8
+            fm = p.fontMetrics()
+            y = 6
+            for w in self.warnings:
+                box = fm.boundingRect(w).adjusted(-6, -3, 6, 3)
+                box.moveTopLeft(QPointF(4, y).toPoint())
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(0, 0, 0, 170))
+                p.drawRoundedRect(box, 4, 4)
+                p.setPen(QColor(t.bad))
+                p.drawText(box, Qt.AlignmentFlag.AlignCenter, w)
+                y += box.height() + 4
         p.end()
 
 
@@ -243,6 +249,8 @@ class SkyPanel(Panel):
                 return
             az, el, rng = la
             tr = self.trails.setdefault(name, deque(maxlen=2000))
+            if rng < 150:  # right over the station: no meaningful direction yet
+                return
             if not tr or abs(tr[-1][0] - az) + abs(tr[-1][1] - el) > 0.25:
                 tr.append((az, el))
             self.sky.stages[name] = {"az": az, "el": el, "range": rng, "trail": tr}
@@ -289,5 +297,5 @@ class SkyPanel(Panel):
         if self.sky.sun:
             bits.append(f"sun az {self.sky.sun[0]:.0f}° el {self.sky.sun[1]:.0f}°")
         if self.site:
-            self.info.setText("   ·   ".join(bits))
+            self.info.setText("\n".join(bits))
         self.sky.update()
