@@ -195,10 +195,15 @@ ui_settings:
 ```
 
 `kind` sets the unit conversion: `alt`, `speed`, `vspeed`, `dist`, `accel_g`, `mach`, `q_kpa`,
-`deg` or `raw`.
+`deg` or `raw`. Gauges pick their own number of columns to be as large as the panel allows
+(option `columns: 0`; set a number to force it).
 
-**Timeline and mission clock**: the big T− / T+ clock and a lane per stage with the planned
-events (hollow) and what actually happened (filled), plus a table of planned vs actual times.
+**Timeline and mission clock**: the big T− / T+ clock, **NEXT** (the next planned event and how
+long until it), and a lane per stage with the planned events (hollow) and what actually happened
+(filled), plus a table of planned vs actual times. The time axis is logarithmic by default, so
+the crowded first seconds (liftoff, burnout, separation, ignition) get room; events that still
+land on top of each other are grouped ("+2") and labelled by importance, with leader lines.
+Option `scale: linear` gives an even axis.
 
 - **T-0 is automatic**: the first detected liftoff sets it, unless someone set it by hand first
   (`flight_state` option `t0_mode: manual` disables the automatic one).
@@ -220,6 +225,25 @@ events (hollow) and what actually happened (filled), plus a table of planned vs 
 Events are detected from the flight computers' reported phases when available, and otherwise
 from the kinematics. The thresholds (`liftoff_accel_mps2`, `apogee_drop_m`, `main_rate_mps`, …)
 are `flight_state` options.
+
+**Sky** (Sky View): the sky as seen from the station, as a polar plot: straight up in the
+middle, the horizon at the rim, north up. Each stage is a dot with its track across the sky;
+each tracker is a crosshair where it points, with a dashed line to where auto-aim wants it, so a
+lagging or lost tracker is obvious. The sun is drawn with a keep-out ring (option `keepout`,
+default 15°): a red warning appears when a tracker points near the sun (don't cook a camera or
+a feed) or a stage is about to vanish into the glare (warn the spotters). Option `east_left`
+flips to star-chart orientation, as if lying on your back looking up.
+
+**Recovery**: one card per stage with an arrow, distance and bearing from you (the ground
+station's own GPS if a radio reports one, else `station.location`), the coordinates, and how old
+the last GPS fix is. While a stage descends it also shows the predicted landing spot from the
+current drift; when the link drops before touchdown (common behind terrain), that prediction
+becomes the target and the card says **SIGNAL LOST · PREDICTED LANDING**. **Copy** puts the
+coordinates on the clipboard to paste into a chat. Option `coords` picks the format: decimal
+(`35.34712, -117.80921`), degrees + decimal minutes (`N35° 20.827' W117° 48.553'`, what most
+handheld GPS units want) or DMS. **Save GPX + KML** writes `recovery.gpx` and `recovery.kml` to
+the session folder (Google Earth, Gaia, OnX, a handheld GPS). They are also written
+automatically when a stage lands or loses signal.
 
 **Themes and units.** **View → Theme** switches between **dark**, **light** and **sunlight**
 (high contrast, for a laptop outdoors in the desert). **View → Units** switches imperial and
@@ -253,9 +277,14 @@ Recordings are always SI.
    computed az/el/range. Any manual **Point** switches that tracker to MANUAL right away
    (override); click AUTO to resume.
 6. **Video** tab: all cameras live. **Stream** tab: OBS connected, then start the stream.
-7. Banner shows **GO** → ready.
+7. Announcer (if configured): type "radio check" in the Stream panel's VOICE box and listen.
+8. **Sky** tab: check where the sun will be relative to the flight path and the trackers.
+9. Banner shows **GO** → ready.
 
 **After the flight**
+- **Recovery** tab: read the coordinates to the recovery team, or send them `recovery.gpx`.
+- `report.html` appears in the session folder when both stages have landed (with a `report`
+  plugin). Email it to the team.
 - Close the window (or press Ctrl+C) and wait for "stopped cleanly". Recorders flush on exit.
 - Copy `recordings/<session>/` somewhere safe.
 
@@ -295,7 +324,16 @@ recordings/20261215-093012/
   raw/<source>.hgsraw          lossless raw bytes with timestamps (one per serial source)
   video/<cam>_001.mp4          video; a new segment number after each reconnect
   video/<cam>_001.frames.csv   per-frame monotonic and wall timestamps, to sync with telemetry
+  report.html                  flight report (with a `report` plugin)
+  recovery.gpx, recovery.kml   landing waypoints (written by the Recovery panel)
 ```
+
+**Flight report.** With the `report` plugin, the station writes a self-contained `report.html`
+when every stage that lifted off has landed (or when the station stops after a liftoff, or on
+the plugin's `generate` command). It has per-stage apogee, top speed, Mach, acceleration, time
+to apogee, flight time, where each stage came down (and how far from the pad), the event
+timeline against the plan, milestones passed, radio link quality per source, and altitude and
+speed charts. It needs no internet, opens in any browser and prints cleanly.
 
 - **Export to CSV:** `uv run helios-export recordings/<session> --raw` creates
   `export/<topic>.csv` and `export/raw/<source>.bin`.

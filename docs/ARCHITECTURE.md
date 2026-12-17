@@ -69,6 +69,9 @@ file.
 | `event.flight` | one detected flight event `{vehicle, event, label, t, t_plus, alt_agl, …}` | flight_state |
 | `mission.<name>` | mission clock: `t0`, `mode` (idle/countdown/hold/flight), `t_plus`, `hold_left_s`, `events`, `plan` | flight_state |
 | `director.<overlay>` | broadcast director state (program/PiP cameras, theme, layout, auto, last cut), 1 Hz and on change | overlay |
+| `event.milestone` | first pass of a famous altitude/speed `{vehicle, kind, value, label, note, t_plus}` | milestones |
+| `event.announce` | a line the announcer said `{text, kind, t_wall}` (captions) | announcer |
+| `report.<name>` | `{path, t_wall}` when a flight report was written | report |
 | `cmd.<plugin>` | `{"cmd": "...", **args}` addressed to a plugin | UI, autoaim |
 | `status.<plugin>`, `status._bus` | health snapshots (1 Hz) | station |
 | `event.<name>` | discrete events (e.g. apogee, from the example plugin) | anything |

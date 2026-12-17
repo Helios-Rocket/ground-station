@@ -14,10 +14,16 @@ Desktop ground station software for the Helios rocket. It runs on Linux, macOS a
   navballs and 3D attitude views, configurable gauges, a mission clock with a planned-vs-actual
   event timeline, and a header with phase, altitude, GO/NO-GO and recording status. Dark, light
   and sunlight themes; imperial or metric.
+- **gets the rockets back**: a Sky View of the stages, the trackers and the sun (with a
+  keep-out warning), a Recovery panel with bearing, distance and coordinates to each stage
+  (and the predicted landing spot when the link drops), GPX/KML waypoints for phones, and an
+  automatic flight report when both stages are down.
 - **produces a broadcast-style livestream**: the cameras fill the screen with live graphics on
   top, in three looks (orbit, hud, minimal) and three layouts (full, picture-in-picture, split).
-  A director console and an auto-director cut between stages on flight events. It feeds OBS as
-  one browser source, with stream/record control over obs-websocket.
+  A director console and an auto-director cut between onboard and ground tracking cameras on
+  flight events, with instant slow-motion replays, a 3D trajectory scene, "higher than Everest"
+  milestones, and an optional announcer voice with captions. It feeds OBS as one browser
+  source, with stream/record control over obs-websocket.
 - **verifies the system before launch** with a Health/Preflight tab showing every link's state,
   data age and error counters, plus a GO/NO-GO banner.
 
@@ -60,7 +66,7 @@ first use.
 |---|---|
 | [docs/INSTALL.md](docs/INSTALL.md) | **Step-by-step installation** on macOS, Windows and Linux |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Finding ports and cameras, OBS/YouTube setup, **offline maps**, panels and flight displays, **launch-day checklist**, recordings, troubleshooting |
-| [docs/LIVESTREAM.md](docs/LIVESTREAM.md) | **The broadcast**: themes, layouts, director console, auto-director, branding, OBS, simulated cameras |
+| [docs/LIVESTREAM.md](docs/LIVESTREAM.md) | **The broadcast**: themes, layouts, director console, auto-director, tracking camera, replays, scenes, milestones, announcer, branding, OBS |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How it works: message bus, threads, topics, performance numbers, design decisions |
 | [docs/PLUGINS.md](docs/PLUGINS.md) | Adding a data source, output, service or UI |
 | [docs/PROTOCOLS.md](docs/PROTOCOLS.md) | Wire formats (Featherweight, AltOS, APro, tracker) and **open questions** |
@@ -74,7 +80,8 @@ src/helios_gs/
   core/            bus, plugin base + registry, config, app orchestrator, transports, raw log
   protocols/       pure parsers/encoders (no I/O): featherweight, altos, apro, tracker
   sources/         serial base class, radio sources, video
-  services/        tracker device + auto-aim, flight_state (fusion, events, mission clock)
+  services/        tracker device + auto-aim, flight_state (fusion, events, mission clock),
+                   milestones, announcer (voice + captions), flight report
   maps/            offline MBTiles reader + tile downloader
   sinks/           recorders, broadcast overlay + director (overlay_web/ = the page), OBS control
   sim/             simulated devices speaking the real wire formats, simulated rocket cameras

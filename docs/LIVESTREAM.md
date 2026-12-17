@@ -45,9 +45,15 @@ The Stream panel (Ctrl+5, or tabbed at the bottom of the Flight layout) has:
 - **Layout**, **Theme** and **Units** (imperial/metric) for the broadcast. The broadcast units
   are separate from the ground-station display units.
 - **Elements**: checkboxes to hide or show each piece of the graphics: `clock`, `timeline`,
-  `stages`, `map`, `attitude`, `callouts`, `countdown`, `brand`, `live`, `lower_third`.
+  `stages`, `map`, `attitude`, `callouts`, `countdown`, `brand`, `live`, `lower_third`,
+  `ladder` (altitude ladder), `explainers` (the plain-English line under callouts) and
+  `captions` (what the announcer says).
 - **Lower third**: a headline and a sub-line ("Sustainer passing 40,000 ft" / "Friends of Amateur
   Rocketry · Mojave Desert"), shown for *N* seconds (0 = until **Clear**).
+- **REPLAY**: replay the last *N* seconds of the program camera at ¼, ½ or full speed, with a
+  stinger wipe in and out. **End replay** cuts back early. See *Instant replay*.
+- **VOICE** (only with an `announcer` plugin): type a line and press Enter to have the announcer
+  say it and caption it. **Mute voice** silences the speakers; captions keep showing.
 - **Last cut**: what the director did last and why (`manual`, `auto: liftoff`, …).
 - **Open in browser** and an optional **Live preview** (panel option `preview`) that embeds the
   exact page OBS is showing. The preview costs CPU, so it is off by default.
@@ -58,15 +64,26 @@ Panel options (right-click the title bar): `status_pt`, `show_buttons`, `show_di
 ## Auto-director
 
 On each flight event from the `flight_state` service, the auto-director looks up a rule and cuts.
-`@sustainer` and `@booster` mean "the first camera on that stage". The defaults:
+Rules name cameras by reference, so the same rules work whatever cameras you have:
+
+| Reference | Means |
+|---|---|
+| `sustainer_eos_cam1` | That camera |
+| `@sustainer`, `@booster` | The stage's onboard camera (any of its cameras if it has no onboard one) |
+| `@ground` | The first ground camera (`mount: ground`, e.g. the tracking camera) |
+| `@ground:sustainer` | The ground camera following that stage |
+| `scene:map`, `scene:3d` | A virtual camera (see *Scenes*) |
+| `a\|b\|c` | The first of these that exists (and isn't already the other slot) |
+
+The defaults:
 
 | Event | Stage | Program | PiP | Then |
 |---|---|---|---|---|
-| liftoff | any | @booster | @sustainer | — |
-| separation | any | @sustainer | @booster | — |
+| liftoff | any | @ground, else @booster | @booster, else @sustainer | — |
+| separation | any | @sustainer | @ground, else @booster | — |
 | apogee | booster | @booster | @sustainer | after 6 s, back to @sustainer |
 | main | booster | @booster | @sustainer | after 10 s, back to @sustainer |
-| apogee | sustainer | @sustainer | @booster | — |
+| apogee | sustainer | scene:3d, else @sustainer | @sustainer | after 12 s, back to @sustainer |
 | main | sustainer | @sustainer | @booster | — |
 
 Override them in the config (the list replaces the defaults):
@@ -101,7 +118,10 @@ Events (as published by `flight_state` on `event.flight`): `liftoff`, `mach1`, `
 | `show` | all on | Startup element visibility, e.g. `{map: false, attitude: false}` |
 | `gauge_max` | sustainer 27.5 km / 900 m/s, booster 4.6 km / 450 m/s | Full scale of the orbit gauges (SI) |
 | `timeline_s` | 120 | Half-width of the orbit timeline (s) |
-| `maps_dir` | `ui_settings.maps_dir` | Offline maps for the HUD mini-map |
+| `maps_dir` | `ui_settings.maps_dir` | Offline maps for the HUD mini-map and the scenes |
+| `scenes` | `[map, 3d]` | Virtual cameras to offer (`[]` for none) |
+| `replay_s`, `replay_fps`, `replay_width` | 30, 12, 960 | Instant-replay buffer: seconds kept per camera, frame rate, frame width (0 turns replay off) |
+| `auto_replays` | liftoff | Automatic replays (see *Instant replay*; `[]` for none) |
 | `web_dir` | built-in | Folder with replacement `index.html` / `overlay.css` / `overlay.js` (see *Customising*) |
 
 ## Branding
@@ -150,6 +170,7 @@ page follows the director.
 | `?program=<camera>&pip=<camera>` | Startup cameras |
 | `?lock=1` | Ignore the director and keep the URL's theme, layout and cameras (e.g. a fixed second output) |
 | `?bg=transparent` | No camera or background: graphics only, to put over your own OBS sources |
+| `?fit=transform` | Scale the 1920×1080 page with a CSS transform instead of `zoom`. The default keeps text sharp at any output size; use this only if a browser mis-handles `zoom`. |
 
 Example: `http://127.0.0.1:8765/?theme=minimal&bg=transparent&lock=1`.
 
@@ -163,13 +184,114 @@ Example: `http://127.0.0.1:8765/?theme=minimal&bg=transparent&lock=1`.
 | `/api/director` | Director state: cameras, program, PiP, theme, layout, auto, last cut |
 | `/video/<camera>.mjpg`, `.jpg` | Live camera stream / latest frame |
 | `/tiles/{z}/{x}/{y}` | Offline map tiles |
+| `/api/tracks` | Flight path so far per stage (`[lon, lat, alt]`), so a page opened mid-flight draws the whole track |
+| `/replay/<id>.mjpg` | A replay clip, paced at its playback speed |
 | `/brand/logo` | The configured logo |
 
 Anything else can drive the director through bus commands to the overlay plugin
 (`cmd.overlay`): `set_program {camera, manual}`, `set_pip {camera}`, `swap`,
 `set_layout {layout}`, `set_theme {theme}`, `set_units {units}`, `show {element, on}`,
-`message {text, sub, seconds}`, `clear_message` and `auto {on}`. A plugin could, for example,
+`message {text, sub, seconds}`, `clear_message`, `auto {on}`,
+`replay {camera, seconds | start, end, speed, label}` and `stop_replay`. A plugin could, for example,
 put up a lower third when a tracker reports lock.
+
+## Ground tracking camera
+
+A camera on the ground following the rocket (a camcorder on a tracking mount, or a long lens on
+a tripod) is a video plugin with `mount: ground` and the stage it follows as its `vehicle`:
+
+```yaml
+- name: sustainer_tracking_cam
+  type: video
+  vehicle: sustainer
+  mount: ground
+  device: 3              # see `helios-gs --list-cameras`
+  width: 1920
+  height: 1080
+```
+
+The `@ground` references above pick it up, so with the default rules liftoff goes out on the
+tracking camera and the onboard view moves into the PiP.
+
+## Milestones, the altitude ladder and explainers
+
+The optional `milestones` plugin turns numbers into something an audience can picture. The
+first time a stage passes a famous altitude or speed (Burj Khalifa, Mt. Whitney, Everest,
+airliner cruise, Concorde, the Armstrong limit, the U-2, the SR-71 record; airliner, rifle
+bullet and Concorde speeds), it publishes `event.milestone`. The broadcast shows a callout
+("HIGHER THAN MT. EVEREST · Highest mountain on Earth"), and the **altitude ladder** on the right
+of the orbit look marks each milestone, both stages and the peak so far. Event callouts get an
+**explainer** line too ("Apogee: the highest point: the rocket stops climbing and starts to
+fall").
+
+```yaml
+- name: milestones
+  type: milestones
+  vehicle: ground
+  # milestones:            # replaces the built-in list; values in metres or m/s
+  #   - {kind: alt, value: 3000, label: "Above the clouds", short: "Clouds", note: "Typical cumulus tops"}
+```
+
+Remove the plugin to turn milestones off. Hide the ladder or explainers with the `ladder` /
+`explainers` elements.
+
+## Instant replay
+
+The overlay keeps the last `replay_s` seconds of every camera in memory (small JPEGs, about
+20 MB for three cameras). A replay freezes a clip and plays it in slow motion over the program
+feed, with a stinger wipe, a "REPLAY · ½× SLOW" bug and a progress bar; the graphics stay live
+on top.
+
+- From the Stream panel: **⟲ Replay** (the last *N* seconds of the program camera).
+- Automatically: by default, 12 s after liftoff the ground camera (else an onboard one) replays
+  liftoff from 2 s before to 5 s after at 0.4× speed. Configure with `auto_replays`:
+
+```yaml
+auto_replays:
+  - {event: liftoff, camera: "@ground|@booster", before_s: 2, after_s: 5, delay_s: 12, speed: 0.4}
+  - {event: separation, camera: "@sustainer", before_s: 1, after_s: 3, delay_s: 8, speed: 0.25,
+     label: "STAGE SEPARATION"}
+```
+
+## Scenes: flight map and 3D trajectory
+
+Two virtual cameras are drawn by the page itself and can be cut to like any camera (they appear
+in the PROGRAM and PIP rows):
+
+- **scene:map** (FLIGHT MAP): the offline satellite map, auto-framed on both stages, with
+  glowing tracks, range rings from the pad, landing estimates and live labels.
+- **scene:3d** (3D TRAJECTORY): the whole flight path in 3D over the map imagery (WebGL), with
+  an altitude pole at the pad, ground shadows, drop lines and apogee tags. The camera orbits
+  slowly. Without WebGL it falls back to a projected grid.
+
+By default the director cuts to the 3D view for 12 s at sustainer apogee. Turn scenes off with
+`scenes: []`, or remove `scene:3d` from that rule.
+
+## Announcer and captions
+
+The optional `announcer` plugin gives the range a voice and the stream captions. It speaks the
+countdown ("T minus ten", "nine", …, holds and resumes), flight events ("Liftoff! Liftoff of
+Helios.", "Sustainer apogee, seventy-nine thousand nine hundred feet") and milestones ("Sustainer
+is now higher than Mt. Everest") with the computer's own text-to-speech: `say` on macOS,
+`spd-say`/`espeak` on Linux, System.Speech on Windows. Every line is also shown as a caption
+above the lower third (element `captions`).
+
+```yaml
+- name: announcer
+  type: announcer
+  vehicle: ground
+  engine: auto          # auto | say | spd-say | espeak | espeak-ng | powershell | command | none
+  # voice: Samantha     # engine-specific voice name
+  # rate: 190           # words per minute
+  # units: metric
+  # command: ["piper-say", "{text}"]    # with engine: command
+  # event_lines: {apogee: "{Vehicle} apogee at {alt}!"}   # override any line
+```
+
+`engine: none` gives captions without a voice (the simulator config uses this). Late lines are
+dropped rather than queued, so the voice never falls behind the flight. Route the computer's
+audio to the PA, or into OBS as an audio source, so the stream hears it too. Commands
+(`cmd.announcer`): `say {text}`, `mute`, `unmute`, `test`.
 
 ## Customising the page
 
