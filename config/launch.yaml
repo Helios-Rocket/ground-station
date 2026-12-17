@@ -177,6 +177,8 @@ plugins:
   - {name: announcer, type: announcer, engine: auto, vehicle: ground}  # range voice + captions
   # report.html in the session folder when both stages land (or the station stops).
   - {name: report, type: report, vehicle: ground}
+  # Laptop disk space (recording time left) and battery: in Health/GO, and spoken alerts.
+  - {name: system, type: system, vehicle: ground}
   - name: gonogo          # Go/No-Go poll; `requires` flags unhealthy plugins on the board
     type: gonogo
     vehicle: ground

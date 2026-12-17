@@ -153,6 +153,8 @@ class AnnouncerOptions(BaseModel):
     holds: bool = True
     #: Voice the Go/No-Go poll (``gonogo`` plugin).
     polls: bool = True
+    #: Speak ``event.alert`` messages (e.g. disk space, battery from the ``system`` plugin).
+    alerts: bool = True
     #: In flight, say "<stage> signal lost" when its telemetry goes stale, and "signal back".
     link_alerts: bool = True
     #: How long the altitude must stay stale before "signal lost" is said.
@@ -184,9 +186,8 @@ class Announcer(Plugin):
         self.voiced = bool(probe) and shutil.which(probe[0]) is not None
         if self.opts.engine not in ("none", "auto") and not self.voiced:
             self.log.warning("speech engine %r not found: captions only", self.opts.engine)
-        self.subscribe("event.flight", "event.milestone", "event.poll", "mission.*", "vehicle.*",
-                       handler=self._on_msgs,
-                       maxsize=20_000)
+        self.subscribe("event.flight", "event.milestone", "event.poll", "event.alert", "mission.*",
+                       "vehicle.*", handler=self._on_msgs, maxsize=20_000)
         self.accept_commands()
         self.set_state(State.OK, "voice + captions" if self.voiced else "captions only")
 
@@ -221,6 +222,9 @@ class Announcer(Plugin):
                 if self.opts.milestones and d.get("label"):
                     v = str(d.get("vehicle") or "").title()
                     self.announce(f"{v} {_lower_first(d['label'])}." if v else f"{d['label']}.", "milestone")
+            elif m.topic == "event.alert":
+                if self.opts.alerts and d.get("text"):
+                    self.announce(("Warning. " if d.get("level") == "crit" else "") + str(d["text"]), "alert")
             elif m.topic == "event.poll":
                 if self.opts.polls and d.get("say"):
                     self.announce(str(d["say"]), "poll")

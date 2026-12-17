@@ -245,6 +245,15 @@ handheld GPS units want) or DMS. **Save GPX + KML** writes `recovery.gpx` and `r
 the session folder (Google Earth, Gaia, OnX, a handheld GPS). They are also written
 automatically when a stage lands or loses signal.
 
+**System watch** (with a `system` plugin, shown as a row in Health): free disk space where the
+session records, the current write rate and so the recording time left ("disk 182 GB free
+(~3 h 10 min at 410 Mb/s)"), and the laptop battery. Low disk (< 20 GB or < 1 h left) or a
+battery under 40% on battery power turns the row WAITING, and the header shows NO-GO; under
+5 GB / 15 min / 15% it is an ERROR. Each new problem is also published as an alert, which the
+announcer speaks ("Warning. Disk almost full…"). Unplugging the charger is announced but is not
+a NO-GO. Thresholds: `disk_warn_gb`, `disk_crit_gb`, `record_warn_min`, `record_crit_min`,
+`battery_warn_pct`, `battery_crit_pct`, `warn_on_battery`.
+
 **Go/No-Go**: the launch poll (with a `gonogo` plugin). **Start poll** calls each station in
 turn (Range safety, Booster avionics, Sustainer avionics, Tracking, Recovery, Stream by
 default); click the answer each station gives: **GO**, **NO-GO** or **HOLD**. With an announcer

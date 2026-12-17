@@ -153,6 +153,8 @@ plugins:
   # report.html in the session folder when both stages land (or the station stops).
   - {name: report, type: report, vehicle: ground}
   # Go/No-Go poll board (Go/No-Go panel; voiced by the announcer, shown on the stream).
+  # Laptop disk space (recording time left) and battery: in Health/GO, and spoken alerts.
+  - {name: system, type: system, vehicle: ground}
   - {name: gonogo, type: gonogo, vehicle: ground}
   - {name: overlay, type: overlay, port: 8765, vehicle: ground}
   - name: obs

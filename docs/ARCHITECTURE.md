@@ -72,6 +72,7 @@ file.
 | `event.milestone` | first pass of a famous altitude/speed `{vehicle, kind, value, label, note, t_plus}` | milestones |
 | `event.announce` | a line the announcer said `{text, kind, t_wall}` (captions) | announcer |
 | `poll.<name>`, `event.poll` | Go/No-Go board; poll calls/answers/result with a `say` line | gonogo |
+| `system.<name>`, `event.alert` | laptop disk/battery state; alerts `{text, level: info/warn/crit}` (spoken by the announcer) | system |
 | `report.<name>` | `{path, t_wall}` when a flight report was written | report |
 | `cmd.<plugin>` | `{"cmd": "...", **args}` addressed to a plugin | UI, autoaim |
 | `status.<plugin>`, `status._bus` | health snapshots (1 Hz) | station |

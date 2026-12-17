@@ -288,7 +288,8 @@ above the lower third (element `captions`).
   # event_lines: {apogee: "{Vehicle} apogee at {alt}!"}   # override any line
 ```
 
-In flight it also calls out link problems: "Sustainer signal lost" when a stage's altitude has
+It also speaks `event.alert` messages (disk space, battery from the `system` plugin; option
+`alerts`) and the Go/No-Go poll (option `polls`). In flight it calls out link problems: "Sustainer signal lost" when a stage's altitude has
 been stale for `link_lost_s` (2 s), and "Sustainer signal back" when it returns (`link_alerts:
 false` turns this off).
 
