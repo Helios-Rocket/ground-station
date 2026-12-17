@@ -167,3 +167,18 @@ def test_milestone_callout_explainer_and_ladder(page):
     gs.send_command("overlay", "show", element="ladder", on=False)
     until("document.getElementById('ladder').classList.contains('hide-el')")
     assert not errors, errors
+
+
+def test_replay_layer_on_and_off(page):
+    gs, view, js, until, errors = page
+    import time as _t
+
+    _t.sleep(1.5)  # let the replay buffer fill
+    gs.send_command("overlay", "replay", camera="sus_cam", seconds=1.0, speed=0.5, label="liftoff")
+    until("document.getElementById('replay').classList.contains('on')")
+    assert "/replay/" in js("document.getElementById('replay-img').src")
+    assert js("document.getElementById('rp-label').textContent") == "LIFTOFF"
+    assert js("document.getElementById('rp-speed').textContent") == "2× SLOW"
+    gs.send_command("overlay", "stop_replay")
+    until("!document.getElementById('replay').classList.contains('on')")
+    assert not errors, errors

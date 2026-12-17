@@ -130,6 +130,7 @@
       img.classList.toggle("program", name === D.program);
       img.classList.toggle("pip", name === D.pip && D.layout !== "full" && name !== D.program);
     }
+    applyReplay(D.replay);
     const label = (n) => { const c = cams.find((c) => c.name === n); return c ? c.label : (n || ""); };
     const pl = $("pip-label");
     pl.textContent = label(D.pip);
@@ -688,6 +689,41 @@
     }
   }
 
+  // -------------------------------------------------------------- replay
+  let replayId = null, replayInfo = null;
+  function sting() {
+    const st = $("stinger");
+    st.classList.remove("go"); void st.offsetWidth; st.classList.add("go");
+    setTimeout(() => st.classList.remove("go"), 900);
+  }
+  function applyReplay(rp) {
+    const id = rp ? rp.id : null;
+    if (id === replayId) return;
+    replayId = id;
+    replayInfo = rp || null;
+    sting();
+    setTimeout(() => {  // swap under the stinger, when the screen is covered
+      if (rp) {
+        $("replay-img").src = `/replay/${rp.id}.mjpg`;
+        $("rp-label").textContent = (rp.label || "").toUpperCase();
+        const sp = rp.speed || 1;
+        $("rp-speed").textContent = sp === 1 ? "" : (sp < 1 ? `${(1 / sp).toFixed(sp >= 0.5 ? 0 : 1)}× SLOW` : `${sp}× FAST`);
+        $("replay").classList.add("on");
+        stage.classList.add("replaying");
+      } else {
+        $("replay").classList.remove("on");
+        stage.classList.remove("replaying");
+        setTimeout(() => { if (!replayId) $("replay-img").removeAttribute("src"); }, 600);
+      }
+    }, 300);
+  }
+  function drawReplay() {
+    if (!replayInfo) return;
+    const now = Date.now() / 1000 + serverSkew;
+    const f = Math.max(0, Math.min(1, (now - replayInfo.start) / (replayInfo.duration_s || 1)));
+    $("rp-prog").style.width = (f * 100).toFixed(1) + "%";
+  }
+
   // --------------------------------------------------------------- loop
   let lastFrame = performance.now(), slow = 0;
   function frame(now) {
@@ -711,6 +747,7 @@
       } else drawMinimal(dt);
       drawCountdown(m);
       drawCallout(now);
+      drawReplay();
       $("conn").classList.toggle("on", now - recvAt > 3000);
     }
     requestAnimationFrame(frame);

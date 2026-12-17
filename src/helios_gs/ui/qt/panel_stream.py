@@ -155,10 +155,29 @@ class StreamPanel(Panel):
             ml2.addWidget(w)
         ml2.addStretch()
         dl.addLayout(ml2, 5, 0, 1, 2)
+        # instant replay
+        self.replay_secs = QDoubleSpinBox(minimum=2, maximum=60, value=8, suffix=" s")
+        self.replay_secs.setToolTip("How much of the past to replay")
+        self.replay_speed = QComboBox()
+        for v, label in ((0.25, "¼ speed"), (0.5, "½ speed"), (1.0, "Real time")):
+            self.replay_speed.addItem(label, v)
+        self.replay_speed.setCurrentIndex(1)
+        self.replay_btn = QPushButton("⟲ Replay")
+        self.replay_btn.setToolTip("Replay the last seconds of the program camera, in slow motion")
+        self.replay_btn.clicked.connect(lambda: self._send(
+            "replay", seconds=self.replay_secs.value(), speed=self.replay_speed.currentData()))
+        self.replay_stop = QPushButton("End replay")
+        self.replay_stop.clicked.connect(lambda: self._send("stop_replay"))
+        rl = QHBoxLayout()
+        rl.addWidget(self._caption("REPLAY"))
+        for w in (self.replay_secs, self.replay_speed, self.replay_btn, self.replay_stop):
+            rl.addWidget(w)
+        rl.addStretch()
+        dl.addLayout(rl, 6, 0, 1, 2)
         self.last_cut = QLabel("")
         self.last_cut.setStyleSheet("color: gray")
         self.last_cut.setWordWrap(True)
-        dl.addWidget(self.last_cut, 6, 0, 1, 2)
+        dl.addWidget(self.last_cut, 7, 0, 1, 2)
         dl.setColumnStretch(1, 1)
         self.director_box.setEnabled(self.overlay is not None)
         lay.addWidget(self.director_box)
@@ -328,6 +347,10 @@ class StreamPanel(Panel):
             bits.append(f"last cut: {cut.get('why', '')}")
         if msg and msg.get("text"):
             bits.append(f"on air: “{msg['text']}”")
+        rp = d.get("replay")
+        if rp:
+            bits.append(f"REPLAY on air: {rp.get('camera')} ({rp.get('label') or 'manual'})")
+        self.replay_stop.setEnabled(bool(rp))
         self.last_cut.setText("   ·   ".join(bits))
 
     def tick(self, visible: bool) -> None:

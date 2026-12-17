@@ -87,6 +87,23 @@ DEFAULT_RULES = [
 ]
 
 
+class AutoReplay(BaseModel):
+    """After flight ``event`` (of ``vehicle``, any if unset), wait ``delay_s`` and replay
+    ``camera`` from ``before_s`` before to ``after_s`` after the event at ``speed``."""
+
+    event: str
+    vehicle: str | None = None
+    camera: str = "@ground|@booster|@sustainer"
+    before_s: float = 2.0
+    after_s: float = 5.0
+    delay_s: float = 12.0
+    speed: float = 0.4
+    label: str | None = None
+
+
+DEFAULT_REPLAYS = [AutoReplay(event="liftoff")]
+
+
 class OverlayOptions(BaseModel):
     host: str = "127.0.0.1"
     port: int = 8765
@@ -115,6 +132,13 @@ class OverlayOptions(BaseModel):
     }
     #: Timeline half-width (s) and the event-label language.
     timeline_s: float = 120.0
+    # ---- instant replay
+    #: Seconds of every camera kept for replays (0 = no replay buffer).
+    replay_s: float = 30.0
+    replay_fps: float = 12.0
+    replay_width: int = 960
+    #: Automatic replays after flight events (needs the auto-director on). [] = none.
+    auto_replays: list[AutoReplay] = DEFAULT_REPLAYS
 
 
 @register_plugin("overlay")
@@ -127,7 +151,7 @@ class OverlayServer(Plugin):
     def __init__(self, *a: Any, **kw: Any):
         super().__init__(*a, **kw)
         self.latest: dict[str, dict[str, Any]] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()  # re-entrant: commands call helpers that lock too
         self._loop: asyncio.AbstractEventLoop | None = None
         self._ready = threading.Event()
         self.url = f"http://{self.opts.host}:{self.opts.port}"
@@ -141,7 +165,12 @@ class OverlayServer(Plugin):
             "show": {e: bool(o.show.get(e, True)) for e in ELEMENTS},
             "message": None,
             "last_cut": None,
+            "replay": None,
         }
+        from .replay import ReplayBuffer
+
+        self.replay = ReplayBuffer(o.replay_s, o.replay_fps, o.replay_width) if o.replay_s > 0 else None
+        self._pending_replays: list[tuple[float, AutoReplay, float]] = []  # (due, rule, event wall time)
         self._revert: tuple[float, str, str | None] | None = None  # (at, program, pip)
         self._tiles: Any = None
         self._tiles_checked = False
@@ -217,6 +246,12 @@ class OverlayServer(Plugin):
     def _on_event(self, ev: dict[str, Any]) -> None:
         if not self.director["auto"]:
             return
+        if self.replay is not None:
+            t_ev = float(ev.get("t_wall") or time.time())
+            for rp in self.opts.auto_replays:
+                if rp.event == ev.get("event") and (not rp.vehicle or rp.vehicle == ev.get("vehicle")):
+                    if not any(p[1] is rp and abs(p[2] - t_ev) < 3 for p in self._pending_replays):
+                        self._pending_replays.append((t_ev + rp.delay_s, rp, t_ev))
         for r in self.opts.director_rules:
             if r.event != ev.get("event") or (r.vehicle and r.vehicle != ev.get("vehicle")):
                 continue
@@ -234,6 +269,20 @@ class OverlayServer(Plugin):
             break
 
     def _tick_director(self) -> None:
+        now = time.time()
+        rp = self.director.get("replay")
+        if rp and now >= rp["until"]:
+            self.director["replay"] = None
+        due = [p for p in self._pending_replays if p[0] <= now]
+        if due:
+            self._pending_replays = [p for p in self._pending_replays if p[0] > now]
+            for _, rule, t_ev in due[-1:]:
+                label = rule.label or rule.event.replace("_", " ").upper()
+                try:
+                    self.start_replay(rule.camera, t_ev - rule.before_s, t_ev + rule.after_s,
+                                      rule.speed, label)
+                except ValueError as e:
+                    self.log.info("auto replay skipped: %s", e)
         with self._lock:
             rv = self._revert
             if rv and time.time() >= rv[0] and self.director["auto"]:
@@ -284,6 +333,14 @@ class OverlayServer(Plugin):
                                 "t": time.time(), "until": time.time() + secs if secs > 0 else None}
             elif c == "clear_message":
                 d["message"] = None
+            elif c == "replay":  # camera?, seconds (the last N, default 8) or start/end, speed, label
+                end = float(cmd["end"]) if cmd.get("end") is not None else time.time()
+                start = (float(cmd["start"]) if cmd.get("start") is not None
+                         else end - float(cmd.get("seconds") or 8.0))
+                self.start_replay(cmd.get("camera"), start, end, float(cmd.get("speed", 0.5)),
+                                  str(cmd.get("label", "")))
+            elif c == "stop_replay":
+                self.director["replay"] = None
             elif c == "auto":
                 d["auto"] = bool(cmd.get("on", True))
                 self._revert = None
@@ -296,6 +353,43 @@ class OverlayServer(Plugin):
     def on_start(self) -> None:
         self.subscribe(*self.opts.patterns, "event.*", handler=self._on_msgs, maxsize=20_000)
         self.accept_commands()
+        if self.replay is not None:
+            self.spawn(self._replay_loop, name=f"{self.name}-replay")
+
+    def _video_plugins(self) -> dict[str, Any]:
+        app = self.ctx.app
+        return {p.name: p for p in (app.plugins.values() if app else []) if p.type_name == "video"}
+
+    def _replay_loop(self) -> None:
+        assert self.replay is not None
+        period = 0.5 / self.replay.fps
+        while not self.sleep(period):
+            try:
+                self.replay.capture(self._video_plugins())
+            except Exception as e:  # noqa: BLE001 - never let replay take the overlay down
+                self.log.warning("replay buffer: %s", e)
+                self.sleep(1.0)
+
+    def start_replay(self, camera: str | None = None, start: float | None = None, end: float | None = None,
+                     speed: float = 0.5, label: str = "") -> dict[str, Any] | None:
+        """Freeze a clip and put it on air. Times are wall clock; default: the last 8 s."""
+        if self.replay is None:
+            raise ValueError("replay is off (replay_s: 0)")
+        cam = self.resolve_camera(camera) if camera else self.director_state()["program"]
+        if not cam:
+            raise ValueError(f"no camera {camera!r}")
+        end = time.time() if end is None else end
+        start = end - 8.0 if start is None else start
+        clip = self.replay.clip(cam, start, end, speed, label)
+        if clip is None:
+            self.log.info("no frames of %s to replay", cam)
+            return None
+        now = time.time()
+        self.director["replay"] = {"id": clip.id, "camera": cam, "label": label, "speed": clip.speed,
+                                   "start": now, "until": now + clip.duration_s + 0.4,
+                                   "duration_s": round(clip.duration_s, 2)}
+        self.count("replays")
+        return self.director["replay"]
 
     def _on_msgs(self, msgs: list[Message]) -> None:
         with self._lock:
@@ -410,6 +504,7 @@ class OverlayServer(Plugin):
             web.get("/video/{name}.jpg", self._jpeg),
             web.get("/tiles/{z}/{x}/{y}", self._tile),
             web.get("/brand/logo", self._logo),
+            web.get("/replay/{id}.mjpg", self._replay_mjpeg),
         ])
         runner = web.AppRunner(app)
         await runner.setup()
@@ -531,6 +626,29 @@ class OverlayServer(Plugin):
             raise web.HTTPServiceUnavailable(text="no frame yet")
         data = await asyncio.get_running_loop().run_in_executor(None, self._encode, p.latest)
         return web.Response(body=data, content_type="image/jpeg")
+
+    async def _replay_mjpeg(self, request: web.Request) -> web.StreamResponse:
+        """A frozen clip, paced at its replay speed; the stream ends on the last frame."""
+        try:
+            clip = self.replay.clips[int(request.match_info["id"])] if self.replay else None
+        except (KeyError, ValueError):
+            clip = None
+        if clip is None:
+            raise web.HTTPNotFound()
+        resp = web.StreamResponse(headers={
+            "Content-Type": "multipart/x-mixed-replace; boundary=frame", "Cache-Control": "no-cache"})
+        await resp.prepare(request)
+        t_first, t_start = clip.frames[0][0], time.monotonic()
+        try:
+            for t, jpg in clip.frames:
+                wait = (t - t_first) / clip.speed - (time.monotonic() - t_start)
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                await resp.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                 + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
+        except (ConnectionResetError, RuntimeError):
+            pass
+        return resp
 
     async def _mjpeg(self, request: web.Request) -> web.StreamResponse:
         p = self._video_plugin(request.match_info["name"])
