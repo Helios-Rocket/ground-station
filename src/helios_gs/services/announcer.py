@@ -151,6 +151,10 @@ class AnnouncerOptions(BaseModel):
     vehicles: list[str] = ["sustainer", "booster"]
     milestones: bool = True
     holds: bool = True
+    #: In flight, say "<stage> signal lost" when its telemetry goes stale, and "signal back".
+    link_alerts: bool = True
+    #: How long the altitude must stay stale before "signal lost" is said.
+    link_lost_s: float = 2.0
     max_late_s: float = 0.8
     max_age_s: float = 12.0
     muted: bool = False
@@ -170,12 +174,16 @@ class Announcer(Plugin):
         self._mode: str | None = None
         self._last_t: float | None = None
         self._said_events: set[tuple[str, str]] = set()
+        self._flying: set[str] = set()
+        self._stale_since: dict[str, float] = {}
+        self._lost: set[str] = set()
         self._proc: subprocess.Popen[bytes] | None = None
         probe = engine_command(self.opts.engine, "x", custom=self.opts.command)
         self.voiced = bool(probe) and shutil.which(probe[0]) is not None
         if self.opts.engine not in ("none", "auto") and not self.voiced:
             self.log.warning("speech engine %r not found: captions only", self.opts.engine)
-        self.subscribe("event.flight", "event.milestone", "mission.*", handler=self._on_msgs, maxsize=5000)
+        self.subscribe("event.flight", "event.milestone", "mission.*", "vehicle.*", handler=self._on_msgs,
+                       maxsize=20_000)
         self.accept_commands()
         self.set_state(State.OK, "voice + captions" if self.voiced else "captions only")
 
@@ -212,9 +220,34 @@ class Announcer(Plugin):
                     self.announce(f"{v} {_lower_first(d['label'])}." if v else f"{d['label']}.", "milestone")
             elif m.topic.startswith("mission."):
                 self._on_mission(d)
+            elif m.topic.startswith("vehicle."):
+                self._on_vehicle(m.topic.partition(".")[2], d)
+
+    def _on_vehicle(self, v: str, d: dict[str, Any], now: float | None = None) -> None:
+        """Link alerts: a flying stage whose altitude went stale has lost its signal."""
+        if not self.opts.link_alerts or v not in self._flying or v not in self.opts.vehicles:
+            return
+        now = time.time() if now is None else now
+        stale = "alt_agl" in (d.get("stale") or ()) or d.get("alt_agl") is None
+        if stale:
+            since = self._stale_since.setdefault(v, now)
+            if v not in self._lost and now - since >= self.opts.link_lost_s:
+                self._lost.add(v)
+                self.announce(f"{v.title()} signal lost.", "link")
+        else:
+            self._stale_since.pop(v, None)
+            if v in self._lost:
+                self._lost.discard(v)
+                self.announce(f"{v.title()} signal back.", "link")
 
     def _on_event(self, ev: dict[str, Any]) -> None:
         name, v = str(ev.get("event", "")), str(ev.get("vehicle", ""))
+        if name == "liftoff":
+            self._flying.add(v)
+        elif name == "landing":
+            self._flying.discard(v)
+            self._lost.discard(v)
+            self._stale_since.pop(v, None)
         if not self.opts.events or name not in self.opts.event_lines:
             return
         once = name in ("liftoff", "separation", "ignition", "burnout2")
@@ -237,6 +270,9 @@ class Announcer(Plugin):
                 self.announce("Count resumed.", "hold")
             if mode == "idle" and not d.get("events"):
                 self._said_events.clear()
+                self._flying.clear()
+                self._lost.clear()
+                self._stale_since.clear()
             self._mode = mode
         if mode == "countdown" and self.opts.countdown and isinstance(t, (int, float)):
             t_eff = t + self.opts.lead_s

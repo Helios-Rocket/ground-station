@@ -288,6 +288,10 @@ above the lower third (element `captions`).
   # event_lines: {apogee: "{Vehicle} apogee at {alt}!"}   # override any line
 ```
 
+In flight it also calls out link problems: "Sustainer signal lost" when a stage's altitude has
+been stale for `link_lost_s` (2 s), and "Sustainer signal back" when it returns (`link_alerts:
+false` turns this off).
+
 `engine: none` gives captions without a voice (the simulator config uses this). Late lines are
 dropped rather than queued, so the voice never falls behind the flight. Route the computer's
 audio to the PA, or into OBS as an audio source, so the stream hears it too. Commands

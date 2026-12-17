@@ -113,3 +113,30 @@ def test_voice_runs_the_engine_in_order(make_station, tmp_path):
     assert wait_for(lambda: ann.spoken[-1] == "four", timeout=3)
     time.sleep(0.4)
     assert out.read_text().split() == ["one", "two", "three"]  # muted: captions only
+
+
+def test_link_alerts_in_flight_only(make_station):
+    gs, ann, _ = station(make_station, link_lost_s=0.0)
+    stale = {"phase": "coast", "alt_agl": 900.0, "stale": ["alt_agl"]}
+    gs.bus.publish("vehicle.sustainer", stale, source="flight")  # not flying yet: nothing
+    gs.bus.publish("event.flight", {"event": "liftoff", "vehicle": "sustainer"}, source="flight")
+    gs.bus.publish("vehicle.sustainer", {"phase": "boost", "alt_agl": 100.0, "stale": []}, source="flight")
+    gs.bus.publish("vehicle.sustainer", stale, source="flight")
+    gs.bus.publish("vehicle.sustainer", stale, source="flight")  # said once
+    gs.bus.publish("vehicle.sustainer", {"phase": "coast", "alt_agl": 1500.0, "stale": []}, source="flight")
+    assert wait_for(lambda: ann.spoken[-1:] == ["Sustainer signal back."], timeout=3)
+    assert ann.spoken == ["Liftoff! Liftoff of Helios.", "Sustainer signal lost.", "Sustainer signal back."]
+    gs.bus.publish("event.flight", {"event": "landing", "vehicle": "sustainer"}, source="flight")
+    gs.bus.publish("vehicle.sustainer", stale, source="flight")  # landed: radios off is normal
+    time.sleep(0.3)
+    assert ann.spoken[-1] == "Sustainer has landed."
+
+
+def test_link_alert_waits_for_the_grace_period(make_station):
+    gs, ann, _ = station(make_station)
+    ann._flying.add("booster")
+    ann._on_vehicle("booster", {"alt_agl": 1.0, "stale": ["alt_agl"]}, now=100.0)
+    ann._on_vehicle("booster", {"alt_agl": 1.0, "stale": ["alt_agl"]}, now=101.5)
+    assert ann.spoken == []
+    ann._on_vehicle("booster", {"alt_agl": 1.0, "stale": ["alt_agl"]}, now=102.1)
+    assert ann.spoken == ["Booster signal lost."]
