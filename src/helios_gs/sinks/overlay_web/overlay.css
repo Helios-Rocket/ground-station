@@ -23,21 +23,25 @@ body.solid { background: #000; }
 .num { font-variant-numeric: tabular-nums; }
 
 /* ------------------------------------------------------------- cameras */
-#cams img {
+#cams > * {
   position: absolute; object-fit: cover; opacity: 0; transition: opacity .45s ease, left .5s ease,
     top .5s ease, width .5s ease, height .5s ease, border-radius .5s ease;
   background: #000;
 }
-#cams img.program { left: 0; top: 0; width: 1920px; height: 1080px; opacity: 1; z-index: 1; }
-#cams img.pip {
+#cams > .program { left: 0; top: 0; width: 1920px; height: 1080px; opacity: 1; z-index: 1; }
+#cams > .pip {
   opacity: 1; z-index: 3; width: 448px; height: 252px; right: auto; left: 1432px; top: 40px;
   border-radius: 14px; box-shadow: 0 10px 40px rgba(0, 0, 0, .55), 0 0 0 2px rgba(255, 255, 255, .25);
 }
-.layout-full #cams img.pip { opacity: 0; }
-.layout-split #cams img.program { left: 0; width: 958px; }
-.layout-split #cams img.pip {
+.layout-full #cams > .pip { opacity: 0; }
+.layout-split #cams > .program { left: 0; width: 958px; }
+.layout-split #cams > .pip {
   left: 962px; top: 0; width: 958px; height: 1080px; border-radius: 0; box-shadow: none; z-index: 1;
 }
+/* Scenes (graphics cameras): 1920x1080 internally, scaled like a camera image. */
+#cams > .scene { background: linear-gradient(180deg, #2a4f78 0%, #6d93b8 55%, #9fb7cc 100%); overflow: hidden; }
+#cams > .scene-3d canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
 #pip-label {
   position: absolute; z-index: 4; left: 1446px; top: 54px; font: 700 13px var(--sans);
   letter-spacing: 2px; padding: 4px 9px; border-radius: 6px; background: rgba(0, 0, 0, .55); display: none;

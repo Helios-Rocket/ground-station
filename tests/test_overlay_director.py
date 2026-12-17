@@ -40,7 +40,8 @@ def test_director_defaults_and_state(overlay):
     d = get_json(base + "/api/director")
     assert d["program"] == "sus_cam" and d["pip"] == "boo_cam"  # first camera, then the other
     assert d["theme"] == "orbit" and d["layout"] == "pip" and d["auto"] is True
-    assert {c["name"] for c in d["cameras"]} == {"sus_cam", "boo_cam"}
+    assert {c["name"] for c in d["cameras"]} == {"sus_cam", "boo_cam", "scene:map", "scene:3d"}
+    assert {c["mount"] for c in d["cameras"] if c["name"].startswith("scene:")} == {"scene"}
     assert all(d["show"].values())
     st = get_json(base + "/api/state")
     assert st["director"]["program"] == "sus_cam"
@@ -185,3 +186,34 @@ def test_state_json_is_cheap_and_shared(overlay, tmp_path, qapp):
     a = ov.state_json(max_age_s=10)
     assert ov.state_json(max_age_s=10) is a  # reused while fresh
     assert json.loads(a)["site"]["map"]["maxzoom"] == 12
+
+
+def test_scenes_are_optional_cameras(overlay):
+    gs, ov, base = overlay(scenes=[])
+    assert [c["name"] for c in ov.cameras()] == ["sus_cam", "boo_cam"]
+    gs2, ov2, _ = overlay(scenes=["3d", "bogus"])
+    assert [c["name"] for c in ov2.cameras()][-1] == "scene:3d" and len(ov2.cameras()) == 3
+    gs2.send_command("overlay", "set_program", camera="scene:3d")
+    assert wait_for(lambda: ov2.director_state()["program"] == "scene:3d")
+
+
+def test_sustainer_apogee_shows_the_3d_scene_then_returns(overlay):
+    gs, ov, base = overlay()
+    rules = ov.opts.director_rules
+    rule = next(r for r in rules if r.event == "apogee" and r.vehicle == "sustainer")
+    assert rule.program.startswith("scene:3d") and rule.hold_s
+    flight_event(gs, "apogee", "sustainer")
+    assert wait_for(lambda: ov.director_state()["program"] == "scene:3d")
+    assert ov.director_state()["pip"] == "sus_cam"
+
+
+def test_tracks_api_keeps_the_flight_path(overlay):
+    gs, ov, base = overlay()
+    for i in range(5):
+        gs.bus.publish("vehicle.sustainer", {"phase": "boost", "lat": 35.0 + i * 0.001, "lon": -117.0,
+                                             "alt_agl": 100.0 * i}, source="flight")
+    gs.bus.publish("vehicle.sustainer", {"phase": "pad", "lat": 35.5, "lon": -117.0}, source="flight")
+    assert wait_for(lambda: len(get_json(base + "/api/tracks").get("sustainer", [])) == 5)
+    assert get_json(base + "/api/tracks")["sustainer"][-1] == [-117.0, 35.004, 400.0]
+    gs.bus.publish("mission.flight", {"mode": "idle", "events": []}, source="flight")
+    assert wait_for(lambda: get_json(base + "/api/tracks") == {})

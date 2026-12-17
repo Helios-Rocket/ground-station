@@ -74,6 +74,8 @@ class DirectorRule(BaseModel):
     then: str | None = None
 
 
+SCENE_LABELS = {"map": "FLIGHT MAP", "3d": "3D TRAJECTORY"}
+
 DEFAULT_RULES = [
     # Liftoff on the ground tracking camera if there is one (else the booster's view down).
     DirectorRule(event="liftoff", program="@ground|@booster", pip="@booster|@sustainer"),
@@ -82,7 +84,9 @@ DEFAULT_RULES = [
                  hold_s=6, then="@sustainer"),
     DirectorRule(event="main", vehicle="booster", program="@booster", pip="@sustainer",
                  hold_s=10, then="@sustainer"),
-    DirectorRule(event="apogee", vehicle="sustainer", program="@sustainer", pip="@booster"),
+    # Sustainer apogee: show the whole flight path in 3D for a moment, then back aboard.
+    DirectorRule(event="apogee", vehicle="sustainer", program="scene:3d|@sustainer",
+                 pip="@sustainer|@booster", hold_s=12, then="@sustainer"),
     DirectorRule(event="main", vehicle="sustainer", program="@sustainer", pip="@booster"),
 ]
 
@@ -139,6 +143,8 @@ class OverlayOptions(BaseModel):
     replay_width: int = 960
     #: Automatic replays after flight events (needs the auto-director on). [] = none.
     auto_replays: list[AutoReplay] = DEFAULT_REPLAYS
+    #: Graphics scenes the director can cut to like cameras ("scene:map", "scene:3d").
+    scenes: list[str] = ["map", "3d"]
 
 
 @register_plugin("overlay")
@@ -186,6 +192,10 @@ class OverlayServer(Plugin):
                 mount = getattr(getattr(p, "opts", None), "mount", "onboard")
                 out.append({"name": p.name, "vehicle": p.vehicle, "label": label, "mount": mount,
                             "age_s": None if age is None else round(age, 2)})
+        for sc in self.opts.scenes:
+            if sc in SCENE_LABELS:
+                out.append({"name": f"scene:{sc}", "vehicle": None, "label": SCENE_LABELS[sc],
+                            "mount": "scene", "age_s": 0.0})
         return out
 
     def resolve_camera(self, ref: str | None, exclude: str | None = None) -> str | None:
@@ -402,9 +412,30 @@ class OverlayServer(Plugin):
                         self._on_event(m.data)
                     continue
                 self.latest.setdefault(cat, {})[name] = m.data
+                if cat == "vehicle" and isinstance(m.data, dict):
+                    self._track(name, m.data)
                 if cat == "mission" and m.data.get("mode") == "idle" and not m.data.get("events"):
                     self._revert = None
                     self.milestones = []
+                    self.tracks = {}
+
+    def _track(self, v: str, st: dict[str, Any]) -> None:
+        """Flight path per stage ([lon, lat, alt_agl], thinned) for pages that join late."""
+        lat, lon, alt = st.get("lat"), st.get("lon"), st.get("alt_agl")
+        if lat is None or lon is None or st.get("phase") in (None, "pad"):
+            return
+        tracks = getattr(self, "tracks", None)
+        if tracks is None:
+            tracks = self.tracks = {}
+        tr = tracks.setdefault(v, [])
+        alt = float(alt or 0.0)
+        if tr:
+            plon, plat, palt = tr[-1]
+            if abs(plon - lon) + abs(plat - lat) < 2e-5 and abs(palt - alt) < 15:
+                return
+        tr.append([round(lon, 7), round(lat, 7), round(alt, 1)])
+        if len(tr) > 6000:
+            del tr[::2]  # keep the whole flight, at half the density
 
     def site(self) -> dict[str, Any]:
         app = self.ctx.app
@@ -505,6 +536,7 @@ class OverlayServer(Plugin):
             web.get("/tiles/{z}/{x}/{y}", self._tile),
             web.get("/brand/logo", self._logo),
             web.get("/replay/{id}.mjpg", self._replay_mjpeg),
+            web.get("/api/tracks", self._api_tracks),
         ])
         runner = web.AppRunner(app)
         await runner.setup()
@@ -557,6 +589,11 @@ class OverlayServer(Plugin):
                  ".png": "image/png", ".woff2": "font/woff2", ".html": "text/html"}
         return web.Response(body=f.read_bytes(), content_type=types.get(f.suffix, "application/octet-stream"),
                             headers={"Cache-Control": "no-cache"})
+
+    async def _api_tracks(self, request: web.Request) -> web.Response:
+        with self._lock:
+            data = {k: list(v) for k, v in getattr(self, "tracks", {}).items()}
+        return web.Response(text=json.dumps(data), content_type="application/json")
 
     async def _api_director(self, request: web.Request) -> web.Response:
         return web.Response(text=json.dumps(self.director_state(), default=_json_default),

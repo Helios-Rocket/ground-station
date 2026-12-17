@@ -182,3 +182,24 @@ def test_replay_layer_on_and_off(page):
     gs.send_command("overlay", "stop_replay")
     until("!document.getElementById('replay').classList.contains('on')")
     assert not errors, errors
+
+
+@pytest.mark.parametrize("scene", ["scene:map", "scene:3d"])
+def test_scenes_go_on_air_like_cameras(page, scene):
+    gs, view, js, until, errors = page
+    gs.send_command("overlay", "set_program", camera=scene)
+    until(f"!!HELIOS.scenes['{scene}'] && HELIOS.scenes['{scene}'].el.classList.contains('program')")
+    _ = js("1")
+    import time as _t
+
+    _t.sleep(0.6)  # a few frames
+    # Something was drawn on the scene's 2D canvas (labels, pad, paths...).
+    drawn = js(f"""(() => {{ const el = HELIOS.scenes['{scene}'].el;
+        const c = el.tagName === 'CANVAS' ? el : el.querySelectorAll('canvas')[1];
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let n = 0; for (let i = 3; i < d.length; i += 4 * 97) if (d[i] > 0) n++; return n; }})()""")
+    assert drawn > 50, drawn
+    gs.send_command("overlay", "set_pip", camera=scene)  # a scene can also be the PiP
+    gs.send_command("overlay", "set_program", camera="sus_cam")
+    until(f"HELIOS.scenes['{scene}'].el.classList.contains('pip')")
+    assert not errors, errors

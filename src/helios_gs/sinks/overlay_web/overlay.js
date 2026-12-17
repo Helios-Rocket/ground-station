@@ -89,8 +89,19 @@
   let D = { theme: Q.get("theme") || "orbit", layout: Q.get("layout") || "pip", show: {} };
   const camImgs = {};
   const camOk = {};
+  const scenes = {};  // name -> scene object (overlay_scenes.js)
   function camera(name) {
     if (!name) return null;
+    if (!camImgs[name] && name.startsWith("scene:") && window.HELIOS_SCENES) {
+      const sc = HELIOS_SCENES.create(name, sceneApi);
+      if (!sc) return null;
+      scenes[name] = sc;
+      sc.el.dataset.name = name;
+      $("cams").appendChild(sc.el);
+      camImgs[name] = sc.el;
+      camOk[name] = true;
+      return sc.el;
+    }
     if (!camImgs[name]) {
       const img = new Image();
       img.alt = name;
@@ -689,6 +700,25 @@
     }
   }
 
+  // -------------------------------------------------------------- scenes
+  const sceneApi = { state: () => S, veh: (v) => veh(v), get tracks() { return tracks; }, COLORS, TITLES, STAGES,
+                     U, lonlatToWorld: (lon, lat, z) => lonlatToWorld(lon, lat, z), get tiles() { return tiles; } };
+  let sceneLast = 0;
+  function drawScenes(now, dt) {
+    if (now - sceneLast < 33) return; // 30 fps is plenty for graphics
+    const sdt = Math.min(0.5, (now - sceneLast) / 1000);
+    sceneLast = now;
+    for (const [name, sc] of Object.entries(scenes)) {
+      const on = name === D.program || (name === D.pip && D.layout !== "full");
+      if (!on) continue; // only draw what is on air
+      try { sc.draw(now, sdt); } catch (e) { console.warn("scene", name, e); }
+    }
+  }
+  // Pages that open mid-flight get the path so far from the server.
+  fetch("/api/tracks").then((r) => r.json()).then((d) => {
+    for (const v of STAGES) if (d[v] && d[v].length > tracks[v].length) tracks[v] = d[v].slice();
+  }).catch(() => {});
+
   // -------------------------------------------------------------- replay
   let replayId = null, replayInfo = null;
   function sting() {
@@ -748,6 +778,7 @@
       drawCountdown(m);
       drawCallout(now);
       drawReplay();
+      drawScenes(now, dt);
       $("conn").classList.toggle("on", now - recvAt > 3000);
     }
     requestAnimationFrame(frame);
@@ -772,7 +803,8 @@
       }
       if (st.lat != null) {
         const tr = tracks[v], last = tr[tr.length - 1];
-        if (!last || Math.abs(last[0] - st.lon) + Math.abs(last[1] - st.lat) > 2e-5) tr.push([st.lon, st.lat]);
+        if (!last || Math.abs(last[0] - st.lon) + Math.abs(last[1] - st.lat) > 2e-5
+            || Math.abs((last[2] || 0) - (st.alt_agl || 0)) > 15) tr.push([st.lon, st.lat, st.alt_agl || 0]);
         if (tr.length > 5000) tr.shift();
       }
     }
@@ -788,5 +820,5 @@
     ws.onclose = () => setTimeout(connect, 1000);
   }
   connect();
-  window.HELIOS = { get state() { return S; }, get director() { return D; }, fmtClock, U, renderTimeline };
+  window.HELIOS = { get state() { return S; }, get director() { return D; }, fmtClock, U, renderTimeline, scenes };
 })();
