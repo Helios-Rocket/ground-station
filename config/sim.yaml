@@ -147,6 +147,9 @@ plugins:
   # "Higher than Mt. Everest": famous altitudes/speeds for the livestream callouts,
   # the altitude ladder and the announcer. Remove to turn them off.
   - {name: milestones, type: milestones, vehicle: ground}
+  # Voice + stream captions for the countdown, events and milestones. engine:
+  # none = captions only; auto = the OS voice (say / spd-say / PowerShell).
+  - {name: announcer, type: announcer, engine: none, vehicle: ground}
   - {name: overlay, type: overlay, port: 8765, vehicle: ground}
   - name: obs
     vehicle: ground

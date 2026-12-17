@@ -747,6 +747,19 @@
       }
     }, 300);
   }
+  // Announcer captions (event.announce), shown for a few seconds each.
+  let captionAt = null;
+  function drawCaption() {
+    const c = S.caption, el = $("caption");
+    const age = c ? Date.now() / 1000 + serverSkew - c.t_wall : 1e9;
+    const on = age < (c && c.kind === "countdown" ? 1.6 : 5.5);
+    if (on && c.t_wall !== captionAt) {
+      captionAt = c.t_wall;
+      setTxt($("caption-text"), c.text);
+      el.classList.toggle("countdown", c.kind === "countdown");
+    }
+    el.classList.toggle("on", on);
+  }
   function drawReplay() {
     if (!replayInfo) return;
     const now = Date.now() / 1000 + serverSkew;
@@ -778,6 +791,7 @@
       drawCountdown(m);
       drawCallout(now);
       drawReplay();
+      drawCaption();
       drawScenes(now, dt);
       $("conn").classList.toggle("on", now - recvAt > 3000);
     }

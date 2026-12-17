@@ -41,7 +41,8 @@ from .panels import VEHICLE_COLORS, Panel
 ELEMENT_LABELS = {"clock": "Clock", "timeline": "Timeline", "stages": "Stage data", "map": "Mini-map",
                   "attitude": "Attitude", "callouts": "Event callouts", "countdown": "Final countdown",
                   "brand": "Branding", "live": "LIVE badge", "lower_third": "Lower third",
-                  "ladder": "Altitude ladder", "explainers": "Explainers"}
+                  "ladder": "Altitude ladder", "explainers": "Explainers",
+                  "captions": "Announcer captions"}
 
 
 def webengine_available() -> bool:
@@ -174,10 +175,31 @@ class StreamPanel(Panel):
             rl.addWidget(w)
         rl.addStretch()
         dl.addLayout(rl, 6, 0, 1, 2)
+        # announcer (only with an announcer plugin): say a line, mute the voice
+        anns = api.plugin_names("announcer")
+        self.announcer = anns[0] if anns else None
+        self.say_text = QLineEdit()
+        self.say_text.setPlaceholderText("Announcer: type a line to speak + caption")
+        self.say_text.returnPressed.connect(self._say)
+        say = QPushButton("Say")
+        say.clicked.connect(self._say)
+        self.mute = QCheckBox("Mute voice")
+        self.mute.setToolTip("Captions keep showing on the stream")
+        self.mute.toggled.connect(lambda on: self._send_to(self.announcer, "mute" if on else "unmute"))
+        al = QHBoxLayout()
+        al.addWidget(self._caption("VOICE"))
+        al.addWidget(self.say_text, 1)
+        for w in (say, self.mute):
+            al.addWidget(w)
+        self.announce_row = QWidget()
+        self.announce_row.setLayout(al)
+        al.setContentsMargins(0, 0, 0, 0)
+        self.announce_row.setVisible(self.announcer is not None)
+        dl.addWidget(self.announce_row, 7, 0, 1, 2)
         self.last_cut = QLabel("")
         self.last_cut.setStyleSheet("color: gray")
         self.last_cut.setWordWrap(True)
-        dl.addWidget(self.last_cut, 7, 0, 1, 2)
+        dl.addWidget(self.last_cut, 8, 0, 1, 2)
         dl.setColumnStretch(1, 1)
         self.director_box.setEnabled(self.overlay is not None)
         lay.addWidget(self.director_box)
@@ -277,6 +299,20 @@ class StreamPanel(Panel):
             self.msg.setText(f"sent {cmd}")
         except Exception as e:  # noqa: BLE001
             self.msg.setText(f"error: {e}")
+
+    def _send_to(self, plugin: str | None, cmd: str, **kw: Any) -> None:
+        if not plugin:
+            return
+        try:
+            self.api.send(plugin, cmd, **kw)
+        except Exception as e:  # noqa: BLE001
+            self.msg.setText(f"error: {e}")
+
+    def _say(self) -> None:
+        text = self.say_text.text().strip()
+        if text:
+            self._send_to(self.announcer, "say", text=text)
+            self.say_text.clear()
 
     def _show_message(self) -> None:
         text = self.msg_text.text().strip()

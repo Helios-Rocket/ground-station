@@ -57,7 +57,7 @@ WEB_DIR = Path(__file__).with_name("overlay_web")
 THEMES = ("orbit", "hud", "minimal")
 LAYOUTS = ("full", "pip", "split")
 ELEMENTS = ("clock", "timeline", "stages", "map", "attitude", "callouts", "countdown", "brand",
-            "live", "lower_third", "ladder", "explainers")
+            "live", "lower_third", "ladder", "explainers", "captions")
 
 
 class DirectorRule(BaseModel):
@@ -408,6 +408,8 @@ class OverlayServer(Plugin):
                 if cat == "event":
                     if name == "milestone":
                         self.milestones = (getattr(self, "milestones", []) + [m.data])[-30:]
+                    elif name == "announce":
+                        self.caption = m.data
                     else:
                         self._on_event(m.data)
                     continue
@@ -476,6 +478,7 @@ class OverlayServer(Plugin):
         snap["director"] = self.director_state()
         snap["site"] = self.site()
         snap["milestones"] = list(getattr(self, "milestones", []))
+        snap["caption"] = getattr(self, "caption", None)
         out = json.dumps(snap, default=_json_default)
         self._state_cache = (now, out)
         return out
