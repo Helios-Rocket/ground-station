@@ -40,7 +40,8 @@ from .panels import VEHICLE_COLORS, Panel
 
 ELEMENT_LABELS = {"clock": "Clock", "timeline": "Timeline", "stages": "Stage data", "map": "Mini-map",
                   "attitude": "Attitude", "callouts": "Event callouts", "countdown": "Final countdown",
-                  "brand": "Branding", "live": "LIVE badge", "lower_third": "Lower third"}
+                  "brand": "Branding", "live": "LIVE badge", "lower_third": "Lower third",
+                  "ladder": "Altitude ladder", "explainers": "Explainers"}
 
 
 def webengine_available() -> bool:

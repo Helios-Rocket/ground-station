@@ -173,6 +173,7 @@ plugins:
       - {event: landing, t: 553.8, vehicle: sustainer}
 
   # =================================================================== LIVESTREAM
+  - {name: milestones, type: milestones, vehicle: ground}   # "Higher than Everest" callouts
   - {name: overlay, type: overlay, host: 127.0.0.1, port: 8765, vehicle: ground}
   - name: obs
     vehicle: ground

@@ -123,7 +123,22 @@ body.solid { background: #000; }
 #callout.on { opacity: 1; transform: translate(-50%, 0); }
 .co-kicker { font: 700 15px var(--sans); letter-spacing: 6px; color: var(--accent, #fff); }
 .co-title { font: 800 48px var(--sans); letter-spacing: 6px; margin-top: 4px; }
+.co-title.long { font-size: 36px; letter-spacing: 4px; }
 .co-sub { font: 500 20px var(--mono); color: var(--dim); margin-top: 6px; }
+.co-note { font: 500 19px var(--sans); color: rgba(255, 255, 255, .82); margin: 10px auto 0; max-width: 720px; line-height: 1.35; }
+.co-note:empty { display: none; }
+
+/* Altitude ladder (orbit): famous altitudes, both stages climbing past them. */
+.ladder { position: absolute; right: 130px; top: 330px; width: 300px; height: 440px; overflow: visible; text-shadow: none; }
+.ladder .rail { stroke: rgba(255, 255, 255, .35); stroke-width: 2; }
+.ladder .fill { stroke-width: 4; stroke-linecap: round; }
+.ladder .tick { stroke: rgba(255, 255, 255, .5); stroke-width: 2; }
+.ladder .tick.passed { stroke: #fff; }
+.ladder text { font: 600 13px var(--sans); letter-spacing: 1px; fill: rgba(255, 255, 255, .6); text-anchor: end;
+  paint-order: stroke; stroke: rgba(0, 0, 0, .8); stroke-width: 3.5px; stroke-linejoin: round; }
+.ladder text.passed { fill: #fff; font-weight: 700; }
+.ladder text.val { font: 700 13px var(--mono); text-anchor: start; }
+.ladder .peak { stroke: #fff; stroke-width: 2; stroke-dasharray: 3 3; }
 
 /* Lower third */
 #lower3 {

@@ -144,6 +144,9 @@ plugins:
       - {event: landing, t: 553.8, vehicle: sustainer}
 
   # =================================================================== LIVESTREAM
+  # "Higher than Mt. Everest": famous altitudes/speeds for the livestream callouts,
+  # the altitude ladder and the announcer. Remove to turn them off.
+  - {name: milestones, type: milestones, vehicle: ground}
   - {name: overlay, type: overlay, port: 8765, vehicle: ground}
   - name: obs
     vehicle: ground

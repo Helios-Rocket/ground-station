@@ -120,7 +120,7 @@
     if (!LOCK && D.units) UNITS = D.units;
     else if (!Q.get("units") && S && S.site && S.site.units) UNITS = S.site.units;
     for (const el of ["clock", "timeline", "stages", "map", "attitude", "callouts", "countdown", "brand", "live",
-                      "lower_third"]) {
+                      "lower_third", "ladder", "explainers"]) {
       const on = !D.show || D.show[el] !== false;
       document.querySelectorAll(".el-" + el).forEach((n) => n.classList.toggle("hide-el", !on));
     }
@@ -366,6 +366,57 @@
     }
   }
 
+  // Altitude ladder: a vertical scale of famous altitudes (from the milestones service),
+  // with each stage's marker climbing past them and a dashed line at its peak.
+  const LAD = $("ladder");
+  const LAD_H = 400, LAD_X = 240, LAD_TOP = 20;
+  const ladderPeak = { sustainer: 0, booster: 0 };
+  let ladLast = 0;
+  function drawLadder(now) {
+    if (now - ladLast < 100) return;
+    ladLast = now;
+    const all = ((S.site && S.site.milestones) || []).filter((ms) => ms.kind === "alt");
+    LAD.textContent = "";
+    if (!all.length) return;
+    const gm = (S.site && S.site.gauge_max && S.site.gauge_max.sustainer) || {};
+    let top = Math.max(gm.alt || 0, ...STAGES.map((v) => ladderPeak[v] * 1.15), 1000);
+    const shown = all.filter((ms) => ms.value <= top * 1.02);
+    if (shown.length) top = Math.max(top, shown[shown.length - 1].value * 1.05);
+    // sqrt scale: low milestones (buildings, Whitney) don't all pile up at the bottom
+    const Y = (h) => LAD_TOP + LAD_H * (1 - Math.sqrt(Math.max(0, h) / top));
+    svg("line", { class: "rail", x1: LAD_X, y1: Y(0), x2: LAD_X, y2: Y(top) }, LAD);
+    const passed = new Set((S.milestones || []).map((p) => p.value));
+    let lastY = 1e9;
+    for (const ms of shown.slice().sort((a, b) => a.value - b.value)) {
+      const y = Y(ms.value), ok = passed.has(ms.value);
+      svg("line", { class: "tick" + (ok ? " passed" : ""), x1: LAD_X - 8, y1: y, x2: LAD_X + 8, y2: y }, LAD);
+      if (lastY - y < 17) continue; // too close to the label below: tick only
+      lastY = y;
+      const t = svg("text", { x: LAD_X - 14, y: y + 4, class: ok ? "passed" : "" }, LAD);
+      t.textContent = (ms.short || ms.label).toUpperCase();
+    }
+    for (const v of STAGES) {
+      const st = veh(v);
+      const alt = st && st.alt_agl != null ? Math.max(0, st.alt_agl) : null;
+      if (alt == null) continue;
+      ladderPeak[v] = Math.max(ladderPeak[v], alt);
+      const y = Y(alt), dx = v === "sustainer" ? 0 : 18;
+      if (v === "sustainer" && alt > 1) {
+        svg("line", { class: "fill", x1: LAD_X, y1: Y(0), x2: LAD_X, y2: y, stroke: COLORS[v] }, LAD);
+      }
+      if (ladderPeak[v] - alt > 30) {
+        const py = Y(ladderPeak[v]);
+        svg("line", { class: "peak", x1: LAD_X + 4 + dx, y1: py, x2: LAD_X + 22 + dx, y2: py }, LAD);
+      }
+      svg("path", { d: `M ${LAD_X + 6 + dx} ${y} l 14 -8 v 16 z`, fill: COLORS[v] }, LAD);
+      if (v === "sustainer") {
+        const [a, u] = U.alt(alt);
+        const tv = svg("text", { x: LAD_X + 40, y: y + 5, class: "val", fill: COLORS[v] }, LAD);
+        tv.textContent = `${a} ${u}`;
+      }
+    }
+  }
+
   // Stage colours from the config (ui_settings.sustainer_color / booster_color).
   function applyColors(colors) {
     for (const v of STAGES) {
@@ -555,6 +606,20 @@
   }
 
   // ----------------------------------------------- callouts and countdown
+  // One plain-English line per event, for viewers new to rocketry (element "explainers").
+  const EXPLAIN = {
+    liftoff: "The motors light and the stack leaves the launch rail.",
+    mach1: "Faster than the speed of sound: the shock waves form now.",
+    max_q: "Maximum dynamic pressure: the hardest squeeze the airframe takes from the air.",
+    burnout: "The first motor has burned out; the rocket coasts upward on momentum.",
+    separation: "The booster drops away so the lighter sustainer can fly on alone.",
+    ignition: "The sustainer lights its own motor, high above the desert.",
+    burnout2: "The sustainer motor is spent; now a long, silent coast to the top.",
+    apogee: "The highest point: the rocket stops climbing and starts to fall.",
+    drogue: "A small drogue chute opens to keep the fall stable.",
+    main: "The main parachute opens for a gentle landing.",
+    landing: "Touchdown. Recovery teams can head out.",
+  };
   const seen = new Set();
   let firstState = true;
   const callQ = [];
@@ -562,7 +627,7 @@
   function queueCallouts() {
     const m = mission();
     if (!m) return;
-    if (m.mode === "idle" && !(m.events || []).length) seen.clear();
+    if (m.mode === "idle" && !(m.events || []).length) { seen.clear(); ladderPeak.sustainer = ladderPeak.booster = 0; }
     for (const e of m.events || []) {
       const key = e.vehicle + ":" + e.event;
       if (seen.has(key)) continue;
@@ -575,7 +640,19 @@
       const dup = callQ.find((c) => c.event === e.event && Math.abs(c.t - (e.t_plus || 0)) < 1.5);
       if (dup) { dup.kicker = "BOTH STAGES"; dup.color = "#ffffff"; continue; }
       callQ.push({ event: e.event, t: e.t_plus || 0, title: (e.label || e.event).toUpperCase(),
-                   kicker: TITLES[e.vehicle] || "", sub, color: COLORS[e.vehicle] || "#fff", st });
+                   kicker: TITLES[e.vehicle] || "", sub, color: COLORS[e.vehicle] || "#fff", st,
+                   note: EXPLAIN[e.event] || "" });
+    }
+    // Milestones (from the milestones service): "Higher than Mt. Everest".
+    for (const ms of S.milestones || []) {
+      const key = "ms:" + ms.kind + ":" + ms.value;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (firstState) continue;
+      const [a, u] = ms.kind === "speed" ? U.speed(ms.value) : U.alt(ms.value);
+      callQ.push({ event: "milestone", t: ms.t_plus ?? (tPlus(m) || 0), title: ms.label.toUpperCase(),
+                   kicker: TITLES[ms.vehicle] || "", sub: `${a} ${u}`, color: COLORS[ms.vehicle] || "#fff",
+                   note: ms.note || "", milestone: true });
     }
     firstState = false;
   }
@@ -589,7 +666,9 @@
     const c = callQ.shift();
     $("co-kicker").textContent = c.kicker;
     $("co-title").textContent = c.title;
+    $("co-title").classList.toggle("long", c.title.length > 20);
     $("co-sub").textContent = c.sub;
+    $("co-note").textContent = c.note || "";
     el.style.setProperty("--accent", c.color);
     el.classList.add("on");
     callUntil = now + (callQ.length ? 2200 : 4200); // quicker when more are waiting
@@ -624,7 +703,7 @@
         el.classList.toggle("hold", !!hold);
       }
       setTxt($("hud-mode"), m ? ({ idle: "STANDBY", countdown: "COUNTDOWN", hold: "HOLD", flight: "FLIGHT" }[m.mode] || "") : "");
-      if (D.theme === "orbit") { for (const v of STAGES) drawOrbitStage(v, dt); drawTimeline(now); }
+      if (D.theme === "orbit") { for (const v of STAGES) drawOrbitStage(v, dt); drawTimeline(now); drawLadder(now); }
       else if (D.theme === "hud") {
         for (const v of STAGES) drawHudStage(v, dt);
         drawHorizon(dt);

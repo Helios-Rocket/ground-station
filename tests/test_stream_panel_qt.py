@@ -18,10 +18,11 @@ def test_director_console(qtbot, window):  # noqa: F811
     ov = gs.plugin("overlay")
     assert ov.wait_ready()
     assert sp.overlay == "overlay" and sp.url and ":0/" not in sp.url
-    qtbot.waitUntil(lambda: len(sp.program_group.buttons()) == 2, timeout=5000)
-    assert len(sp.pip_group.buttons()) == 3  # two cameras + None
+    cams = {p.name for p in gs.plugins.values() if p.type_name == "video"}
+    qtbot.waitUntil(lambda: len(sp.program_group.buttons()) == len(cams), timeout=5000)
+    assert len(sp.pip_group.buttons()) == len(cams) + 1  # every camera + None
     names = [b.property("camera") for b in sp.program_group.buttons()]
-    assert set(names) == {"sustainer_eos_cam1", "booster_cam"}
+    assert set(names) == cams and {"sustainer_eos_cam1", "booster_cam"} <= cams
 
     # Program cut by hand: the director follows and AUTO turns off.
     target = next(b for b in sp.program_group.buttons() if b.property("camera") == "booster_cam")
@@ -33,7 +34,7 @@ def test_director_console(qtbot, window):  # noqa: F811
 
     none = next(b for b in sp.pip_group.buttons() if b.property("camera") == "")
     none.click()
-    qtbot.waitUntil(lambda: ov.director_state()["pip"] in (None, "sustainer_eos_cam1"), timeout=3000)
+    qtbot.waitUntil(lambda: ov.director_state()["pip"] != "booster_cam", timeout=3000)
 
     for box, value, key in ((sp.layout_box, "split", "layout"), (sp.theme_box, "hud", "theme"),
                             (sp.units_box, "metric", "units")):

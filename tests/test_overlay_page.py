@@ -24,7 +24,8 @@ def page(qtbot, make_station):
                "port": "sim://featherweight?rate=20&stage=sustainer"},
               {"name": "fw_boo", "type": "featherweight", "vehicle": "booster",
                "port": "sim://featherweight?rate=20&stage=booster"}]
-    gs = make_station(CAMS + radios + [flight, {"name": "overlay", "type": "overlay", "port": port,
+    ms = {"name": "ms", "type": "milestones"}
+    gs = make_station(CAMS + radios + [flight, ms, {"name": "overlay", "type": "overlay", "port": port,
                                                 "push_hz": 20}])
     gs.config.ui_settings.booster_color = "#00ff88"  # branding colour must reach the page
     gs.start()
@@ -152,3 +153,17 @@ def check_no_overlap(js):
         for b in boxes[i + 1:]:
             overlap = not (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
             assert not overlap, (a, b)
+
+
+def test_milestone_callout_explainer_and_ladder(page):
+    gs, view, js, until, errors = page
+    until("document.querySelectorAll('#ladder text').length >= 3")  # famous altitudes on the ladder
+    gs.bus.publish("event.milestone", {"vehicle": "sustainer", "kind": "alt", "value": 8849.0,
+                                       "label": "Higher than Mt. Everest",
+                                       "note": "Highest mountain on Earth", "t_plus": None}, source="ms")
+    until("document.getElementById('co-title').textContent == 'HIGHER THAN MT. EVEREST'", timeout=12000)
+    assert js("document.getElementById('co-note').textContent") == "Highest mountain on Earth"
+    assert "29,032 FT" in js("document.getElementById('co-sub').textContent")
+    gs.send_command("overlay", "show", element="ladder", on=False)
+    until("document.getElementById('ladder').classList.contains('hide-el')")
+    assert not errors, errors

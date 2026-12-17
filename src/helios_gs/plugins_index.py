@@ -4,7 +4,7 @@ Add a line here when you add a built-in plugin module. Plugins living outside
 this package don't need this: reference them as ``module.path:ClassName``.
 """
 
-from .services import flight, tracker  # noqa: F401
+from .services import flight, milestones, tracker  # noqa: F401
 from .sinks import (  # noqa: F401
     obs,
     overlay,

@@ -57,7 +57,7 @@ WEB_DIR = Path(__file__).with_name("overlay_web")
 THEMES = ("orbit", "hud", "minimal")
 LAYOUTS = ("full", "pip", "split")
 ELEMENTS = ("clock", "timeline", "stages", "map", "attitude", "callouts", "countdown", "brand",
-            "live", "lower_third")
+            "live", "lower_third", "ladder", "explainers")
 
 
 class DirectorRule(BaseModel):
@@ -302,11 +302,15 @@ class OverlayServer(Plugin):
             for m in msgs:
                 cat, _, name = m.topic.partition(".")
                 if cat == "event":
-                    self._on_event(m.data)
+                    if name == "milestone":
+                        self.milestones = (getattr(self, "milestones", []) + [m.data])[-30:]
+                    else:
+                        self._on_event(m.data)
                     continue
                 self.latest.setdefault(cat, {})[name] = m.data
                 if cat == "mission" and m.data.get("mode") == "idle" and not m.data.get("events"):
                     self._revert = None
+                    self.milestones = []
 
     def site(self) -> dict[str, Any]:
         app = self.ctx.app
@@ -321,7 +325,15 @@ class OverlayServer(Plugin):
                 "colors": {"sustainer": getattr(app.config.ui_settings, "sustainer_color", None),
                            "booster": getattr(app.config.ui_settings, "booster_color", None)},
                 "map": self._map_info(), "gauge_max": self.opts.gauge_max,
-                "timeline_s": self.opts.timeline_s}
+                "timeline_s": self.opts.timeline_s, "milestones": self._milestone_list()}
+
+    def _milestone_list(self) -> list[dict[str, Any]]:
+        """Milestones configured in a ``milestones`` plugin (for the altitude ladder)."""
+        app = self.ctx.app
+        for p in (app.plugins.values() if app else []):
+            if p.type_name == "milestones":
+                return [ms.model_dump() for ms in p.opts.milestones]
+        return []
 
     def state_json(self, max_age_s: float = 0.0) -> str:
         """Everything the page needs, as JSON. With ``max_age_s``, reuse a snapshot that
@@ -338,6 +350,7 @@ class OverlayServer(Plugin):
         snap["vehicles"] = app.vehicles() if app else {}
         snap["director"] = self.director_state()
         snap["site"] = self.site()
+        snap["milestones"] = list(getattr(self, "milestones", []))
         out = json.dumps(snap, default=_json_default)
         self._state_cache = (now, out)
         return out
