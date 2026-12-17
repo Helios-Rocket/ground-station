@@ -109,3 +109,46 @@ def test_page_uses_configured_stage_colors(page):
     assert js("getComputedStyle(document.documentElement).getPropertyValue('--boo').trim()") == "#00ff88"
     assert js("document.querySelector('#hud-booster h3').style.color") == "rgb(0, 255, 136)"
     assert not errors, errors
+
+
+def test_page_scales_to_the_window_with_sharp_layout(page):
+    gs, view, js, until, errors = page
+    rect = js("JSON.stringify(document.getElementById('stage').getBoundingClientRect())")
+    import json
+
+    r = json.loads(rect)
+    assert abs(r["width"] - 960) < 2 and abs(r["height"] - 540) < 2, r  # 1920x1080 fitted to 960x540
+    assert abs(r["left"]) < 2 and abs(r["top"]) < 2, r
+    # Zoom (not a transform) where supported, so text is laid out at the real size.
+    assert js("getComputedStyle(document.getElementById('stage')).zoom") in ("0.5", "1")
+
+
+def test_timeline_labels_never_overlap_or_leave_the_frame(page):
+    gs, view, js, until, errors = page
+    evs = ["liftoff", "mach1", "max_q", "burnout", "separation", "ignition", "burnout2", "apogee",
+           "main", "landing"]
+    crowded = {"mode": "flight", "events": [
+        {"event": e, "vehicle": v, "t_plus": i * 0.7, "label": e} for i, e in enumerate(evs)
+        for v in ("sustainer", "booster")],
+        "plan": [{"event": e, "t": 20 + i * 3} for i, e in enumerate(evs)]}
+    import json as _json
+
+    for t in (1, 8, 60, 119):
+        js(f"HELIOS.renderTimeline({_json.dumps(crowded)}, {t}, 120); 1")
+        n = js("document.querySelectorAll('#orbit-timeline text').length")
+        assert n >= 1, (t, n)
+        check_no_overlap(js)
+    assert not errors, errors
+
+
+def check_no_overlap(js):
+    boxes = js("""JSON.stringify([...document.querySelectorAll('#orbit-timeline text')].map(t => {
+        const b = t.getBBox(); return [b.x, b.y, b.x + b.width, b.y + b.height]; }))""")
+    import json
+
+    boxes = json.loads(boxes)
+    for i, a in enumerate(boxes):
+        assert a[0] >= -1 and a[2] <= 721, a
+        for b in boxes[i + 1:]:
+            overlap = not (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
+            assert not overlap, (a, b)

@@ -23,9 +23,20 @@
   if (Q.get("bg") === "transparent") stage.classList.add("transparent");
 
   // ------------------------------------------------------------ scaling
+  // CSS zoom lays the page out again at the real size, so text stays sharp at any
+  // scale (a scale() transform can rasterize at 1920x1080 and resample: fuzzy text).
+  const ZOOM = !!(window.CSS && CSS.supports && CSS.supports("zoom", "2")) && Q.get("fit") !== "transform";
   function fit() {
     const s = Math.min(innerWidth / W, innerHeight / H);
-    stage.style.transform = `translate(${(innerWidth - W * s) / 2}px, ${(innerHeight - H * s) / 2}px) scale(${s})`;
+    const ox = (innerWidth - W * s) / 2, oy = (innerHeight - H * s) / 2;
+    if (ZOOM) {
+      stage.style.zoom = s;
+      stage.style.transform = "";
+      stage.style.left = ox / s + "px";
+      stage.style.top = oy / s + "px";
+    } else {
+      stage.style.transform = `translate(${ox}px, ${oy}px) scale(${s})`;
+    }
   }
   addEventListener("resize", fit);
   fit();
@@ -230,7 +241,9 @@
     const att = st.attitude;
     const pitch = att && att.pitch_deg != null ? att.pitch_deg : 90;
     const lean = ease(v + ".lean", 90 - pitch, dt, 5) || 0;
-    o.icon.style.transform = `rotate(${(v === "booster" ? -1 : 1) * lean}deg)`;
+    // Shrink as it tips over, so a horizontal rocket stays inside its 64 px column.
+    const fitK = 1 - 0.55 * Math.abs(Math.sin(lean * Math.PI / 180));
+    o.icon.style.transform = `rotate(${(v === "booster" ? -1 : 1) * lean}deg) scale(${fitK.toFixed(3)})`;
     o.flame.setAttribute("opacity", st.phase === "boost" || (st.accel || 0) > 15 ? 0.95 : 0);
     const mach = st.mach != null ? `MACH ${st.mach.toFixed(2)}` : "";
     const vs = st.vvel != null ? U.vspeed(st.vvel) : null;
@@ -240,70 +253,116 @@
   }
 
   // Curved timeline: now at the top of the arc, past to the left, future to the right.
-  // Time is compressed logarithmically so the busy first seconds stay readable.
+  // Time is compressed logarithmically so the busy first seconds stay readable. Nodes
+  // closer than a few pixels form a cluster labelled with its most important event
+  // ("LIFTOFF +3"); labels are placed most important first, in four rows (with leader
+  // lines for the outer rows), never overlapping and never leaving the frame.
   const TL = $("orbit-timeline");
-  const TLG = { cx: 500, cy: 1700, r: 1700, half: 0.29 }; // gentle arc; half-angle (rad)
+  const TL_W = 720;
+  const TLG = { cx: TL_W / 2, cy: 1700, r: 1700, half: 0.205 }; // gentle arc; half-angle (rad)
   const TL_TOP = 62; // y of "now" (the top of the arc) inside the svg
   const EVENT_NAMES = { liftoff: "Liftoff", mach1: "Mach 1", max_q: "Max-Q", burnout: "Burnout",
     separation: "Stage sep", ignition: "Stage 2 ignition", burnout2: "Stage 2 burnout", apogee: "Apogee",
     main: "Main chute", landing: "Landing" };
+  const EVENT_PRIO = { liftoff: 9, apogee: 8, separation: 7, landing: 6, main: 6, ignition: 5,
+    drogue: 4, burnout2: 3, burnout: 3, max_q: 2, mach1: 2 };
+  const TL_ROWS = [-18, 36, -44, 62]; // label baselines relative to the node
   function tlPos(dt, span) {
     const k = 8;
     const f = Math.sign(dt) * Math.log1p(Math.abs(dt) / k) / Math.log1p(span / k);
     const a = Math.max(-1, Math.min(1, f)) * TLG.half;
     return [TLG.cx + TLG.r * Math.sin(a), TLG.cy - TLG.r * Math.cos(a) + 0, Math.abs(f) <= 1];
   }
+  function tlClusters(nodes, gap) {
+    const out = [];
+    for (const n of nodes) {
+      const c = out[out.length - 1];
+      if (c && n.x - c.items[c.items.length - 1].x < gap) c.items.push(n);
+      else out.push({ items: [n] });
+    }
+    for (const c of out) {
+      c.lead = c.items.reduce((a, b) => {
+        const pa = EVENT_PRIO[a.ev] || 1, pb = EVENT_PRIO[b.ev] || 1;
+        if (pa !== pb) return pb > pa ? b : a;
+        if (a.done !== b.done) return b.done ? b : a;
+        return b.t > a.t ? b : a;
+      });
+      c.prio = (EVENT_PRIO[c.lead.ev] || 1) + (c.lead.done ? 0.5 : 0);
+    }
+    return out;
+  }
   let tlLast = 0;
   function drawTimeline(now) {
     if (now - tlLast < 100) return; // 10 Hz is plenty
     tlLast = now;
     const m = mission();
+    renderTimeline(m, m ? tPlus(m) ?? 0 : 0, (S.site && S.site.timeline_s) || 120);
+  }
+  function renderTimeline(m, t, span) {
     TL.textContent = "";
     if (!m) return;
-    const span = (S.site && S.site.timeline_s) || 120;
-    const t = tPlus(m) ?? 0;
     const yTop = TLG.cy - TLG.r - TL_TOP;
     // Arc (past half solid).
     const p0 = tlPos(-span, span), p1 = tlPos(span, span);
     svg("path", { class: "arc", d: `M ${p0[0]} ${p0[1] - yTop} A ${TLG.r} ${TLG.r} 0 0 1 ${p1[0]} ${p1[1] - yTop}` }, TL);
-    svg("path", { class: "arc-done", d: `M ${p0[0]} ${p0[1] - yTop} A ${TLG.r} ${TLG.r} 0 0 1 500 ${TL_TOP}` }, TL);
-    svg("circle", { class: "now", cx: 500, cy: TL_TOP, r: 4, fill: "#fff" }, TL);
+    svg("path", { class: "arc-done", d: `M ${p0[0]} ${p0[1] - yTop} A ${TLG.r} ${TLG.r} 0 0 1 ${TLG.cx} ${TL_TOP}` }, TL);
     const done = new Set((m.events || []).map((e) => e.vehicle + ":" + e.event));
     const items = [];
     const name = (e) => e.label && e.label !== e.event ? e.label : (EVENT_NAMES[e.event] || e.event);
-    for (const e of m.events || []) items.push({ t: e.t_plus, label: name(e), v: e.vehicle, done: true });
+    for (const e of m.events || []) items.push({ t: e.t_plus, ev: e.event, label: name(e), v: e.vehicle, done: true });
     for (const p of m.plan || []) {
       const vs = p.vehicle ? [p.vehicle] : STAGES;
-      for (const v of vs) if (!done.has(v + ":" + p.event)) items.push({ t: p.t, label: name(p), v, done: false });
+      for (const v of vs) if (!done.has(v + ":" + p.event)) items.push({ t: p.t, ev: p.event, label: name(p), v, done: false });
     }
-    // Merge same-label events within 1.5 s (both stages' liftoff) into one node.
+    // Merge the same event of both stages within 1.5 s (liftoff, separation) into one node.
     items.sort((a, b) => a.t - b.t);
     const merged = [];
     for (const it of items) {
       const prev = merged[merged.length - 1];
-      if (prev && prev.label === it.label && Math.abs(prev.t - it.t) < 1.5) { prev.v = "both"; continue; }
+      if (prev && prev.ev === it.ev && Math.abs(prev.t - it.t) < 1.5) { prev.v = "both"; continue; }
       merged.push({ ...it });
     }
-    const placed = [];
+    const nodes = [];
     for (const it of merged) {
       if (it.t == null) continue;
       const [x, y, inside] = tlPos(it.t - t, span);
-      if (!inside) continue;
-      const yy = y - yTop;
-      const col = it.v === "both" ? "#ffffff" : COLORS[it.v] || "#fff";
-      svg("circle", { cx: x, cy: yy, r: it.done ? 8 : 7, class: "ev " + (it.done ? "done" : "todo"),
-                      stroke: col, fill: it.done ? col : undefined }, TL);
-      // Labels: above first, then below; skip if it would collide.
-      const text = it.label.toUpperCase();
-      const w = text.length * 9 + 10;
-      for (const dy of [-16, 28, -34, 46]) {
-        const box = [x - w / 2, yy + dy - 14, x + w / 2, yy + dy + 2];
+      if (inside) nodes.push({ ...it, x, y: y - yTop });
+    }
+    nodes.sort((a, b) => a.x - b.x);
+    const clusters = tlClusters(nodes, 12);
+    for (const n of nodes) {
+      const col = n.v === "both" ? "#ffffff" : COLORS[n.v] || "#fff";
+      svg("circle", { cx: n.x, cy: n.y, r: n.done ? 7 : 6, class: "ev " + (n.done ? "done" : "todo"),
+                      stroke: col, fill: n.done ? col : undefined }, TL);
+    }
+    svg("circle", { class: "now", cx: TLG.cx, cy: TL_TOP, r: 5, fill: "#fff" }, TL);
+    const placed = [];
+    clusters.sort((a, b) => b.prio - a.prio);
+    for (const c of clusters) {
+      const n = c.lead;
+      const tx = svg("text", { class: n.done ? "done" : "todo" }, TL);
+      tx.textContent = n.label.toUpperCase();
+      if (c.items.length > 1) {
+        const more = svg("tspan", { class: "more", dx: 8 }, tx);
+        more.textContent = "+" + (c.items.length - 1);
+      }
+      const w = tx.getComputedTextLength() + 8;
+      const cx = Math.max(w / 2 + 2, Math.min(TL_W - w / 2 - 2, n.x));
+      let ok = false;
+      for (let r = 0; r < TL_ROWS.length && !ok; r++) {
+        const by = n.y + TL_ROWS[r];
+        const box = [cx - w / 2, by - 15, cx + w / 2, by + 4];
         if (placed.some((b) => !(box[2] < b[0] || box[0] > b[2] || box[3] < b[1] || box[1] > b[3]))) continue;
         placed.push(box);
-        const tx = svg("text", { x, y: yy + dy, class: it.done ? "done" : "todo" }, TL);
-        tx.textContent = text;
-        break;
+        tx.setAttribute("x", cx);
+        tx.setAttribute("y", by);
+        if (r >= 2 || Math.abs(cx - n.x) > 4) { // leader line to the node
+          const y0 = TL_ROWS[r] < 0 ? by + 5 : by - 17;
+          svg("line", { class: "lead", x1: n.x, y1: n.y + (TL_ROWS[r] < 0 ? -8 : 8), x2: cx, y2: y0 }, TL);
+        }
+        ok = true;
       }
+      if (!ok) tx.remove();
     }
   }
 
@@ -613,5 +672,5 @@
     ws.onclose = () => setTimeout(connect, 1000);
   }
   connect();
-  window.HELIOS = { get state() { return S; }, get director() { return D; }, fmtClock, U };
+  window.HELIOS = { get state() { return S; }, get director() { return D; }, fmtClock, U, renderTimeline };
 })();
