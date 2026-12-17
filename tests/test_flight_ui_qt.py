@@ -188,6 +188,74 @@ def test_timeline_widget_ranges(qtbot):
     w.grab()
 
 
+EVS = ["liftoff", "mach1", "max_q", "burnout", "separation", "ignition", "burnout2", "apogee", "main",
+       "landing"]
+
+
+def crowded_mission(now=119.0):
+    return {"events": [{"event": e, "vehicle": v, "t_plus": i * 0.7, "label": e.title()}
+                       for i, e in enumerate(EVS[:7]) for v in ("sustainer", "booster")],
+            "plan": [{"event": "apogee", "t": 72, "vehicle": "sustainer", "label": "Apogee"},
+                     {"event": "apogee", "t": 23, "vehicle": "booster", "label": "Apogee"},
+                     {"event": "main", "t": 110, "vehicle": "booster", "label": "Main chute"},
+                     {"event": "main", "t": 430, "vehicle": "sustainer", "label": "Main chute"},
+                     {"event": "landing", "t": 500, "label": "Landing"}],
+            "t_plus": now, "mode": "flight"}
+
+
+@pytest.mark.parametrize("size", [(380, 110), (600, 160), (1200, 240)])
+@pytest.mark.parametrize("scale", ["log", "linear"])
+def test_crowded_timeline_labels_never_overlap(qtbot, size, scale):
+    from helios_gs.ui.qt.panels_flight import TimelineWidget
+
+    w = TimelineWidget()
+    qtbot.addWidget(w)
+    w.resize(*size)
+    w.scale = scale
+    w.mission = crowded_mission()
+    w.grab()
+    rects = w.label_rects
+    assert w.labels_drawn == len(rects) >= 2
+    for i, a in enumerate(rects):
+        assert a.left() >= 0 and a.right() <= size[0]
+        for b in rects[i + 1:]:
+            assert not a.intersects(b), (a, b)
+    # Every event is still reachable by hovering, even without its own label.
+    assert len(w._hits) == 14 + 6  # landing has no stage: one per lane
+
+
+def test_log_scale_gives_the_first_seconds_room(qtbot):
+    from helios_gs.ui.qt.panels_flight import TimelineWidget, fmt_tick, nice_ticks, slog
+
+    assert slog(0) == 0 and slog(-10) == -slog(10)
+    assert slog(600) - slog(300) < slog(10) - slog(0)
+    w = TimelineWidget()
+    qtbot.addWidget(w)
+    w.resize(800, 160)
+    w.mission = crowded_mission()
+    w.scale = "log"
+    w.grab()
+    n_log = w.labels_drawn
+    w.scale = "linear"
+    w.grab()
+    assert n_log > w.labels_drawn  # more of the early events get labels
+    ticks = nice_ticks(-20, 500, lambda t: t)
+    assert 0 in ticks and all(b - a >= 52 for a, b in zip(ticks, ticks[1:]))
+    assert fmt_tick(0) == "T-0" and fmt_tick(120) == "T+2m" and fmt_tick(-10) == "T−10s"
+    assert fmt_tick(90) == "T+1:30"
+
+
+def test_next_event_readout(qtbot):
+    from helios_gs.ui.qt.panels_flight import TimelineWidget
+
+    w = TimelineWidget()
+    qtbot.addWidget(w)
+    w.mission = crowded_mission(now=50)
+    assert w.next_event(50)["label"] == "Apogee" and w.next_event(50)["t"] == 72
+    assert w.next_event(None) is None
+    assert w.next_event(10_000) is None
+
+
 def test_all_panels_tick_budget(qtbot, window):  # noqa: F811
     """With every panel visible and live data flowing, one UI tick stays well under a frame."""
     win, gs = window

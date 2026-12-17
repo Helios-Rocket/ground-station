@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QTableWidget,
@@ -560,23 +561,72 @@ def fmt_clock(t_plus: float | None, mode: str = "flight") -> str:
     return f"T{sign} {int(s // 3600):02d}:{int(s % 3600 // 60):02d}:{int(s % 60):02d}"
 
 
+#: Which event gets the label when several share a spot on the timeline.
+EVENT_PRIO = {"liftoff": 9, "apogee": 8, "separation": 7, "landing": 6, "main": 6, "ignition": 5,
+              "drogue": 4, "burnout2": 3, "burnout": 3, "max_q": 2, "mach1": 2}
+#: Log-scale knee (s): time within this of T-0 is spread out roughly linearly.
+LOG_KNEE_S = 6.0
+
+
+def slog(t: float, k: float = LOG_KNEE_S) -> float:
+    """Symmetric log: linear near 0, logarithmic beyond ``k`` (keeps the first seconds readable)."""
+    return math.copysign(math.log1p(abs(t) / k), t)
+
+
+def nice_ticks(lo: float, hi: float, to_x: Any, min_px: float = 52.0) -> list[float]:
+    """Tick times in [lo, hi], most round first, at least ``min_px`` apart on screen."""
+    order = [0, 60, 120, 300, 600, 1800, 3600, 30, 10, 180, 240, 900, 1200, 2400, 5, 20, 45, 90,
+             150, 420, 480, 1500, 2, 15, 1, 3, 4, 7, 8, 25, 40, 50, 75, 100]
+    chosen: list[float] = []
+    xs: list[float] = []
+    for a in order:
+        for t in ((a,) if a == 0 else (a, -a)):
+            if lo <= t <= hi:
+                x = to_x(t)
+                if all(abs(x - o) >= min_px for o in xs):
+                    chosen.append(float(t))
+                    xs.append(x)
+    return sorted(chosen)
+
+
+def fmt_tick(t: float) -> str:
+    if not t:
+        return "T-0"
+    a = abs(t)
+    if a >= 60:
+        body = f"{a / 60:.0f}m" if a % 60 == 0 else f"{a // 60:.0f}:{a % 60:02.0f}"
+    else:
+        body = f"{a:.0f}s"
+    return f"T{'+' if t > 0 else '−'}{body}"
+
+
 class TimelineWidget(QWidget):
-    """SpaceX-style mission timeline: planned (hollow) vs actual (filled) events per stage."""
+    """Mission timeline: planned (hollow) vs actual (filled) events, one lane per stage.
+
+    Readable when crowded: a log time scale (``scale="log"``) gives the busy
+    first seconds room; dots closer than a few pixels form a cluster labelled
+    with its most important event plus a count ("Liftoff +3"); labels are placed
+    most important first into rows above and below the lane (leader lines for
+    the outer rows) and never overlap. Hover a dot for every event under it.
+    """
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setMinimumHeight(90)
+        self.setMinimumHeight(110)
         self.mission: dict[str, Any] = {}
         self.window = "full"  # full | follow
+        self.scale = "log"  # log | linear
         self.follow_s = 120.0
         self.show_plan = True
         self._hits: list[tuple[float, float, str]] = []  # dot positions for tooltips
+        self.labels_drawn = 0  # for tests
+        self.label_rects: list[QRectF] = []
         self.setMouseTracking(True)
 
     def event(self, ev: Any) -> bool:
         if ev.type() == QEvent.Type.ToolTip:
             pos = ev.pos()
-            near = [t for x, y, t in self._hits if abs(x - pos.x()) <= 8 and abs(y - pos.y()) <= 10]
+            near = [t for x, y, t in self._hits if abs(x - pos.x()) <= 9 and abs(y - pos.y()) <= 10]
             if near:
                 QToolTip.showText(ev.globalPos(), "\n".join(near), self)
             else:
@@ -591,8 +641,36 @@ class TimelineWidget(QWidget):
             return now_t - self.follow_s * 0.3, now_t + self.follow_s * 0.7
         ts = [p["t"] for p in plan] + evs + ([now_t] if now_t is not None else [])
         lo = min([-20.0] + ts)
-        hi = max([60.0] + [t + 10 for t in ts])
+        hi = max([60.0] + [t * 1.08 + 10 for t in ts])
         return lo, hi
+
+    def _items(self, lanes: dict[str, float]) -> list[dict[str, Any]]:
+        m = self.mission
+        done = {(ev.get("vehicle"), ev.get("event")) for ev in m.get("events") or []}
+        out = []
+        for ev in m.get("events") or []:
+            v, t = ev.get("vehicle"), ev.get("t_plus")
+            if v in lanes and t is not None:
+                label = ev.get("label") or ev["event"]
+                out.append({"v": v, "t": t, "ev": ev["event"], "label": label, "done": True,
+                            "tip": f"{v.upper()} {label}  T+{t:.1f} s"})
+        if self.show_plan:
+            for ev in m.get("plan") or []:
+                for v in ([ev["vehicle"]] if ev.get("vehicle") else list(lanes)):
+                    if v not in lanes or (v, ev["event"]) in done:
+                        continue
+                    label = ev.get("label") or ev["event"].replace("_", " ").title()
+                    out.append({"v": v, "t": ev["t"], "ev": ev["event"], "label": label, "done": False,
+                                "tip": f"{v.upper()} {label} (planned T+{ev['t']:.0f} s)"})
+        return out
+
+    def next_event(self, now_t: float | None) -> dict[str, Any] | None:
+        """The next planned event still to come (for the "NEXT" readout)."""
+        if now_t is None:
+            return None
+        lanes = {"sustainer": 0.0, "booster": 0.0}
+        todo = [i for i in self._items(lanes) if not i["done"] and i["t"] > now_t]
+        return min(todo, key=lambda i: i["t"]) if todo else None
 
     def paintEvent(self, _ev: Any) -> None:  # noqa: N802 - Qt API
         p = QPainter(self)
@@ -603,103 +681,106 @@ class TimelineWidget(QWidget):
         if m.get("t0") is not None and m.get("mode") in ("flight", "countdown"):
             now_t = time.time() - m["t0"]
         lo, hi = self.x_range(now_t)
-        left, right = 60.0, w - 20.0
+        left, right = 56.0, w - 18.0
+        log = self.scale == "log" and self.window != "follow"
+        f = slog if log else (lambda t: t)
+        f_lo, f_hi = f(lo), f(hi)
 
         def X(t: float) -> float:
-            return left + (t - lo) / ((hi - lo) or 1) * (right - left)
+            return left + (f(t) - f_lo) / ((f_hi - f_lo) or 1) * (right - left)
 
-        lanes = {"sustainer": 14 + (h - 14) * 0.30, "booster": 14 + (h - 14) * 0.75}
+        top = 16.0
+        lanes = {"sustainer": top + (h - top) * 0.30, "booster": top + (h - top) * 0.76}
         mid = (lanes["sustainer"] + lanes["booster"]) / 2
-        bands = {"sustainer": (13.0, mid), "booster": (mid, float(h))}
+        bands = {"sustainer": (top, mid), "booster": (mid, float(h))}
         small = QFont()
         small.setPointSize(8)
-        bold = QFont()
-        bold.setPointSize(9)
+        label_font = QFont()
+        label_font.setPointSize(9)
+        bold = QFont(label_font)
         bold.setBold(True)
-        # Time axis ticks.
-        step = next(s for s in (5, 10, 15, 30, 60, 120, 300, 600, 1800) if (hi - lo) / s <= 12)
+        # Time axis.
         p.setFont(small)
-        k = math.ceil(lo / step)
-        while k * step <= hi:
-            t = k * step
+        for t in nice_ticks(lo, hi, X):
             x = X(t)
-            p.setPen(QPen(theme.color("faint") if t else theme.color("muted"), 1))
-            p.drawLine(QPointF(x, 14), QPointF(x, h - 6))
+            p.setPen(QPen(theme.color("muted") if t == 0 else theme.color("faint"), 1))
+            p.drawLine(QPointF(x, top), QPointF(x, h - 4))
             p.setPen(theme.color("muted"))
-            lbl = f"T{'+' if t >= 0 else '−'}{abs(t) // 60:.0f}:{abs(t) % 60:02.0f}" if t else "T-0"
-            p.drawText(QRectF(x - 30, 0, 60, 12), Qt.AlignmentFlag.AlignCenter, lbl)
-            k += 1
+            p.drawText(QRectF(x - 34, 0, 68, 13), Qt.AlignmentFlag.AlignCenter, fmt_tick(t))
         for v, y in lanes.items():
             col = vcolor(v)
             p.setFont(bold)
             p.setPen(col)
-            p.drawText(QRectF(4, y - 8, left - 8, 16),
+            p.drawText(QRectF(2, y - 8, left - 8, 16),
                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, v[:3].upper())
             p.setPen(QPen(theme.color("track"), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawLine(QPointF(left, y), QPointF(right, y))
             if now_t is not None:
                 p.setPen(QPen(col, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 p.drawLine(QPointF(max(left, X(lo)), y), QPointF(min(right, max(left, X(now_t))), y))
-        # Planned events (hollow) and actual events (filled). Labels are placed
-        # greedily into free rows (actual events first); one that fits nowhere
-        # keeps its dot only (hover for details) instead of overprinting others.
-        done = {(ev.get("vehicle"), ev.get("event")) for ev in m.get("events") or []}
-        placed: dict[str, list[QRectF]] = {v: [] for v in lanes}
-        fm_small, fm_bold = QFontMetricsF(small), QFontMetricsF(bold)
+        # Dots, then clusters, then labels by priority.
         self._hits = []
-
-        def place(v: str, x: float, y: float, text: str, fm: QFontMetricsF,
-                  rows: list[float]) -> QRectF | None:
-            tw = fm.horizontalAdvance(text) + 6
-            for dy in rows:
-                r = QRectF(x - tw / 2, y + dy, tw, fm.height())
-                r.moveLeft(max(left - 30, min(r.left(), w - tw)))
-                band_lo, band_hi = bands[v]
+        self.label_rects = []
+        items = self._items(lanes)
+        for it in items:
+            it["x"] = X(it["t"])
+        clusters: list[dict[str, Any]] = []
+        for v in lanes:
+            row = sorted((i for i in items if i["v"] == v), key=lambda i: i["x"])
+            for it in row:
+                c = clusters[-1] if clusters and clusters[-1]["v"] == v else None
+                if c and it["x"] - c["items"][-1]["x"] < 11:
+                    c["items"].append(it)
+                else:
+                    clusters.append({"v": v, "items": [it]})
+        for it in sorted(items, key=lambda i: i["done"]):  # actual events on top
+            x, y, v = it["x"], lanes[it["v"]], it["v"]
+            self._hits.append((x, y, it["tip"]))
+            if it["done"]:
+                p.setPen(QPen(theme.color("text"), 1.5))
+                p.setBrush(vcolor(v))
+                p.drawEllipse(QPointF(x, y), 6, 6)
+            else:
+                p.setPen(QPen(vcolor(v), 2))
+                p.setBrush(theme.color("panel"))
+                p.drawEllipse(QPointF(x, y), 4.5, 4.5)
+        for c in clusters:
+            c["lead"] = max(c["items"], key=lambda i: (EVENT_PRIO.get(i["ev"], 1), i["done"], i["t"]))
+            c["prio"] = EVENT_PRIO.get(c["lead"]["ev"], 1) + (0.5 if c["lead"]["done"] else 0)
+        fm = {True: QFontMetricsF(bold), False: QFontMetricsF(label_font)}
+        placed: list[QRectF] = []
+        drawn = 0
+        for c in sorted(clusters, key=lambda c: -c["prio"]):
+            lead, v = c["lead"], c["v"]
+            x, y = lead["x"], lanes[v]
+            text = lead["label"] + (f"  +{len(c['items']) - 1}" if len(c["items"]) > 1 else "")
+            met = fm[lead["done"]]
+            tw, th = met.horizontalAdvance(text) + 6, met.height()
+            rows = [9.0, -9.0 - th, 9.0 + th + 1, -10.0 - 2 * th, 10.0 + 2 * th + 1]
+            band_lo, band_hi = bands[v]
+            for i, dy in enumerate(rows):
+                r = QRectF(x - tw / 2, y + dy, tw, th)
+                r.moveLeft(max(2.0, min(r.left(), w - tw - 2)))
                 if r.top() < band_lo or r.bottom() > band_hi:
                     continue  # stay inside this stage's lane
-                if not any(r.intersects(o) for o in placed[v]):
-                    placed[v].append(r)
-                    return r
-            return None
-
-        actual = sorted((ev for ev in m.get("events") or []
-                         if ev.get("vehicle") in lanes and ev.get("t_plus") is not None),
-                        key=lambda e: e["t_plus"])
-        for ev in actual:
-            v, t = ev["vehicle"], ev["t_plus"]
-            x, y = X(t), lanes[v]
-            self._hits.append((x, y, f"{v.upper()} {ev.get('label', ev['event'])}  T+{t:.1f} s"))
-            p.setPen(QPen(theme.color("text"), 1.5))
-            p.setBrush(vcolor(v))
-            p.drawEllipse(QPointF(x, y), 6, 6)
-            text = ev.get("label", ev["event"])
-            hb = fm_bold.height() + 1
-            r = place(v, x, y, text, fm_bold, [9, 9 + hb, -8 - hb, 9 + 2 * hb, -8 - 2 * hb])
-            if r is not None:
-                p.setFont(bold)
-                p.setPen(theme.color("text"))
+                if any(r.intersects(o) for o in placed):
+                    continue
+                placed.append(r)
+                if i >= 2 or abs(r.center().x() - x) > 6:  # leader line to the dot
+                    p.setPen(QPen(theme.color("faint"), 1))
+                    yy = r.bottom() if dy < 0 else r.top()
+                    p.drawLine(QPointF(x, y + (-6 if dy < 0 else 6)), QPointF(r.center().x(), yy))
+                p.setFont(bold if lead["done"] else label_font)
+                p.setPen(theme.color("text") if lead["done"] else theme.color("muted"))
                 p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
-        if self.show_plan:
-            p.setFont(small)
-            for ev in m.get("plan") or []:
-                for v in ([ev["vehicle"]] if ev.get("vehicle") else list(lanes)):
-                    if v not in lanes or (v, ev["event"]) in done:
-                        continue
-                    x, y = X(ev["t"]), lanes[v]
-                    label = ev.get("label") or ev["event"].replace("_", " ").title()
-                    self._hits.append((x, y, f"{v.upper()} {label} (planned T+{ev['t']:.0f} s)"))
-                    p.setPen(QPen(vcolor(v), 2))
-                    p.setBrush(theme.color("panel"))
-                    p.drawEllipse(QPointF(x, y), 4.5, 4.5)
-                    hs = fm_small.height() + 1
-                    r = place(v, x, y, label, fm_small, [-7 - hs, 8, -7 - 2 * hs, 8 + hs])
-                    if r is not None:
-                        p.setPen(theme.color("muted"))
-                        p.drawText(r, Qt.AlignmentFlag.AlignCenter, label)
+                drawn += 1
+                break
+        self.labels_drawn = drawn
+        self.label_rects = placed
         if now_t is not None and lo <= now_t <= hi:
             x = X(now_t)
             p.setPen(QPen(QColor("#ff5252"), 2))
-            p.drawLine(QPointF(x, 14), QPointF(x, h - 4))
+            p.drawLine(QPointF(x, top), QPointF(x, h - 4))
         p.end()
 
 
@@ -735,6 +816,12 @@ class TimelinePanel(Panel):
         top.addWidget(self.clock)
         top.addSpacing(12)
         top.addWidget(self.mode)
+        self.next = QLabel("")
+        self.next.setToolTip("Next planned event")
+        self.next.setMinimumWidth(0)
+        self.next.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        top.addSpacing(16)
+        top.addWidget(self.next)
         top.addStretch()
         top.addWidget(self.secs)
         for b in btns:
@@ -765,6 +852,8 @@ class TimelinePanel(Panel):
             Opt("window", "Time axis", "full", "choice", ["full", "follow"],
                 tip="full: whole plan; follow: a moving window around now"),
             Opt("follow_s", "Follow window (s)", 120, minimum=10, maximum=3600),
+            Opt("scale", "Time scale", "log", "choice", ["log", "linear"],
+                tip="log: the first seconds after T-0 get more room (full axis only)"),
             Opt("plan", "Show planned events", True),
             Opt("table", "Show event table", True),
             Opt("clock_pt", "Clock size (pt)", 26, minimum=10, maximum=120),
@@ -774,6 +863,7 @@ class TimelinePanel(Panel):
         o = self.opts
         self.timeline.window, self.timeline.follow_s = o["window"], float(o["follow_s"])
         self.timeline.show_plan = o["plan"]
+        self.timeline.scale = o["scale"]
         self.table.setVisible(o["table"])
         f = self.clock.font()
         f.setPointSize(o["clock_pt"])
@@ -802,6 +892,9 @@ class TimelinePanel(Panel):
         self.mode.setStyleSheet(f"font-weight:700;letter-spacing:2px;color:{colors.get(mode, '#fff')}")
         self.clock.setStyleSheet(f"color:{colors.get(mode, '#fff')}")
         self.timeline.update()
+        nxt = self.timeline.next_event(t_plus) if mode == "flight" or mode == "countdown" else None
+        self.next.setText("" if nxt is None else f"NEXT  {nxt['label']}  in {nxt['t'] - t_plus:.0f} s")
+        self.next.setStyleSheet(f"font-weight:700;color:{theme.current().accent}")
         evs = m.get("events") or []
         if len(evs) != self._n_events:
             self._n_events = len(evs)
