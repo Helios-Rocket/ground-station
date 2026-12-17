@@ -102,6 +102,17 @@ plugins:
     height: 480
     fps: 30
 
+  # ======================================================================= GROUND
+  - name: sustainer_tracking_cam     # long-lens tracking camera on the ground, following the sustainer
+    vehicle: sustainer
+    type: video
+    mount: ground                    # the director's @ground; @sustainer stays the onboard camera
+    device: 3                        # TODO: camera index (capture card / UVC)
+    width: 1920
+    height: 1080
+    fps: 30
+    fourcc: MJPG
+
   # ===================================================================== TRACKERS
   - name: tracker_sustainer
     vehicle: sustainer

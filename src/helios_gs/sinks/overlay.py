@@ -75,8 +75,9 @@ class DirectorRule(BaseModel):
 
 
 DEFAULT_RULES = [
-    DirectorRule(event="liftoff", program="@booster", pip="@sustainer"),
-    DirectorRule(event="separation", program="@sustainer", pip="@booster"),
+    # Liftoff on the ground tracking camera if there is one (else the booster's view down).
+    DirectorRule(event="liftoff", program="@ground|@booster", pip="@booster|@sustainer"),
+    DirectorRule(event="separation", program="@sustainer", pip="@ground|@booster"),
     DirectorRule(event="apogee", vehicle="booster", program="@booster", pip="@sustainer",
                  hold_s=6, then="@sustainer"),
     DirectorRule(event="main", vehicle="booster", program="@booster", pip="@sustainer",
@@ -153,19 +154,39 @@ class OverlayServer(Plugin):
             if p.type_name == "video":
                 age = time.time() - p.latest_t if getattr(p, "latest_t", 0) else None
                 label = p.name.replace("_", " ").upper()
-                out.append({"name": p.name, "vehicle": p.vehicle, "label": label,
+                mount = getattr(getattr(p, "opts", None), "mount", "onboard")
+                out.append({"name": p.name, "vehicle": p.vehicle, "label": label, "mount": mount,
                             "age_s": None if age is None else round(age, 2)})
         return out
 
-    def resolve_camera(self, ref: str | None) -> str | None:
-        """``@stage`` -> that stage's first camera; a name -> itself if it exists; else ``None``."""
+    def resolve_camera(self, ref: str | None, exclude: str | None = None) -> str | None:
+        """Camera reference -> camera name, or ``None``.
+
+        * a camera name: itself, if it exists
+        * ``@sustainer`` / ``@booster``: that stage's onboard camera (any of its
+          cameras if it has no onboard one)
+        * ``@ground``: the first ground camera; ``@ground:sustainer``: the ground
+          camera following that stage
+        * ``a|b|c``: the first alternative that resolves (and isn't ``exclude``)
+        """
         if not ref:
             return None
-        cams = self.cameras()
-        if ref.startswith("@"):
-            stage = ref[1:]
-            return next((c["name"] for c in cams if c["vehicle"] == stage), None)
-        return ref if any(c["name"] == ref for c in cams) else None
+        cams = [c for c in self.cameras() if c["name"] != exclude]
+        for alt in ref.split("|"):
+            alt = alt.strip()
+            if alt.startswith("@"):
+                key, _, stage = alt[1:].partition(":")
+                if key == "ground":
+                    pick = [c for c in cams if c.get("mount") == "ground"
+                            and (not stage or c["vehicle"] == stage)]
+                else:
+                    mine = [c for c in cams if c["vehicle"] == key]
+                    pick = [c for c in mine if c.get("mount", "onboard") == "onboard"] or mine
+                if pick:
+                    return pick[0]["name"]
+            elif any(c["name"] == alt for c in cams):
+                return alt
+        return None
 
     # --------------------------------------------------------------- director
     def director_state(self) -> dict[str, Any]:
@@ -202,7 +223,7 @@ class OverlayServer(Plugin):
             prog = self.resolve_camera(r.program)
             if not prog:
                 continue
-            pip = self.resolve_camera(r.pip) if r.pip else None
+            pip = self.resolve_camera(r.pip, exclude=prog) if r.pip else None
             prev = (self.director["program"], self.director["pip"])
             self._cut(prog, pip or "", f"auto: {ev.get('vehicle', '')} {ev.get('event')}")
             if r.hold_s:

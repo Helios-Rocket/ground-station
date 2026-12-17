@@ -84,6 +84,18 @@ plugins:
     height: 360
     fps: 30
 
+  # ======================================================================= GROUND
+  - name: sustainer_tracking_cam   # long lens at the ground station following the sustainer
+    vehicle: sustainer
+    type: video
+    mount: ground
+    # Simulated: zooms to keep the rocket framed; `aim=tracker:tracker_sustainer`
+    # puts it on the antenna tracker instead of a camera operator; `osd=1` adds a readout.
+    device: "sim:tracking?stage=sustainer&zoom=auto&aim=smooth"
+    width: 640
+    height: 360
+    fps: 30
+
   # ===================================================================== TRACKERS
   # One tracker per stage, each driven by its own auto-aim that only listens to
   # that stage's positions.

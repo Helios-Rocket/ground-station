@@ -13,7 +13,9 @@ Foundation / DirectShow (Windows) and V4L2 (Linux). Frames are:
 
 ``device: sim`` produces a synthetic test pattern so everything works without
 a camera; ``device: "sim:rocket?stage=sustainer&view=down"`` renders a simulated
-onboard camera from the simulated flight (see :mod:`helios_gs.sim.rocketcam`).
+onboard camera from the simulated flight (see :mod:`helios_gs.sim.rocketcam`);
+``device: "sim:tracking?stage=sustainer"`` a ground tracking camera following it
+(see :mod:`helios_gs.sim.trackcam`).
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from __future__ import annotations
 import queue
 import threading
 import time
-from typing import Any
+from typing import Any, Literal
 
 import cv2
 import numpy as np
@@ -55,6 +57,10 @@ class VideoOptions(BaseModel):
     reconnect_s: float = 2.0
     #: Frames buffered for the writer before dropping (and counting) the oldest.
     write_queue: int = 120
+    #: Where the camera is: ``onboard`` (on the vehicle) or ``ground`` (e.g. a
+    #: tracking camera following the vehicle). The broadcast director uses it:
+    #: ``@sustainer`` = that stage's onboard camera, ``@ground`` = a ground camera.
+    mount: Literal["onboard", "ground"] = "onboard"
 
 
 class _SimCamera:
@@ -121,6 +127,21 @@ class VideoSource(Plugin):
             maps = getattr(getattr(app, "config", None), "ui_settings", None)
             return RocketCamCapture(o.device, o.width or 640, o.height or 360, o.fps or 30.0,
                                     maps_dir=getattr(maps, "maps_dir", "maps"))
+        if isinstance(o.device, str) and o.device.startswith("sim:tracking"):
+            from ..sim.trackcam import TrackCamCapture
+
+            app = self.ctx.app
+            cfg = getattr(app, "config", None)
+            loc = getattr(getattr(cfg, "station", None), "location", None)
+            aim = None
+            ref = o.device.partition("aim=tracker:")[2].split("&")[0]
+            if ref and app is not None:
+                def aim() -> tuple[float, float] | None:
+                    st = getattr(app.plugins.get(ref), "state", None) or {}
+                    return (st["az"], st["el"]) if st.get("az") is not None else None
+            return TrackCamCapture(o.device, o.width or 640, o.height or 360, o.fps or 30.0,
+                                   maps_dir=getattr(getattr(cfg, "ui_settings", None), "maps_dir", "maps"),
+                                   station=(loc.lat, loc.lon) if loc else None, tracker_aim=aim)
         dev = int(o.device) if isinstance(o.device, str) and o.device.isdigit() else o.device
         cap = cv2.VideoCapture(dev, BACKENDS.get(o.backend, cv2.CAP_ANY))
         if not cap.isOpened():
