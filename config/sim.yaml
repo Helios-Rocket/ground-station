@@ -150,6 +150,8 @@ plugins:
   # Voice + stream captions for the countdown, events and milestones. engine:
   # none = captions only; auto = the OS voice (say / spd-say / PowerShell).
   - {name: announcer, type: announcer, engine: none, vehicle: ground}
+  # report.html in the session folder when both stages land (or the station stops).
+  - {name: report, type: report, vehicle: ground}
   - {name: overlay, type: overlay, port: 8765, vehicle: ground}
   - name: obs
     vehicle: ground

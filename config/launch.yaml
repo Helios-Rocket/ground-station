@@ -175,6 +175,8 @@ plugins:
   # =================================================================== LIVESTREAM
   - {name: milestones, type: milestones, vehicle: ground}   # "Higher than Everest" callouts
   - {name: announcer, type: announcer, engine: auto, vehicle: ground}  # range voice + captions
+  # report.html in the session folder when both stages land (or the station stops).
+  - {name: report, type: report, vehicle: ground}
   - {name: overlay, type: overlay, host: 127.0.0.1, port: 8765, vehicle: ground}
   - name: obs
     vehicle: ground
