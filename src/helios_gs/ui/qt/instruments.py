@@ -569,14 +569,14 @@ class ArcGauge(QWidget):
                        QPointF(c.x() + math.cos(a) * r1, c.y() - math.sin(a) * r1))
         # Text
         big = QFont()
-        big.setPixelSize(max(12, int(side * 0.2)))
+        big.setPixelSize(max(12, int(side * 0.22)))
         big.setBold(True)
         p.setFont(big)
         p.setPen(theme.color("text") if v is not None else theme.color("faint"))
         txt = "—" if v is None else f"{v:,.{self.decimals}f}"
         p.drawText(rect.adjusted(0, -side * 0.06, 0, 0), Qt.AlignmentFlag.AlignCenter, txt)
         small = QFont()
-        small.setPixelSize(max(9, int(side * 0.085)))
+        small.setPixelSize(max(9, int(side * 0.09)))
         p.setFont(small)
         p.setPen(theme.color("muted"))
         p.drawText(rect.adjusted(0, side * 0.22, 0, 0), Qt.AlignmentFlag.AlignCenter, self.unit)

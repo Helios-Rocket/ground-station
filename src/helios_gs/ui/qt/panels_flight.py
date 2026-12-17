@@ -422,19 +422,43 @@ class GaugesPanel(Panel):
         shown = [g for g in self.gauges if g.spec.get("vehicle") not in self.opts["hidden"]]  # type: ignore[attr-defined]
         for g in self.gauges:
             g.show_peak = self.opts["peaks"]
-            g.setMinimumSize(self.opts["min_px"], self.opts["min_px"])
+            # Small hard minimum so the grid can shrink and reflow; min_px is honoured
+            # by the column choice instead (else the panel could never get narrower).
+            g.setMinimumSize(56, 56)
         self._cols = self.columns()
         regrid(self.grid, shown, self._cols)
         for g in self.gauges:
             g.setVisible(g in shown)
 
     def columns(self) -> int:
-        """Fixed column count, or as many minimum-size gauges as fit the width."""
+        """Fixed column count, or the count that makes the gauges as big as the panel allows.
+
+        Each candidate column count gives a cell of ``width / cols`` by
+        ``height / rows``; the gauge is a circle, so its size is the smaller of
+        the two. Ties go to layouts that keep each stage on its own rows.
+        """
         if self.opts["columns"]:
             return int(self.opts["columns"])
-        n = len([g for g in self.gauges if g.spec.get("vehicle") not in self.opts["hidden"]])  # type: ignore[attr-defined]
-        fit = max(1, (self.width() - 12) // (self.opts["min_px"] + 8))
-        return max(1, min(n or 1, fit))
+        shown = [g for g in self.gauges if g.spec.get("vehicle") not in self.opts["hidden"]]  # type: ignore[attr-defined]
+        n = len(shown)
+        if n <= 1:
+            return 1
+        gap = 8
+        w = max(1, self.width() - 12)
+        top = self.grid.geometry().top() if self.grid.geometry().isValid() else 40
+        h = max(1, self.height() - top - 8)
+        per_stage = max(1, max(sum(1 for g in shown if g.spec.get("vehicle") == v)  # type: ignore[attr-defined]
+                               for v in {g.spec.get("vehicle") for g in shown}))  # type: ignore[attr-defined]
+        min_px = self.opts["min_px"]
+
+        def score(c: int) -> tuple[float, int, int]:
+            rows = math.ceil(n / c)
+            side = min((w - gap * (c - 1)) / c, (h - gap * (rows - 1)) / rows)
+            tidy = 1 if per_stage % c == 0 or c % per_stage == 0 else 0
+            return (round(side / 12), tidy, -c)  # 12 px buckets so tidiness can break near-ties
+
+        fit = max(1, (w + gap) // (min_px + gap))  # never squeeze below the minimum size
+        return max(range(1, min(n, fit) + 1), key=score)
 
     def resizeEvent(self, ev: Any) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(ev)

@@ -240,7 +240,7 @@ def test_log_scale_gives_the_first_seconds_room(qtbot):
     w.grab()
     assert n_log > w.labels_drawn  # more of the early events get labels
     ticks = nice_ticks(-20, 500, lambda t: t)
-    assert 0 in ticks and all(b - a >= 52 for a, b in zip(ticks, ticks[1:]))
+    assert 0 in ticks and all(b - a >= 52 for a, b in zip(ticks, ticks[1:], strict=False))
     assert fmt_tick(0) == "T-0" and fmt_tick(120) == "T+2m" and fmt_tick(-10) == "T−10s"
     assert fmt_tick(90) == "T+1:30"
 
@@ -269,3 +269,25 @@ def test_all_panels_tick_budget(qtbot, window):  # noqa: F811
     costs.sort()
     median = costs[len(costs) // 2]
     assert median < 30, f"median tick {median:.1f} ms; all: {costs}"
+
+
+def test_gauges_fill_the_panel(qtbot, window):  # noqa: F811
+    win, gs = window
+    gp = type(panel(win, "Gauges"))(panel(win, "Gauges").api)  # standalone: no scroll area
+    qtbot.addWidget(gp)
+    gp.show()
+    gp.set_options({"columns": 0, "min_px": 100})
+    n = len(gp.gauges)
+    assert n == 12
+    gp.resize(1500, 320)  # wide and short: one or two long rows
+    assert gp.columns() in (6, 12)
+    gp.resize(420, 1400)  # tall and narrow: few columns
+    assert gp.columns() <= 3, (gp.width(), gp.height(), gp.minimumSizeHint())
+    gp.resize(900, 600)  # balanced: the biggest gauges win (4 x 3 here)
+    c = gp.columns()
+    assert c in (3, 4, 6), c
+    rows = -(-n // c)
+    side = min(900 / c, 560 / rows)
+    assert side > 120  # bigger than the old fixed ~100 px gauges
+    gp.set_options({"columns": 5})
+    assert gp.columns() == 5
