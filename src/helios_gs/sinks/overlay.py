@@ -57,7 +57,7 @@ WEB_DIR = Path(__file__).with_name("overlay_web")
 THEMES = ("orbit", "hud", "minimal")
 LAYOUTS = ("full", "pip", "split")
 ELEMENTS = ("clock", "timeline", "stages", "map", "attitude", "callouts", "countdown", "brand",
-            "live", "lower_third", "ladder", "explainers", "captions")
+            "live", "lower_third", "ladder", "explainers", "captions", "poll")
 
 
 class DirectorRule(BaseModel):
@@ -115,7 +115,7 @@ class OverlayOptions(BaseModel):
     mjpeg_fps: float = 30.0
     jpeg_quality: int = 80
     patterns: list[str] = ["telemetry.*", "position.*", "tracker.*", "autoaim.*", "stream.*",
-                           "vehicle.*", "mission.*"]
+                           "vehicle.*", "mission.*", "poll.*"]
     #: Folder with replacement page files (``index.html``, ``overlay.css``, ``overlay.js``).
     web_dir: Path | None = None
     #: Offline maps for the mini-map (default: ``ui_settings.maps_dir``).

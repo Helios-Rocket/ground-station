@@ -46,8 +46,8 @@ The Stream panel (Ctrl+5, or tabbed at the bottom of the Flight layout) has:
   are separate from the ground-station display units.
 - **Elements**: checkboxes to hide or show each piece of the graphics: `clock`, `timeline`,
   `stages`, `map`, `attitude`, `callouts`, `countdown`, `brand`, `live`, `lower_third`,
-  `ladder` (altitude ladder), `explainers` (the plain-English line under callouts) and
-  `captions` (what the announcer says).
+  `ladder` (altitude ladder), `explainers` (the plain-English line under callouts),
+  `captions` (what the announcer says) and `poll` (the Go/No-Go board during a poll).
 - **Lower third**: a headline and a sub-line ("Sustainer passing 40,000 ft" / "Friends of Amateur
   Rocketry · Mojave Desert"), shown for *N* seconds (0 = until **Clear**).
 - **REPLAY**: replay the last *N* seconds of the program camera at ¼, ½ or full speed, with a

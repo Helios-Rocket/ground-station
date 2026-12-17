@@ -280,3 +280,23 @@ body.solid { background: #000; }
   background: rgba(6, 9, 13, .72); font: 600 26px var(--sans); color: #fff; letter-spacing: .3px;
 }
 #caption.countdown span { font: 700 34px var(--mono); letter-spacing: 2px; }
+
+/* Go/No-Go poll board */
+#poll {
+  position: absolute; z-index: 28; left: 48px; top: 150px; width: 440px; opacity: 0; transform: translateX(-30px);
+  transition: opacity .35s, transform .45s cubic-bezier(.2, .9, .25, 1); pointer-events: none;
+  background: rgba(6, 9, 13, .8); border-radius: 12px; padding: 14px 18px 16px; border-top: 3px solid #fff;
+}
+#poll.on { opacity: 1; transform: none; }
+.poll-h { font: 700 15px var(--sans); letter-spacing: 5px; color: var(--dim); margin-bottom: 8px; }
+#poll .pr { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; border-radius: 6px;
+  font: 600 24px var(--sans); }
+#poll .pr b { font: 800 22px var(--sans); letter-spacing: 2px; min-width: 90px; text-align: right; }
+#poll .pr.go b { color: #4caf50; } #poll .pr.nogo b { color: #ef5350; } #poll .pr.hold b { color: #ffb300; }
+#poll .pr.pending span { color: rgba(255, 255, 255, .6); }
+#poll .pr.cur { background: rgba(255, 255, 255, .1); animation: pollcur 1.2s ease-in-out infinite; }
+@keyframes pollcur { 50% { background: rgba(255, 255, 255, .18); } }
+#poll .pres { margin-top: 10px; text-align: center; padding: 8px; border-radius: 8px; font: 800 30px var(--sans);
+  letter-spacing: 5px; }
+#poll .pres.go { background: rgba(76, 175, 80, .25); color: #81c784; }
+#poll .pres.nogo { background: rgba(239, 83, 80, .25); color: #ef9a9a; }

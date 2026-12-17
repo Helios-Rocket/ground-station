@@ -42,7 +42,7 @@ ELEMENT_LABELS = {"clock": "Clock", "timeline": "Timeline", "stages": "Stage dat
                   "attitude": "Attitude", "callouts": "Event callouts", "countdown": "Final countdown",
                   "brand": "Branding", "live": "LIVE badge", "lower_third": "Lower third",
                   "ladder": "Altitude ladder", "explainers": "Explainers",
-                  "captions": "Announcer captions"}
+                  "captions": "Announcer captions", "poll": "Go/No-Go board"}
 
 
 def webengine_available() -> bool:

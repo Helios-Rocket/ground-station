@@ -131,7 +131,7 @@
     if (!LOCK && D.units) UNITS = D.units;
     else if (!Q.get("units") && S && S.site && S.site.units) UNITS = S.site.units;
     for (const el of ["clock", "timeline", "stages", "map", "attitude", "callouts", "countdown", "brand", "live",
-                      "lower_third", "ladder", "explainers"]) {
+                      "lower_third", "ladder", "explainers", "captions", "poll"]) {
       const on = !D.show || D.show[el] !== false;
       document.querySelectorAll(".el-" + el).forEach((n) => n.classList.toggle("hide-el", !on));
     }
@@ -747,6 +747,28 @@
       }
     }, 300);
   }
+  // Go/No-Go poll board (gonogo plugin): live during a poll, then the result for a while.
+  const POLL_TXT = { go: "GO", nogo: "NO-GO", hold: "HOLD", pending: "" };
+  let pollKey = "";
+  function drawPoll() {
+    const polls = (S && S.poll) || {}, el = $("poll");
+    const b = Object.values(polls)[0];
+    const now = Date.now() / 1000 + serverSkew;
+    const on = !!b && (b.active || (b.result && now - (b.result_t || 0) < (b.show_result_s || 15)));
+    el.classList.toggle("on", on);
+    if (!on) return;
+    const key = JSON.stringify([b.stations, b.current, b.result]);
+    if (key === pollKey) return;
+    pollKey = key;
+    const rows = b.stations.map((s) =>
+      `<div class="pr ${s.status}${s.name === b.current ? " cur" : ""}"><span>${esc(s.label)}</span>` +
+      `<b>${s.name === b.current && s.status === "pending" ? "…" : POLL_TXT[s.status]}</b></div>`).join("");
+    const res = b.result === "go" ? `<div class="pres go">GO FOR LAUNCH</div>`
+      : b.result === "nogo" ? `<div class="pres nogo">HOLD</div>` : "";
+    $("poll-rows").innerHTML = rows + res;
+  }
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
   // Announcer captions (event.announce), shown for a few seconds each.
   let captionAt = null;
   function drawCaption() {
@@ -792,6 +814,7 @@
       drawCallout(now);
       drawReplay();
       drawCaption();
+      drawPoll();
       drawScenes(now, dt);
       $("conn").classList.toggle("on", now - recvAt > 3000);
     }

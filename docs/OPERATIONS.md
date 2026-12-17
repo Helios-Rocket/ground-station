@@ -245,6 +245,23 @@ handheld GPS units want) or DMS. **Save GPX + KML** writes `recovery.gpx` and `r
 the session folder (Google Earth, Gaia, OnX, a handheld GPS). They are also written
 automatically when a stage lands or loses signal.
 
+**Go/No-Go**: the launch poll (with a `gonogo` plugin). **Start poll** calls each station in
+turn (Range safety, Booster avionics, Sustainer avionics, Tracking, Recovery, Stream by
+default); click the answer each station gives: **GO**, **NO-GO** or **HOLD**. With an announcer
+the calls are spoken ("Tracking?" … "All stations go. We are go for launch."), and the stream
+shows the poll board as it fills in (element `poll`). Any NO-GO or HOLD stops the poll. A ⚠ by a
+station means a plugin it `requires` isn't healthy (hover to see which); the operator's answer
+still decides. Configure the stations in the config:
+
+```yaml
+- name: gonogo
+  type: gonogo
+  vehicle: ground
+  stations:
+    - {name: range, label: Range safety}
+    - {name: tracking, label: Tracking, requires: [tracker_sustainer, tracker_booster]}
+```
+
 **Themes and units.** **View → Theme** switches between **dark**, **light** and **sunlight**
 (high contrast, for a laptop outdoors in the desert). **View → Units** switches imperial and
 metric for the whole window. Both are remembered. Config defaults are `ui_settings.theme` and
@@ -278,8 +295,9 @@ Recordings are always SI.
    (override); click AUTO to resume.
 6. **Video** tab: all cameras live. **Stream** tab: OBS connected, then start the stream.
 7. Announcer (if configured): type "radio check" in the Stream panel's VOICE box and listen.
-8. **Sky** tab: check where the sun will be relative to the flight path and the trackers.
-9. Banner shows **GO** → ready.
+8. **Go/No-Go** tab: run the poll before the count.
+9. **Sky** tab: check where the sun will be relative to the flight path and the trackers.
+10. Banner shows **GO** → ready.
 
 **After the flight**
 - **Recovery** tab: read the coordinates to the recovery team, or send them `recovery.gpx`.

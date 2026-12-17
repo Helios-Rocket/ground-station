@@ -177,6 +177,16 @@ plugins:
   - {name: announcer, type: announcer, engine: auto, vehicle: ground}  # range voice + captions
   # report.html in the session folder when both stages land (or the station stops).
   - {name: report, type: report, vehicle: ground}
+  - name: gonogo          # Go/No-Go poll; `requires` flags unhealthy plugins on the board
+    type: gonogo
+    vehicle: ground
+    stations:
+      - {name: range, label: Range safety}
+      - {name: booster, label: Booster avionics, requires: [booster_telemega]}
+      - {name: sustainer, label: Sustainer avionics, requires: [sustainer_fw, sustainer_winter]}
+      - {name: tracking, label: Tracking, requires: [tracker_sustainer, tracker_booster]}
+      - {name: recovery, label: Recovery}
+      - {name: stream, label: Stream, requires: [overlay, obs]}
   - {name: overlay, type: overlay, host: 127.0.0.1, port: 8765, vehicle: ground}
   - name: obs
     vehicle: ground
