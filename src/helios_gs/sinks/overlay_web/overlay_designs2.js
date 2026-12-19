@@ -387,7 +387,7 @@
       }
       const m = A.mission(), t = A.tPlus(m);
       const done = new Set(((m && m.events) || []).map((e) => e.event));
-      const next = ((m && m.plan) || []).filter((p) => !done.has(p.event) && p.t != null && t != null && p.t > t).sort((a, b) => a.t - b.t)[0];
+      const next = ((A.planShown() && m && m.plan) || []).filter((p) => !done.has(p.event) && p.t != null && t != null && p.t > t).sort((a, b) => a.t - b.t)[0];
       if (next) items.push(`<b>NEXT</b> ${A.eventName(next).toUpperCase()} EXPECTED IN ${Math.max(0, Math.round(next.t - t))} S`);
       const site = (A.S && A.S.site) || {};
       if (site.station_name) items.push(`<b>LIVE</b> FROM ${site.station_name.toUpperCase()}`);

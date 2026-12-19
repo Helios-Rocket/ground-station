@@ -116,8 +116,9 @@ its own setting, and the first value of each is the original look:
 | `arrange` | `floating`, `widgets`, `scorebar` | Data over the picture; each block (stages, clock, ladder) on its own card; or one band across the bottom |
 | `entrance` | `slide`, `wipe`, `pop`, `fade` | How callouts, the lower third and the poll come in |
 | `trim` | `bar`, `top`, `brackets`, `stripes`, `none` | Decoration on callouts and the poll |
-| `card_stages`, `card_clock`, `card_ladder` | `auto`, `on`, `off` | Put that block on its own card ("widget"); `auto` follows `arrange` |
-| `card_callout`, `card_captions` | `auto`, `on`, `off` | `off`: the text sits straight on the picture, no panel |
+| `card_stages`, `card_clock`, `card_timeline`, `card_ladder` | `auto`, `on`, `off`, `solid`, `glass`, `smoked`, `outline` | Put that block on its own card ("widget") or not. `auto` follows `arrange`; the timeline's `auto` follows the clock. When the clock and the timeline both have cards they share one. A material name puts the block on a card of that material, whatever `panels` says: gauges floating with the timeline on glass is `card_stages: off, card_timeline: glass`. |
+| `card_callout`, `card_captions` | the same | `off`: the text sits straight on the picture, no panel |
+| `plan` | `hidden`, `expected`, `windows` | The timeline (and the flightdeck, rails, HUD and newsroom "next" displays). `hidden`: only events, as they happen; the arc is the flight so far, with now at its right end. `expected`: the flight plan's times as hollow markers too. `windows`: also a band for each planned event that has a window (`t_min`, `t_max` in the `flight_state` plan). |
 
 Sliders (Stream panel → LOOK → Glass; numbers in `look`, `set_look` and URL parameters):
 

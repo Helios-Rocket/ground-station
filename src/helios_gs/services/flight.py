@@ -34,7 +34,7 @@ import math
 import time
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from ..core import attitude
 from ..core.messages import Message
@@ -75,12 +75,28 @@ def air_density(alt_msl: float) -> float:
 
 
 class PlanEvent(BaseModel):
-    """A planned timeline entry (e.g. from your OpenRocket sim)."""
+    """A planned timeline entry (e.g. from your OpenRocket sim).
+
+    ``t`` is the expected time; ``t_min``/``t_max`` (optional) the window it should fall in
+    (shown as a band on the livestream timeline). Give a window alone and ``t`` is its middle.
+    """
 
     event: str
-    t: float  # seconds after T-0
+    t: float | None = None  # seconds after T-0
+    t_min: float | None = None
+    t_max: float | None = None
     vehicle: str | None = None
     label: str | None = None
+
+    @model_validator(mode="after")
+    def _times(self) -> PlanEvent:
+        if self.t is None:
+            if self.t_min is None or self.t_max is None:
+                raise ValueError(f"plan {self.event}: give t, or both t_min and t_max")
+            self.t = (self.t_min + self.t_max) / 2
+        if self.t_min is not None and self.t_max is not None and self.t_min > self.t_max:
+            raise ValueError(f"plan {self.event}: t_min is after t_max")
+        return self
 
 
 class FlightStateOptions(BaseModel):

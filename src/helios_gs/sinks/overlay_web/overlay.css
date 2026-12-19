@@ -513,31 +513,56 @@ body.solid { background: #000; }
 #stage:is(.palette-swiss, .palette-paper) { --ptshadow: none; }
 #stage:is(.palette-swiss, .palette-paper) .live-dot { box-shadow: none; }
 
-/* cards ("widgets"): each block can sit on its own card. card_* = on / off / auto (auto follows
-   arrange: widgets puts every block on a card). */
-#stage:is(.arrange-widgets:not(.card_stages-off), .card_stages-on) .orbit-band { display: none; }
-#stage:is(.arrange-widgets:not(.card_stages-off), .card_stages-on) .orbit-stage,
-#stage:is(.arrange-widgets:not(.card_clock-off), .card_clock-on) .orbit-center,
-#stage:is(.arrange-widgets:not(.card_ladder-off), .card_ladder-on) .ladder {
+/* cards ("widgets"): each block can sit on its own card. overlay_look.js decides from card_* (auto
+   follows arrange) and puts cardon-<block> on the stage; a card with its own material also gets
+   mat-<material> (below), which redefines the panel variables for that block only. */
+#stage.cardon-stages .orbit-band { display: none; }
+#stage.cardon-stages .orbit-stage,
+#stage.cardon-clock.cardon-timeline .orbit-center,
+#stage.cardon-clock:not(.cardon-timeline) .orbit-clockbox,
+#stage.cardon-timeline:not(.cardon-clock) .orbit-tlbox,
+#stage.cardon-ladder .ladder {
   background-color: rgba(var(--pr), var(--pa));
   backdrop-filter: var(--pfilter); -webkit-backdrop-filter: var(--pfilter);
   box-shadow: var(--pshadow); border-radius: var(--rad); clip-path: var(--clip);
   color: var(--pt); text-shadow: var(--ptshadow);
 }
 /* three cards across the bottom: 28 | 520 | 36 | 720 | 36 | 520 | 28 */
-#stage:is(.arrange-widgets:not(.card_stages-off), .card_stages-on) .orbit-stage { padding: 14px 18px 16px; bottom: 28px; width: 484px; }
-#stage:is(.arrange-widgets:not(.card_stages-off), .card_stages-on) .orbit-stage:not(.right) { left: 28px; }
-#stage:is(.arrange-widgets:not(.card_stages-off), .card_stages-on) .orbit-stage.right { right: 28px; }
-#stage:is(.arrange-widgets:not(.card_clock-off), .card_clock-on) .orbit-center { bottom: 28px; padding: 12px 0 0; width: 720px; margin-left: -360px; }
+#stage.cardon-stages .orbit-stage { padding: 14px 18px 16px; bottom: 28px; width: 484px; }
+#stage.cardon-stages .orbit-stage:not(.right) { left: 28px; }
+#stage.cardon-stages .orbit-stage.right { right: 28px; }
+#stage:is(.cardon-clock, .cardon-timeline) .orbit-center { bottom: 28px; width: 720px; margin-left: -360px; }
+#stage.cardon-clock.cardon-timeline .orbit-center { padding: 12px 0 0; }
+/* clock and timeline on cards of their own: two cards, stacked with a gap */
+#stage.cardon-clock:not(.cardon-timeline) .orbit-clockbox { padding: 12px 0 14px; margin-bottom: 10px; }
+#stage.cardon-timeline:not(.cardon-clock) .orbit-tlbox { padding: 4px 0 0; margin-top: 10px; }
 /* the ladder card sits between the PiP and the booster card */
-#stage:is(.arrange-widgets:not(.card_ladder-off), .card_ladder-on) .ladder { right: 28px; top: 316px; width: 260px; height: 380px; padding: 10px 0; }
-#stage:is(.arrange-widgets:not(.card_stages-off), .card_stages-on) :is(.os-extra, .gauge .g-unit, .gauge .g-label),
-#stage:is(.arrange-widgets:not(.card_clock-off), .card_clock-on) .orbit-mission { color: var(--pd); }
-#stage:is(.palette-swiss, .palette-paper):is(.arrange-widgets:not(.card_stages-off), .card_stages-on) .gauge path:first-of-type { stroke: rgba(0, 0, 0, .14); }
-#stage:is(.palette-swiss, .palette-paper):is(.arrange-widgets:not(.card_clock-off), .card_clock-on) .orbit-timeline text { fill: var(--pt); stroke: none; }
-#stage:is(.palette-swiss, .palette-paper):is(.arrange-widgets:not(.card_clock-off), .card_clock-on) .orbit-timeline :is(path, .lead, .now) { stroke: var(--pt); }
-#stage:is(.palette-swiss, .palette-paper):is(.arrange-widgets:not(.card_ladder-off), .card_ladder-on) .ladder text { fill: var(--pd); text-shadow: none; }
-#stage:is(.arrange-widgets:not(.card_stages-off), .card_stages-on, .arrange-scorebar) .os-title .phase { color: var(--pd); border-color: var(--pline); }
+#stage.cardon-ladder .ladder { right: 28px; top: 316px; width: 260px; height: 380px; padding: 10px 0; }
+#stage.cardon-stages :is(.os-extra, .gauge .g-unit, .gauge .g-label),
+#stage.cardon-clock .orbit-mission { color: var(--pd); }
+#stage:is(.palette-swiss, .palette-paper).cardon-stages .gauge path:first-of-type { stroke: rgba(0, 0, 0, .14); }
+#stage:is(.palette-swiss, .palette-paper).cardon-timeline .orbit-timeline text { fill: var(--pt); stroke: none; }
+#stage:is(.palette-swiss, .palette-paper).cardon-timeline .orbit-timeline :is(path, .lead, .now) { stroke: var(--pt); }
+#stage:is(.palette-swiss, .palette-paper).cardon-ladder .ladder text { fill: var(--pd); text-shadow: none; }
+#stage:is(.cardon-stages, .arrange-scorebar) .os-title .phase { color: var(--pd); border-color: var(--pline); }
+/* a card's own material (card_<block> = solid / glass / smoked / outline): same recipes as the
+   panels-* materials, declared on the block so they win over the stage-wide ones */
+#stage .mat-solid { --pa: var(--op); --pfilter: var(--refract); --pshadow: 0 2px 0 rgba(0, 0, 0, .35); --ptshadow: none; }
+#stage .mat-glass {
+  --pa: var(--op);
+  --pfilter: var(--refract) blur(var(--blur)) saturate(1.6) brightness(1.08);
+  --pshadow: inset 0 1px 0 rgba(255, 255, 255, calc(var(--sheen) * .9)),
+    inset 0 0 0 1px rgba(255, 255, 255, calc(var(--sheen) * .45)),
+    inset 0 -18px 30px -24px rgba(255, 255, 255, calc(var(--sheen) * .5)),
+    0 14px 34px rgba(0, 0, 0, .28);
+  --ptshadow: 0 1px 2px rgba(0, 0, 0, .35);
+}
+#stage .mat-smoked {
+  --pa: var(--op);
+  --pfilter: var(--refract) blur(calc(var(--blur) * .15)) brightness(.55) saturate(.7) contrast(1.1);
+  --pshadow: inset 0 0 0 1px rgba(255, 255, 255, calc(var(--sheen) * .3)); --ptshadow: none;
+}
+#stage .mat-outline { --pa: 0; --pfilter: none; --pshadow: inset 0 0 0 1.5px var(--pline); --ptshadow: 0 1px 3px rgba(0, 0, 0, .9); }
 /* callout and captions without their card: text straight on the picture */
 #stage.card_callout-off #callout, #stage.card_captions-off #caption span {
   background-color: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; clip-path: none;
@@ -682,7 +707,7 @@ body.solid { background: #000; }
 #stage:is(.font-clean, .font-mission, .font-stencil, .font-typewriter, .font-terminal) .sep { margin: 0 -.18em; }
 /* Timeline labels: a soft halo over the picture, none on a card. */
 .orbit-timeline text { stroke: rgba(0, 0, 0, .6); stroke-width: 3px; }
-#stage:is(.arrange-widgets:not(.card_clock-off), .card_clock-on) .orbit-timeline text { stroke: none; }
+#stage.cardon-timeline .orbit-timeline text { stroke: none; }
 /* Wide display faces (Orbitron, Michroma) set at the size of a normal face look shouted:
    smaller and tighter for the small labels. */
 #stage:is(.font-orbitron, .font-space) .orbit-timeline text { font-size: 12.5px; letter-spacing: .6px; }
@@ -690,3 +715,5 @@ body.solid { background: #000; }
 #stage:is(.font-orbitron, .font-space) .ladder text.val { font-size: 12px; }
 #stage:is(.font-orbitron, .font-space) :is(.gauge .g-label, .gauge .g-unit) { font-size: 12px; letter-spacing: 1px; }
 #stage:is(.font-orbitron, .font-space) .orbit-mission { font-size: 12px; letter-spacing: 3px; }
+/* the window a planned event should fall in (Look → plan: windows) */
+.orbit-timeline .win { fill: none; stroke-width: 12; stroke-linecap: round; opacity: .45; }

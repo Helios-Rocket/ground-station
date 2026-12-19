@@ -60,9 +60,11 @@ THEME_LABELS = {
 LOOK_TABS: dict[str, tuple[str, ...]] = {
     "Type": ("font", "readout", "gauge", "motion", "bounce"),
     "Surface": ("panels", "corners", "palette", "trim", "entrance", "arrange", "finish", "tint", "vignette"),
-    "Cards": ("card_stages", "card_clock", "card_ladder", "card_callout", "card_captions"),
-    "Frame": ("camera", "trace"),
+    "Cards": ("card_stages", "card_clock", "card_timeline", "card_ladder", "card_callout", "card_captions"),
+    "Frame": ("camera", "trace", "plan"),
 }
+#: Menu names for look keys whose key alone would be unclear.
+LOOK_NAMES = {"plan": "Timeline plan"}
 NUMBER_LABELS = {"opacity": "Opacity %", "blur": "Blur px", "refraction": "Refraction",
                  "dispersion": "Dispersion", "sheen": "Edge light"}
 DATA_LABELS = {"speed": "Speed", "altitude": "Altitude", "vspeed": "Vertical speed",
@@ -87,11 +89,19 @@ LOOK_TIPS = {
     "camera": "Where the camera sits: whole screen, above a band holding the graphics (nothing covers "
               "the picture), or between letterbox bars",
     "trace": "Each stage's altitude over the flight, drawn faintly across the picture (any theme)",
-    "card_stages": "Stage gauges on their own card (auto: when Arrange is widgets)",
-    "card_clock": "Clock and timeline on their own card (auto: when Arrange is widgets)",
-    "card_ladder": "Altitude ladder on its own card (auto: when Arrange is widgets)",
-    "card_callout": "Callouts on a panel, or text straight on the picture (auto: on)",
-    "card_captions": "Captions on a panel, or text straight on the picture (auto: on)",
+    "card_stages": "Stage gauges on their own card (auto: when Arrange is widgets). "
+                   "A material (glass, smoked…) gives this card its own, whatever Panels says",
+    "card_clock": "Clock on its own card (auto: when Arrange is widgets); material: as for stages",
+    "card_timeline": "Timeline on its own card (auto: same as the clock; when both are on they "
+                     "share one card); material: as for stages",
+    "card_ladder": "Altitude ladder on its own card (auto: when Arrange is widgets); "
+                   "material: as for stages",
+    "card_callout": "Callouts on a panel, or text straight on the picture (auto: on); "
+                    "material: as for stages",
+    "card_captions": "Captions on a panel, or text straight on the picture (auto: on); "
+                     "material: as for stages",
+    "plan": "Timeline: hidden = only events, as they happen; expected = also the flight plan's times "
+            "(hollow); windows = the plan's t_min…t_max ranges as bands",
     "opacity": "How opaque panels and cards are",
     "blur": "How much glass blurs the picture behind it",
     "refraction": "Glass bends the picture behind it",
@@ -626,7 +636,7 @@ class StreamPanel(Panel):
             tab = next((t for t, keys in LOOK_TABS.items() if key in keys), "Surface")
             box = QComboBox()
             box.setToolTip(LOOK_TIPS.get(key, key))
-            label = key.removeprefix("card_").replace("_", " ").capitalize()
+            label = LOOK_NAMES.get(key) or key.removeprefix("card_").replace("_", " ").capitalize()
             for v in vals:
                 box.addItem(f"{label}: {v.replace('_', ' ')}", v)
             box.activated.connect(

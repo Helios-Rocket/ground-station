@@ -330,7 +330,7 @@
       const seen = new Set();
       const marks = [];
       for (const e of (m && m.events) || []) { seen.add(e.event); marks.push([e.t_plus, A.eventName(e), true]); }
-      for (const p of (m && m.plan) || []) if (!seen.has(p.event)) marks.push([p.t, A.eventName(p), false]);
+      for (const p of (A.planShown() && m && m.plan) || []) if (!seen.has(p.event)) marks.push([p.t, A.eventName(p), false]);
       c.textBaseline = "top";
       marks.sort((a, b) => a[0] - b[0]);
       const rowEnd = [-1e9, -1e9]; // labels on two rows; one that fits on neither is left out

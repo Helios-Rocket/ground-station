@@ -63,6 +63,8 @@ ELEMENTS = ("clock", "timeline", "stages", "map", "attitude", "callouts", "count
             "live", "lower_third", "ladder", "explainers", "captions", "poll", "milestones")
 #: The "look" of the graphics, independent of theme and layout. First value = default
 #: (the original look). See overlay_look.js.
+#: A block's card: auto / on / off, or on with its own material.
+CARD_VALUES = ("auto", "on", "off", "solid", "glass", "smoked", "outline")
 LOOKS: dict[str, tuple[str, ...]] = {
     #: Typeface (bundled in overlay_web/fonts, so it works offline).
     #: ``gothic`` is Century Gothic when the computer has it (it comes with Microsoft Office),
@@ -103,11 +105,18 @@ LOOKS: dict[str, tuple[str, ...]] = {
     #: Each stage's altitude over time, drawn faintly behind the graphics (any theme).
     "trace": ("off", "faint", "glow", "grid"),
     #: Which blocks sit on their own card ("widget"): auto follows ``arrange``.
-    "card_stages": ("auto", "on", "off"),
-    "card_clock": ("auto", "on", "off"),
-    "card_ladder": ("auto", "on", "off"),
-    "card_callout": ("auto", "on", "off"),
-    "card_captions": ("auto", "on", "off"),
+    #: Livestream timeline: only events as they happen; plus the flight plan's expected times
+    #: (hollow markers); or the plan's windows (``t_min``..``t_max``) as bands.
+    "plan": ("hidden", "expected", "windows"),
+    #: Each block on its own card ("widget") or not, and of which material: auto follows
+    #: ``arrange`` (the timeline follows the clock; callouts and captions default to a card),
+    #: on uses the ``panels`` material, a material name overrides it for that block alone.
+    "card_stages": CARD_VALUES,
+    "card_clock": CARD_VALUES,
+    "card_timeline": CARD_VALUES,
+    "card_ladder": CARD_VALUES,
+    "card_callout": CARD_VALUES,
+    "card_captions": CARD_VALUES,
 }
 #: Numeric look settings: (min, max, default). Panel opacity in %, blur in px, the glass
 #: effects (refraction: the picture bends behind the panel; dispersion: colours split at the

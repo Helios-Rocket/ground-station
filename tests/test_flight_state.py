@@ -161,3 +161,17 @@ def test_manual_t0_mode_does_not_auto_start(make_station):
     assert wait_for(lambda: "liftoff" in fs.tracks["sustainer"].events)
     assert fs.t0 is None and fs.mode == "idle"
     assert fs.event_log[0]["t_plus"] is None
+
+
+def test_plan_windows():
+    from pydantic import ValidationError
+
+    from helios_gs.services.flight import PlanEvent
+
+    assert PlanEvent(event="apogee", t_min=60, t_max=80).t == 70  # a window alone: its middle
+    assert PlanEvent(event="apogee", t=72, t_min=60, t_max=80).t == 72
+    bad_plans = ({"event": "apogee"}, {"event": "apogee", "t_min": 60},
+                 {"event": "x", "t": 1, "t_min": 5, "t_max": 2})
+    for bad in bad_plans:
+        with pytest.raises(ValidationError):
+            PlanEvent(**bad)

@@ -42,11 +42,47 @@
                     arrange: "floating", entrance: "slide", trim: "bar",
                     // frame: where the camera sits, and the altitude traces behind the graphics
                     camera: "full", trace: "off",
-                    card_stages: "auto", card_clock: "auto", card_ladder: "auto", card_callout: "auto",
-                    card_captions: "auto" };
+                    // timeline: events only as they happen, or with the plan's times / windows
+                    plan: "hidden",
+                    card_stages: "auto", card_clock: "auto", card_timeline: "auto", card_ladder: "auto",
+                    card_callout: "auto", card_captions: "auto" };
   // Numeric settings (sliders): become CSS variables, and drive the glass filter.
   const NUMBERS = { opacity: 82, blur: 18, refraction: 0, dispersion: 0, sheen: 35 };
-  const LOOK_CLASS = new RegExp(`^(${Object.keys(DEFAULT).join("|")})-`);
+  const LOOK_CLASS = new RegExp(`^(${Object.keys(DEFAULT).join("|")}|cardon)-`);
+
+  // ------------------------------------------------------------------ cards
+  // Each block is on a card or not ("cardon-<block>" on the stage), and a card may have its
+  // own material ("mat-<material>" on the block: it redefines the panel variables there).
+  const MATERIALS = ["solid", "glass", "smoked", "outline"];
+  function cardOn(k) {
+    const v = LOOK["card_" + k];
+    if (v === "off") return false;
+    if (v !== "auto") return true;
+    if (k === "callout" || k === "captions") return true;
+    if (k === "timeline") return cardOn("clock");
+    return LOOK.arrange === "widgets";
+  }
+  function cardMat(k) {
+    const v = LOOK["card_" + k];
+    if (MATERIALS.includes(v)) return v;
+    return k === "timeline" && v === "auto" ? cardMat("clock") : null;
+  }
+  function cards() {
+    const on = {};
+    for (const k of ["stages", "clock", "timeline", "ladder", "callout", "captions"]) on[k] = cardOn(k);
+    const together = on.clock && on.timeline; // one card around clock and timeline
+    const targets = [[".orbit-stage", cardMat("stages")], ["#ladder", cardMat("ladder")],
+                     ["#callout", cardMat("callout")], ["#caption", cardMat("captions")],
+                     [".orbit-center", together ? cardMat("clock") : null],
+                     [".orbit-clockbox", together ? null : cardMat("clock")],
+                     [".orbit-tlbox", together ? null : cardMat("timeline")]];
+    for (const [sel, mat] of targets) {
+      for (const el of stage.querySelectorAll(sel)) {
+        for (const m of MATERIALS) el.classList.toggle("mat-" + m, m === mat);
+      }
+    }
+    return Object.entries(on).filter(([, v]) => v).map(([k]) => "cardon-" + k);
+  }
   const LOOK = { ...DEFAULT };
   const stage = document.getElementById("stage");
 
@@ -62,7 +98,7 @@
       num[k] = isFinite(v) ? v : d;
     }
     glass(num);
-    const want = Object.entries(LOOK).map(([k, v]) => `${k}-${v}`);
+    const want = Object.entries(LOOK).map(([k, v]) => `${k}-${v}`).concat(cards());
     const have = stage.className.split(/\s+/).filter((c) => LOOK_CLASS.test(c));
     if (want.join(" ") !== have.join(" ")) {
       stage.className = stage.className.split(/\s+/)

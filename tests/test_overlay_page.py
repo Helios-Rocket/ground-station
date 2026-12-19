@@ -136,11 +136,61 @@ def test_timeline_labels_never_overlap_or_leave_the_frame(page):
         "plan": [{"event": e, "t": 20 + i * 3} for i, e in enumerate(evs)]}
     import json as _json
 
-    for t in (1, 8, 60, 119):
-        js(f"HELIOS.renderTimeline({_json.dumps(crowded)}, {t}, 120); 1")
-        n = js("document.querySelectorAll('#orbit-timeline text').length")
-        assert n >= 1, (t, n)
-        check_no_overlap(js)
+    for mode in ("hidden", "expected", "windows"):
+        gs.send_command("overlay", "set_look", key="plan", value=mode)
+        until(f"HELIOS_LOOK.LOOK.plan == '{mode}'")
+        for t in (1, 8, 60, 119):
+            js(f"HELIOS.renderTimeline({_json.dumps(crowded)}, {t}, 120); 1")
+            n = js("document.querySelectorAll('#orbit-timeline text').length")
+            assert n >= 1, (mode, t, n)
+            check_no_overlap(js)
+    assert not errors, errors
+
+
+def test_timeline_plan_modes(page):
+    """Events only by default; the plan's expected times (hollow) or windows (bands) on request."""
+    gs, view, js, until, errors = page
+    import json as _json
+
+    m = {"mode": "flight", "events": [{"event": "liftoff", "vehicle": "sustainer", "t_plus": 0}],
+         "plan": [{"event": "apogee", "vehicle": "sustainer", "t": 40, "t_min": 34, "t_max": 46},
+                  {"event": "main", "vehicle": "sustainer", "t": 90}]}
+    n = "document.querySelectorAll('#orbit-timeline %s').length"
+    count = (f"(HELIOS.renderTimeline({_json.dumps(m)}, 10, 120), "
+             f"JSON.stringify([{n % '.ev.done'}, {n % '.ev.todo'}, {n % '.win'}]))")
+    assert js("HELIOS_LOOK.LOOK.plan") == "hidden"
+    assert _json.loads(js(count)) == [1, 0, 0]  # only what has happened
+    # events only: "now" is the right end of the arc, the event to its left
+    now_x = js("+document.querySelector('#orbit-timeline .now').getAttribute('cx')")
+    ev_x = js("+document.querySelector('#orbit-timeline .ev.done').getAttribute('cx')")
+    assert now_x > 650 and ev_x < now_x
+    gs.send_command("overlay", "set_look", key="plan", value="expected")
+    until("HELIOS_LOOK.LOOK.plan == 'expected'")
+    assert _json.loads(js(count)) == [1, 2, 0]
+    gs.send_command("overlay", "set_look", key="plan", value="windows")
+    until("HELIOS_LOOK.LOOK.plan == 'windows'")
+    assert _json.loads(js(count)) == [1, 2, 1]  # a band only where the plan gives a window
+    assert not errors, errors
+
+
+def test_cards_per_block_with_their_own_material(page):
+    """Gauges floating, the timeline alone on a glass card, the ladder smoked."""
+    gs, view, js, until, errors = page
+    gs.send_command("overlay", "set_look", look={"arrange": "floating", "panels": "solid",
+                                                 "card_timeline": "glass", "card_ladder": "smoked"})
+    until("document.getElementById('stage').classList.contains('cardon-timeline')")
+    cls = js("document.getElementById('stage').className")
+    assert "cardon-clock" not in cls and "cardon-stages" not in cls and "cardon-ladder" in cls
+    assert js("document.querySelector('.orbit-tlbox').classList.contains('mat-glass')")
+    until("getComputedStyle(document.querySelector('.orbit-tlbox')).backdropFilter.includes('blur')")
+    assert js("getComputedStyle(document.querySelector('.orbit-clockbox')).backgroundColor") in (
+        "rgba(0, 0, 0, 0)", "transparent")
+    assert js("getComputedStyle(document.getElementById('orbit-sustainer')).backdropFilter") in ("none", "")
+    assert js("document.getElementById('ladder').classList.contains('mat-smoked')")
+    # clock and timeline both on: one card around both, the clock's material
+    gs.send_command("overlay", "set_look", look={"card_clock": "outline", "card_timeline": "auto"})
+    until("document.querySelector('.orbit-center').classList.contains('mat-outline')")
+    assert not js("document.querySelector('.orbit-tlbox').classList.contains('mat-glass')")
     assert not errors, errors
 
 

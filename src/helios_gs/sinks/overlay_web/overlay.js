@@ -413,11 +413,15 @@
   const EVENT_PRIO = { liftoff: 9, apogee: 8, separation: 7, landing: 6, main: 6, ignition: 5,
     drogue: 4, burnout2: 3, burnout: 3, max_q: 2, mach1: 2 };
   const TL_ROWS = [-18, 36, -44, 62]; // label baselines relative to the node
-  function tlPos(dt, span) {
+  // Position of an event ``dt`` seconds from now. With the plan shown, now is the top of the arc
+  // (past left, future right); events-only (``past``), now is the right end and the whole arc
+  // is the flight so far: events appear there as they happen and slide left.
+  function tlPos(dt, span, past = false) {
     const k = 8;
     const f = Math.sign(dt) * Math.log1p(Math.abs(dt) / k) / Math.log1p(span / k);
-    const a = Math.max(-1, Math.min(1, f)) * TLG.half;
-    return [TLG.cx + TLG.r * Math.sin(a), TLG.cy - TLG.r * Math.cos(a) + 0, Math.abs(f) <= 1];
+    const g = past ? 2 * Math.max(-1, Math.min(0, f)) + 1 : Math.max(-1, Math.min(1, f));
+    const a = g * TLG.half;
+    return [TLG.cx + TLG.r * Math.sin(a), TLG.cy - TLG.r * Math.cos(a) + 0, past ? f >= -1 && dt <= 0.5 : Math.abs(f) <= 1];
   }
   function tlClusters(nodes, gap) {
     const out = [];
@@ -467,17 +471,31 @@
     TL.textContent = "";
     if (!m) return;
     const yTop = TLG.cy - TLG.r - TL_TOP;
-    // Arc (past half solid).
-    const p0 = tlPos(-span, span), p1 = tlPos(span, span);
-    svg("path", { class: "arc", d: `M ${p0[0]} ${p0[1] - yTop} A ${TLG.r} ${TLG.r} 0 0 1 ${p1[0]} ${p1[1] - yTop}` }, TL);
-    svg("path", { class: "arc-done", d: `M ${p0[0]} ${p0[1] - yTop} A ${TLG.r} ${TLG.r} 0 0 1 ${TLG.cx} ${TL_TOP}` }, TL);
+    // plan: hidden (events as they happen), expected (planned times, hollow), windows (bands)
+    const mode = (LK && LK.LOOK.plan) || "hidden", past = mode === "hidden";
+    const pos = (dt) => tlPos(dt, span, past);
+    const arcD = (a, b) => `M ${a[0]} ${a[1] - yTop} A ${TLG.r} ${TLG.r} 0 0 1 ${b[0]} ${b[1] - yTop}`;
+    // Arc (the past solid).
+    const p0 = pos(-span), p1 = past ? pos(0) : pos(span), pNow = pos(0);
+    svg("path", { class: "arc", d: arcD(p0, p1) }, TL);
+    svg("path", { class: "arc-done", d: arcD(p0, pNow) }, TL);
     const done = new Set((m.events || []).map((e) => e.vehicle + ":" + e.event));
     const items = [];
     const name = (e) => e.label && e.label !== e.event ? e.label : (EVENT_NAMES[e.event] || e.event);
     for (const e of m.events || []) items.push({ t: e.t_plus, ev: e.event, label: name(e), v: e.vehicle, done: true });
-    for (const p of m.plan || []) {
+    for (const p of past ? [] : m.plan || []) {
       const vs = p.vehicle ? [p.vehicle] : STAGES;
-      for (const v of vs) if (!done.has(v + ":" + p.event)) items.push({ t: p.t, ev: p.event, label: name(p), v, done: false });
+      for (const v of vs) {
+        if (done.has(v + ":" + p.event)) continue;
+        items.push({ t: p.t, ev: p.event, label: name(p), v, done: false });
+        // The window it should happen in: a band along the arc (until it has happened).
+        if (mode === "windows" && p.t_min != null && p.t_max != null && p.t_max - t > -span) {
+          const a = pos(Math.max(-span, p.t_min - t)), b = pos(Math.min(span, p.t_max - t));
+          if (b[0] - a[0] > 0.5) {
+            svg("path", { class: "win", d: arcD(a, b), stroke: p.vehicle ? COLORS[p.vehicle] || "#fff" : "#fff" }, TL);
+          }
+        }
+      }
     }
     // Merge the same event of both stages within 1.5 s (liftoff, separation) into one node.
     items.sort((a, b) => a.t - b.t);
@@ -490,7 +508,7 @@
     const nodes = [];
     for (const it of merged) {
       if (it.t == null) continue;
-      const [x, y, inside] = tlPos(it.t - t, span);
+      const [x, y, inside] = pos(it.t - t);
       if (inside) nodes.push({ ...it, x, y: y - yTop });
     }
     nodes.sort((a, b) => a.x - b.x);
@@ -500,7 +518,7 @@
       svg("circle", { cx: n.x, cy: n.y, r: n.done ? 7 : 6, class: "ev " + (n.done ? "done" : "todo"),
                       stroke: col, fill: n.done ? col : undefined }, TL);
     }
-    svg("circle", { class: "now", cx: TLG.cx, cy: TL_TOP, r: 5, fill: "#fff" }, TL);
+    svg("circle", { class: "now", cx: pNow[0], cy: pNow[1] - yTop, r: 5, fill: "#fff" }, TL);
     const placed = [];
     clusters.sort((a, b) => b.prio - a.prio);
     // The same event of each stage apart (both apogees...): say whose it is.
@@ -547,7 +565,7 @@
   // Altitude ladder: a vertical scale of famous altitudes (from the milestones service),
   // with each stage's marker climbing past them and a dashed line at its peak.
   const LAD = $("ladder");
-  const LAD_H = 400, LAD_TOP = 20, LAD_CARD = ":is(.arrange-widgets:not(.card_ladder-off), .card_ladder-on)";
+  const LAD_H = 400, LAD_TOP = 20, LAD_CARD = ".cardon-ladder";
   const ladderPeak = { sustainer: 0, booster: 0 };
   let ladLast = 0;
   // The ladder is redrawn as markup and only touched when that markup changes: rebuilding it
@@ -785,7 +803,7 @@
     const evs = (m.events || []).slice(-4).map((e) => `<span class="tk" style="border-color:${COLORS[e.vehicle]}">${e.label.toUpperCase()} T+${e.t_plus.toFixed(1)}</span>`);
     const done = new Set((m.events || []).map((e) => e.vehicle + ":" + e.event));
     const t = tPlus(m) ?? -1e9;
-    const next = (m.plan || []).filter((p) => p.t > t && !done.has((p.vehicle || "sustainer") + ":" + p.event))
+    const next = planShown() && (m.plan || []).filter((p) => p.t > t && !done.has((p.vehicle || "sustainer") + ":" + p.event))
       .sort((a, b) => a.t - b.t)[0];
     if (next) evs.push(`<span class="tk next">NEXT ${(next.label || next.event).toUpperCase()} T+${Math.round(next.t)}</span>`);
     const html = evs.join("");
@@ -1048,7 +1066,9 @@
     const prog = (D.cameras || []).find((x) => x.name === D.program);
     return prog && STAGES.includes(prog.vehicle) ? prog.vehicle : "sustainer";
   };
-  const DA = { veh, rawVeh, mission, tPlus, fmtClock, U, ease, rd, fx, fmtInt, isLost, svg, setTxt,
+  // The flight plan's expected events on show (Look → plan), or only what has happened.
+  function planShown() { return !!LK && LK.LOOK.plan !== "hidden"; }
+  const DA = { planShown, veh, rawVeh, mission, tPlus, fmtClock, U, ease, rd, fx, fmtInt, isLost, svg, setTxt,
     STAGES, TITLES, PHASES, EVENT_NAMES, EXPLAIN, QTY, G0, spark, tracks, focusVeh, dataCfg,
     get profile() { return profile; },
     get COLORS() { return COLORS; }, get S() { return S; }, get D() { return D; }, get units() { return UNITS; },

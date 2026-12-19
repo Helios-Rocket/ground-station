@@ -132,7 +132,7 @@
       const items = [];
       const done = new Set();
       for (const e of m.events || []) { done.add(e.event); items.push([e.t_plus, A.eventName(e), true]); }
-      for (const p of m.plan || []) if (!done.has(p.event) && p.t != null) items.push([p.t, A.eventName(p), false]);
+      for (const p of (A.planShown() && m.plan) || []) if (!done.has(p.event) && p.t != null) items.push([p.t, A.eventName(p), false]);
       const end = Math.max(60, ...items.map((x) => x[0] || 0), t || 0) * 1.03;
       // Square-root time: the busy first seconds get room, the long descent is squeezed.
       const X = (s) => X0 + Math.sqrt(H.clamp(s / end, 0, 1)) * (X1 - X0);
