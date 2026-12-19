@@ -174,7 +174,8 @@ plugins:
 
   # =================================================================== LIVESTREAM
   - {name: milestones, type: milestones, vehicle: ground}   # "Higher than Everest" callouts
-  - {name: announcer, type: announcer, engine: auto, vehicle: ground}  # range voice + captions
+  # Range voice + stream captions; output: both = laptop speakers + the livestream audio.
+  - {name: announcer, type: announcer, engine: auto, output: both, vehicle: ground}
   # report.html in the session folder when both stages land (or the station stops).
   - {name: report, type: report, vehicle: ground}
   # Laptop disk space (recording time left) and battery: in Health/GO, and spoken alerts.

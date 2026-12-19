@@ -284,7 +284,9 @@ above the lower third (element `captions`).
   # voice: Samantha     # engine-specific voice name
   # rate: 190           # words per minute
   # units: metric
+  output: both          # both | speakers (laptop) | stream (livestream audio only)
   # command: ["piper-say", "{text}"]    # with engine: command
+  # render: ["piper", "--output_file", "{file}", "--text", "{text}"]  # engine: command, for the stream
   # event_lines: {apogee: "{Vehicle} apogee at {alt}!"}   # override any line
 ```
 
@@ -293,10 +295,24 @@ It also speaks `event.alert` messages (disk space, battery from the `system` plu
 been stale for `link_lost_s` (2 s), and "Sustainer signal back" when it returns (`link_alerts:
 false` turns this off).
 
-`engine: none` gives captions without a voice (the simulator config uses this). Late lines are
-dropped rather than queued, so the voice never falls behind the flight. Route the computer's
-audio to the PA, or into OBS as an audio source, so the stream hears it too. Commands
-(`cmd.announcer`): `say {text}`, `mute`, `unmute`, `test`.
+`engine: none` gives captions without a voice. Late lines are dropped rather than queued, so the
+voice never falls behind the flight. Commands (`cmd.announcer`): `say {text}`, `mute`,
+`unmute`, `test`.
+
+### The voice on the stream
+
+With `output: both` (the default) or `stream`, each line is also saved as a WAV file
+(`announcer/0001.wav`, … in the session folder, which also records every call) and the
+broadcast page plays it. **Setup scene** turns on *Control audio via OBS* for the Helios Overlay
+source. The voice then shows up in OBS's Audio Mixer as **Helios Overlay** and goes into the
+stream and the recording. You don't need to capture the laptop's audio, and the range can't
+leak into the stream through a microphone. To hear the stream mix in your headphones, set that
+source's monitoring to *Monitor and Output* in OBS (Advanced Audio Properties).
+
+The stream voice starts about half a second after the laptop voice, the time it takes to render
+the line. Countdown lines older than 3 s, and other lines older than 20 s, are skipped rather
+than played late. A page opened in a normal browser tab plays nothing until you click it
+(browser autoplay rules); OBS has no such restriction.
 
 ## Customising the page
 

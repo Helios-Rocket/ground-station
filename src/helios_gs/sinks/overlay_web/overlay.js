@@ -782,6 +782,32 @@
     }
     el.classList.toggle("on", on);
   }
+  // Announcer voice (event.announce_audio): play each new line once, in order, so the
+  // voice is part of the OBS Browser Source audio. Lines from before the page loaded
+  // are skipped; stale ones (e.g. after a long stall) too.
+  let audioSeen = null;
+  const audioQueue = [];
+  let audioBusy = false;
+  function queueAudio() {
+    const list = (S && S.audio) || [];
+    const newest = list.length ? list[list.length - 1].id : 0;
+    if (audioSeen === null) { audioSeen = newest; return; }
+    if (newest < audioSeen) audioSeen = 0; // station restarted: ids start again
+    for (const a of list) if (a.id > audioSeen) { audioQueue.push(a); audioSeen = a.id; }
+    playAudio();
+  }
+  function playAudio() {
+    if (audioBusy || !audioQueue.length) return;
+    const a = audioQueue.shift();
+    const age = Date.now() / 1000 + serverSkew - (a.t_wall || 0);
+    if (age > (a.kind === "countdown" ? 3 : 20)) { playAudio(); return; }
+    audioBusy = true;
+    const el = new Audio(a.url);
+    const next = () => { audioBusy = false; playAudio(); };
+    el.onended = next;
+    el.onerror = next;
+    el.play().catch(next); // a normal browser tab may block autoplay; OBS does not
+  }
   function drawReplay() {
     if (!replayInfo) return;
     const now = Date.now() / 1000 + serverSkew;
@@ -829,6 +855,7 @@
     applySite(s.site);
     applyDirector(s.director);
     queueCallouts();
+    queueAudio();
     const t = s.t;
     for (const v of STAGES) {
       const st = veh(v);
@@ -857,5 +884,6 @@
     ws.onclose = () => setTimeout(connect, 1000);
   }
   connect();
-  window.HELIOS = { get state() { return S; }, get director() { return D; }, fmtClock, U, renderTimeline, scenes };
+  window.HELIOS = { get state() { return S; }, get director() { return D; }, fmtClock, U, renderTimeline, scenes,
+                    get audioSeen() { return audioSeen; } };
 })();

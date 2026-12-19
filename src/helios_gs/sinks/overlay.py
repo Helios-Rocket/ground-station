@@ -410,6 +410,8 @@ class OverlayServer(Plugin):
                         self.milestones = (getattr(self, "milestones", []) + [m.data])[-30:]
                     elif name == "announce":
                         self.caption = m.data
+                    elif name == "announce_audio":
+                        self._announce_audio(m.data)
                     else:
                         self._on_event(m.data)
                     continue
@@ -420,6 +422,21 @@ class OverlayServer(Plugin):
                     self._revert = None
                     self.milestones = []
                     self.tracks = {}
+
+    def _announce_audio(self, d: Any) -> None:
+        """Announcer line rendered to a WAV: the page plays it (voice on the stream)."""
+        if not isinstance(d, dict) or "id" not in d or "file" not in d:
+            return
+        files = getattr(self, "_audio_files", None)
+        if files is None:
+            files = self._audio_files = {}
+        key = str(d["id"])
+        files[key] = Path(d["file"])
+        for old in list(files)[:-50]:
+            del files[old]
+        self.audio = (getattr(self, "audio", []) + [
+            {"id": d["id"], "url": f"/audio/{key}.wav", "t_wall": d.get("t_wall"),
+             "kind": d.get("kind")}])[-10:]
 
     def _track(self, v: str, st: dict[str, Any]) -> None:
         """Flight path per stage ([lon, lat, alt_agl], thinned) for pages that join late."""
@@ -479,6 +496,7 @@ class OverlayServer(Plugin):
         snap["site"] = self.site()
         snap["milestones"] = list(getattr(self, "milestones", []))
         snap["caption"] = getattr(self, "caption", None)
+        snap["audio"] = list(getattr(self, "audio", []))
         out = json.dumps(snap, default=_json_default)
         self._state_cache = (now, out)
         return out
@@ -538,6 +556,7 @@ class OverlayServer(Plugin):
             web.get("/video/{name}.jpg", self._jpeg),
             web.get("/tiles/{z}/{x}/{y}", self._tile),
             web.get("/brand/logo", self._logo),
+            web.get("/audio/{id}.wav", self._audio),
             web.get("/replay/{id}.mjpg", self._replay_mjpeg),
             web.get("/api/tracks", self._api_tracks),
         ])
@@ -621,6 +640,13 @@ class OverlayServer(Plugin):
         if not logo or not Path(logo).is_file():
             raise web.HTTPNotFound()
         return web.FileResponse(Path(logo))
+
+    async def _audio(self, request: web.Request) -> web.Response:
+        # Only files the announcer published: the id is a key, never a path.
+        path = getattr(self, "_audio_files", {}).get(request.match_info["id"])
+        if path is None or not path.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={"Content-Type": "audio/wav", "Cache-Control": "max-age=3600"})
 
     async def _api_state(self, request: web.Request) -> web.Response:
         return web.Response(text=self.state_json(), content_type="application/json")

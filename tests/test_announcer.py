@@ -1,8 +1,9 @@
 """Announcer: spoken lines for the countdown, flight events and milestones."""
 
+import sys
 import time
 
-from helios_gs.services.announcer import engine_command, spoken_alt, spoken_speed, words
+from helios_gs.services.announcer import engine_command, render_command, spoken_alt, spoken_speed, words
 from tests.conftest import wait_for
 from tests.test_streaming import free_port
 
@@ -140,3 +141,58 @@ def test_link_alert_waits_for_the_grace_period(make_station):
     assert ann.spoken == []
     ann._on_vehicle("booster", {"alt_agl": 1.0, "stale": ["alt_agl"]}, now=102.1)
     assert ann.spoken == ["Booster signal lost."]
+
+
+def test_render_commands():
+    say = render_command("say", "hi", "/x/1.wav", voice="Samantha")
+    assert say[:3] == ["say", "-v", "Samantha"] and say[-3:] == ["-o", "/x/1.wav", "hi"]
+    assert "--file-format=WAVE" in say
+    assert render_command("espeak-ng", "hi", "/x/1.wav")[-3:] == ["-w", "/x/1.wav", "hi"]
+    ps = render_command("powershell", "it's go", "C:/x/1.wav")
+    assert "SetOutputToWaveFile('C:/x/1.wav')" in ps[-1] and "it''s go" in ps[-1]
+    tts = ["tts", "{text}", "{file}"]
+    assert render_command("command", "hi", "f.wav", custom=tts) == ["tts", "hi", "f.wav"]
+    assert render_command("command", "hi", "f.wav", custom=["tts", "{text}"]) is None  # can't write a file
+    assert render_command("none", "hi", "f.wav") is None
+
+
+#: Writes 0.1 s of silence as a WAV to argv[1] (stands in for say -o / espeak -w).
+WAV_WRITER = ("import sys, wave; w = wave.open(sys.argv[1], 'wb'); w.setnchannels(1); "
+              "w.setsampwidth(2); w.setframerate(8000); w.writeframes(bytes(1600)); w.close()")
+
+
+def test_voice_on_the_stream_through_the_overlay(make_station):
+    import urllib.error
+    import urllib.request
+
+    port = free_port()
+    gs = make_station([
+        {"name": "ann", "type": "announcer", "engine": "command", "output": "stream",
+         "render": [sys.executable, "-c", WAV_WRITER, "{file}", "{text}"]},
+        {"name": "overlay", "type": "overlay", "port": port}])
+    audio = gs.bus.subscribe("event.announce_audio")
+    gs.start()
+    ann, ov = gs.plugin("ann"), gs.plugin("overlay")
+    assert ann.streams and not ann.speakers and "stream" in ann.status.detail
+    gs.send_command("ann", "say", text="Liftoff!")
+    assert wait_for(lambda: '"url": "/audio/1.wav"' in ov.state_json(), timeout=5)
+    msg = audio.drain()[0].data
+    assert msg["text"] == "Liftoff!" and msg["file"].endswith("announcer/0001.wav")
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/audio/1.wav", timeout=3) as r:
+        assert r.headers["Content-Type"] == "audio/wav" and r.read(4) == b"RIFF"
+    for bad in ("2", "..%2F..%2Fmanifest"):
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/audio/{bad}.wav", timeout=3)
+            raise AssertionError(bad)
+        except urllib.error.HTTPError as e:
+            assert e.code == 404
+    gs.send_command("ann", "mute")
+    gs.send_command("ann", "say", text="quiet")
+    assert wait_for(lambda: ann.spoken[-1] == "quiet", timeout=3)
+    time.sleep(0.3)
+    assert ann.status.counters.get("stream_lines") == 1  # muted: caption only
+
+
+def test_real_voices_are_silent_in_tests(make_station):
+    gs, ann, _ = station(make_station, engine="auto")
+    assert not ann.voiced and ann.status.detail == "captions only"

@@ -1,7 +1,11 @@
 """Shared fixtures: build a GroundStation from an inline config in a temp dir."""
 
 import gc
+import os
 import time
+
+# Never speak through the real OS voice during tests (engine: command still runs).
+os.environ.setdefault("HELIOS_SILENT", "1")
 
 import pytest
 

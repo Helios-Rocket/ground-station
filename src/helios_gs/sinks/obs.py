@@ -193,8 +193,10 @@ class ObsControl(Plugin):
             self.client.create_scene(o.scene)
         items = [i["sourceName"] for i in self.client.get_scene_item_list(o.scene).scene_items]
         name = f"{o.scene} Overlay"
+        # reroute_audio = "Control audio via OBS": the announcer voice the page plays
+        # goes into the stream mix (and OBS's meters), not the laptop speakers.
         settings = {"url": self._overlay_url(), "width": o.canvas[0], "height": o.canvas[1],
-                    "reroute_audio": False}
+                    "reroute_audio": True}
         if name in items:
             self.client.set_input_settings(name, settings, True)
         else:

@@ -15,6 +15,14 @@ Every line is also published on ``event.announce`` (``{"text", "kind",
 "t_wall"}``): the livestream overlay shows it as a caption (element
 ``captions``), so ``engine: none`` gives you captions without a voice.
 
+**Voice on the livestream** (``output: stream`` or ``both``, the default):
+each line is also rendered to a WAV file (``announcer/NNNN.wav`` in the
+session folder, so every call is recorded too) and published on
+``event.announce_audio``. The overlay page plays it, so with the OBS Browser
+Source's *Control audio via OBS* (set by Setup scene) the voice is part of
+the stream, without capturing the laptop's audio. ``speakers`` / ``both``
+also speak through the laptop speakers for the range.
+
 Lines are queued and spoken one at a time. Countdown calls are dropped if
 they would be late (``max_late_s``), other lines once they are older than
 ``max_age_s``, so the voice never falls behind the flight.
@@ -99,6 +107,52 @@ def spoken_speed(mps: float | None, units: str) -> str:
     return f"{words(round(mps * 2.236936 / 10) * 10)} miles per hour"
 
 
+#: Set (by the test suite) to keep the real OS voices quiet; ``command`` engines still run.
+SILENT = bool(os.environ.get("HELIOS_SILENT"))
+
+
+def _resolve(engine: str) -> str:
+    if engine != "auto":
+        return engine
+    system = platform.system()
+    if system == "Darwin":
+        return "say"
+    if system == "Windows":
+        return "powershell"
+    return next((e for e in ("spd-say", "espeak-ng", "espeak") if shutil.which(e)), "none")
+
+
+def render_command(engine: str, text: str, path: str, voice: str = "", rate: int = 0,
+                   custom: list[str] | None = None) -> list[str] | None:
+    """The argv that writes ``text`` as speech to the WAV file ``path``, or None if unavailable.
+
+    ``custom`` (engine ``command``) may use ``{text}`` and ``{file}``."""
+    if engine == "none":
+        return None
+    if engine == "command":
+        if not custom or not any("{file}" in a for a in custom):
+            return None
+        return [a.replace("{text}", text).replace("{file}", path) for a in custom]
+    engine = _resolve(engine)
+    if engine == "spd-say":  # speech-dispatcher cannot write files: use espeak if present
+        engine = next((e for e in ("espeak-ng", "espeak") if shutil.which(e)), "none")
+    if engine == "say":
+        return ["say", *(["-v", voice] if voice else []), *(["-r", str(rate)] if rate else []),
+                "--file-format=WAVE", "--data-format=LEI16@22050", "-o", path, text]
+    if engine in ("espeak", "espeak-ng"):
+        return [engine, *(["-v", voice] if voice else []), *(["-s", str(rate)] if rate else []),
+                "-w", path, text]
+    if engine == "powershell":
+        q, f = text.replace("'", "''"), path.replace("'", "''")
+        sel = f"$s.SelectVoice('{voice}');" if voice else ""
+        r = f"$s.Rate={max(-10, min(10, (rate - 175) // 20))};" if rate else ""
+        return ["powershell", "-NoProfile", "-Command",
+                "Add-Type -AssemblyName System.Speech;"
+                "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;"
+                f"{sel}{r}$s.SetOutputToWaveFile('{f}');$s.Speak('{q}');$s.Dispose()"]
+    return None
+
+
 def engine_command(engine: str, text: str, voice: str = "", rate: int = 0,
                    custom: list[str] | None = None) -> list[str] | None:
     """The argv that speaks ``text`` (blocking until done), or None if unavailable."""
@@ -106,14 +160,7 @@ def engine_command(engine: str, text: str, voice: str = "", rate: int = 0,
         return None
     if engine == "command":
         return [a.replace("{text}", text) for a in (custom or [])] or None
-    system = platform.system()
-    if engine == "auto":
-        if system == "Darwin":
-            engine = "say"
-        elif system == "Windows":
-            engine = "powershell"
-        else:
-            engine = next((e for e in ("spd-say", "espeak-ng", "espeak") if shutil.which(e)), "none")
+    engine = _resolve(engine)
     if engine == "say":
         return ["say", *(["-v", voice] if voice else []), *(["-r", str(rate)] if rate else []), text]
     if engine == "spd-say":
@@ -137,6 +184,12 @@ class AnnouncerOptions(BaseModel):
     engine: Literal["auto", "say", "spd-say", "espeak", "espeak-ng", "powershell", "command", "none"] = "auto"
     #: For engine: command, e.g. ["piper-say", "{text}"].
     command: list[str] = []
+    #: For engine: command, writing a WAV for the stream, e.g.
+    #: ["piper", "--output_file", "{file}", "--text", "{text}"].
+    render: list[str] = []
+    #: Where the voice goes: the laptop ``speakers``, the livestream (``stream``, played
+    #: by the overlay page into OBS), or ``both``.
+    output: Literal["speakers", "stream", "both"] = "both"
     voice: str = ""
     #: Words per minute (0 = engine default).
     rate: int = 0
@@ -182,14 +235,24 @@ class Announcer(Plugin):
         self._stale_since: dict[str, float] = {}
         self._lost: set[str] = set()
         self._proc: subprocess.Popen[bytes] | None = None
-        probe = engine_command(self.opts.engine, "x", custom=self.opts.command)
-        self.voiced = bool(probe) and shutil.which(probe[0]) is not None
-        if self.opts.engine not in ("none", "auto") and not self.voiced:
-            self.log.warning("speech engine %r not found: captions only", self.opts.engine)
+        o = self.opts
+        real = o.engine != "command"
+        probe = engine_command(o.engine, "x", custom=o.command)
+        self.speakers = (o.output in ("speakers", "both") and bool(probe)
+                         and shutil.which(probe[0]) is not None and not (SILENT and real))
+        rprobe = render_command(o.engine, "x", "x.wav", custom=o.render or o.command)
+        self.streams = (o.output in ("stream", "both") and bool(rprobe)
+                        and shutil.which(rprobe[0]) is not None and not (SILENT and real))
+        self.voiced = self.speakers or self.streams
+        self.audio_dir = self.ctx.session_dir / "announcer"
+        self._n_audio = 0
+        if o.engine not in ("none", "auto") and not self.voiced and not SILENT:
+            self.log.warning("speech engine %r not found: captions only", o.engine)
         self.subscribe("event.flight", "event.milestone", "event.poll", "event.alert", "mission.*",
                        "vehicle.*", handler=self._on_msgs, maxsize=20_000)
         self.accept_commands()
-        self.set_state(State.OK, "voice + captions" if self.voiced else "captions only")
+        where = " + ".join(w for w, on in (("speakers", self.speakers), ("stream", self.streams)) if on)
+        self.set_state(State.OK, f"voice ({where}) + captions" if self.voiced else "captions only")
 
     def on_stop(self) -> None:
         if self._proc and self._proc.poll() is None:
@@ -322,20 +385,48 @@ class Announcer(Plugin):
             if late > (self.opts.max_late_s if kind == "countdown" else self.opts.max_age_s):
                 self.count("dropped")
                 continue
-            argv = engine_command(self.opts.engine, text, self.opts.voice, self.opts.rate, self.opts.command)
-            if not argv:
-                continue
+            o = self.opts
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
             try:
-                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-                self._proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                              creationflags=flags)
-                while self._proc.poll() is None:
+                # Laptop speakers start first; the stream copy renders meanwhile.
+                argv = engine_command(o.engine, text, o.voice, o.rate, o.command) if self.speakers else None
+                if argv:
+                    self._proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL,
+                                                  stderr=subprocess.DEVNULL, creationflags=flags)
+                if self.streams:
+                    self._render(text, kind, t, flags)
+                while self._proc is not None and self._proc.poll() is None:
                     if self.sleep(0.05):
                         self._proc.kill()
                         return
             except OSError as e:
                 self.log.warning("speech failed: %s", e)
                 self.count("errors")
+            finally:
+                self._proc = None
+
+    def _render(self, text: str, kind: str, t_wall: float, flags: int) -> None:
+        """Speech -> WAV in the session folder, then ``event.announce_audio`` for the stream."""
+        o = self.opts
+        self.audio_dir.mkdir(parents=True, exist_ok=True)
+        self._n_audio += 1
+        path = self.audio_dir / f"{self._n_audio:04d}.wav"
+        argv = render_command(o.engine, text, str(path), o.voice, o.rate, o.render or o.command)
+        if not argv:
+            return
+        try:
+            subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           creationflags=flags, timeout=20, check=False)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            self.log.warning("rendering speech for the stream failed: %s", e)
+            self.count("errors")
+            return
+        if not path.is_file() or path.stat().st_size < 100:
+            self.count("errors")
+            return
+        self.count("stream_lines")
+        self.bus.publish("event.announce_audio", {"id": self._n_audio, "file": str(path), "text": text,
+                                                  "kind": kind, "t_wall": t_wall}, source=self.name)
 
 
 def _lower_first(s: str) -> str:
