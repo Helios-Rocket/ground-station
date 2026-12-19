@@ -170,3 +170,56 @@ def test_devices_panel_choose_again_after_unplug(qtbot, make_station, monkeypatc
     p.rescan(force=True)  # still held, and still pending
     p.rescan(force=True, user=True)
     assert combo.findData(b["device"]) >= 0
+
+
+def test_one_input_per_device(make_station, monkeypatch):
+    """Two inputs never read one device: a fixed path is refused, hwgrep:// takes the next one.
+
+    A loose hwgrep (CP210x) let the Featherweight input open the tracker's port too, and
+    both lost data ("device reports readiness to read but returned no data").
+    """
+    import os
+    import time
+    from types import SimpleNamespace
+
+    from serial.tools import list_ports
+
+    from helios_gs.core import transport
+
+    ptys = []
+    for _ in range(2):
+        master, slave = os.openpty()
+        ptys.append((master, os.ttyname(slave), slave))
+    paths = sorted(p for _, p, _ in ptys)
+    monkeypatch.setattr(list_ports, "grep", lambda rx: [SimpleNamespace(device=p) for p in paths])
+    gs = make_station([
+        {"name": "first", "type": "serial_lines", "port": "hwgrep://CP210", "reconnect_s": 0.2},
+        {"name": "second", "type": "serial_lines", "port": "hwgrep://CP210", "reconnect_s": 0.2},
+        {"name": "third", "type": "serial_lines", "port": paths[0], "reconnect_s": 0.2},
+    ])
+    gs.start()
+    try:
+        a, b, c = (gs.plugin(n) for n in ("first", "second", "third"))
+        # "third" names paths[0] outright: it gets it; the patterns share out the rest, and
+        # the one left without a free device says so (instead of reading someone else's).
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not (
+                transport.claimed_by(paths[0]) == "third" and c.connected.is_set()
+                and transport.claimed_by(paths[1]) in ("first", "second")):
+            time.sleep(0.05)
+        assert c.connected.is_set() and transport.claimed_by(paths[0]) == "third"
+        loser = b if transport.claimed_by(paths[1]) == "first" else a
+        deadline = time.monotonic() + 3
+        while "no free device" not in loser.status.detail and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not loser.connected.is_set() and "no free device" in loser.status.detail
+        assert "in use: " in loser.status.detail  # says who has them
+        # A fixed path someone else holds is refused outright.
+        with pytest.raises(Exception, match="in use by third"):
+            transport.open_transport(paths[0], owner="intruder")
+    finally:
+        gs.stop()
+        for master, _, slave in ptys:
+            os.close(master)
+            os.close(slave)
+    assert all(transport.claimed_by(p) is None for p in paths)  # released on close

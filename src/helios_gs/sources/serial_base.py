@@ -23,7 +23,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from ..core.plugin import Plugin, State, register_plugin
-from ..core.transport import Transport, open_transport
+from ..core.transport import Transport, open_transport, release, reserve
 
 
 class SerialOptions(BaseModel):
@@ -133,11 +133,13 @@ class SerialSource(Plugin):
             return
         self.log.info("port changed: %s -> %s", self.opts.port, port)
         self.opts.port = port
+        reserve(self.name, port)
         self._reopen.set()
         self.set_state(State.WAITING, f"switching to {port}")
 
     # -------------------------------------------------------------- main loop
     def on_start(self) -> None:
+        reserve(self.name, self.opts.port)
         self.accept_commands()
 
     def run(self) -> None:
@@ -145,7 +147,8 @@ class SerialSource(Plugin):
         while not self.stopping:
             self._reopen.clear()
             try:
-                ser = open_transport(o.port, o.baudrate, timeout=0.1)
+                ser = open_transport(o.port, o.baudrate, timeout=0.1, owner=self.name,
+                                     on_yield=self._reopen.set)
             except Exception as e:  # noqa: BLE001 - any open failure = retry later
                 self.set_state(State.WAITING, f"cannot open {o.port}: {e}")
                 if self._pause(o.reconnect_s):
@@ -154,8 +157,10 @@ class SerialSource(Plugin):
             self._ser = ser
             self.connected.set()
             self.count("connects")
-            self.set_state(State.WAITING, f"connected to {o.port}, no data yet")
-            self.log.info("connected to %s", o.port)
+            dev = getattr(ser, "port", None) or o.port  # hwgrep://… -> the device it chose
+            where = o.port if dev == o.port else f"{dev} ({o.port})"
+            self.set_state(State.WAITING, f"connected to {where}, no data yet")
+            self.log.info("connected to %s", where)
             try:
                 self.on_connect()
                 self._read_loop(ser)
@@ -170,6 +175,7 @@ class SerialSource(Plugin):
                     ser.close()
                 except Exception:  # noqa: BLE001
                     pass
+                release(self.name)  # the device is free for another input
             if self._pause(o.reconnect_s):
                 break
 

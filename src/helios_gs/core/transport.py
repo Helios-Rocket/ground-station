@@ -9,7 +9,18 @@ same plugin works against real hardware, a simulator, or a replay:
 ``loop://``                    pyserial loopback (tests).
 ``sim://<device>?k=v&...``     In-process simulator (see :mod:`helios_gs.sim`).
 ``replay://<path>?speed=1``    Re-feed a recorded ``.hgsraw`` file.
+``hwgrep://<regex>``           The first matching device no other input has
+                               (``&n=N``: the N-th; ``&skip_busy`` accepted).
 =============================  ==================================================
+
+**One input per device.** Each opener names itself (``owner``); a device another
+input already holds is refused ("in use by X"), so two readers never share a port
+(both would lose data). Real ports are also opened exclusively (no other program,
+e.g. a serial monitor, can open them meanwhile). :func:`release` frees the claim.
+
+A device named outright by an input (:func:`reserve`) is that input's: ``hwgrep://``
+passes over it even before it is opened, and an input that got it through a pattern
+is asked to move (``on_yield``) when its owner wants it.
 
 All returned objects support the subset of the pyserial API we use:
 ``read(n)``, ``write(b)``, ``in_waiting``, ``close()``, ``is_open``.
@@ -17,6 +28,7 @@ All returned objects support the subset of the pyserial API we use:
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from typing import Any, Protocol
@@ -39,8 +51,62 @@ def parse_params(query: str) -> dict[str, str]:
     return dict(parse_qsl(query, keep_blank_values=True))
 
 
-def open_transport(port: str, baudrate: int = 115200, timeout: float = 0.1) -> Transport:
-    """Open ``port`` and return a pyserial-compatible object."""
+_claims: dict[str, str] = {}  # device (macOS tty/cu folded together) -> owner
+_reserved: dict[str, str] = {}  # device named outright in an input's port -> that input
+_loose: dict[str, Any] = {}  # owner holding a device found by hwgrep -> "move" callback
+_claims_lock = threading.Lock()
+
+
+def _key(device: str) -> str:
+    return re.sub(r"^/dev/(tty|cu)\.", "/dev/", device)
+
+
+def claimed_by(device: str) -> str | None:
+    with _claims_lock:
+        return _claims.get(_key(device))
+
+
+def release(owner: str) -> None:
+    """Free every device ``owner`` holds."""
+    with _claims_lock:
+        for k in [k for k, v in _claims.items() if v == owner]:
+            del _claims[k]
+        _loose.pop(owner, None)
+
+
+def reserve(owner: str, port: str) -> None:
+    """``owner``'s port setting: a device path there is kept for it (patterns pass it by)."""
+    with _claims_lock:
+        for k in [k for k, v in _reserved.items() if v == owner]:
+            del _reserved[k]
+        if port and "://" not in port:
+            _reserved[_key(port)] = owner
+
+
+def _hwgrep(spec: str, owner: str | None) -> str:
+    """Resolve ``hwgrep://regex[&n=N][&skip_busy]`` to a device no other input holds."""
+    from serial.tools import list_ports
+
+    regex, *opts = spec.split("&")
+    n = next((int(o[2:]) for o in opts if o.startswith("n=") and o[2:].isdigit()), 0)
+    matches = sorted(p.device for p in list_ports.grep(regex))
+    with _claims_lock:
+        mine = (None, owner)
+        free = [d for d in matches if _claims.get(_key(d)) in mine and _reserved.get(_key(d)) in mine]
+        taken = {d: _claims.get(_key(d)) or _reserved[_key(d)] for d in matches if d not in free}
+    if n < len(free):
+        return free[n]
+    why = f"; in use: {', '.join(f'{d} by {o}' for d, o in taken.items())}" if taken else ""
+    raise serial.SerialException(f"no free device matches {regex!r}{why}")
+
+
+def open_transport(port: str, baudrate: int = 115200, timeout: float = 0.1,
+                   owner: str | None = None, on_yield: Any = None) -> Transport:
+    """Open ``port`` and return a pyserial-compatible object.
+
+    ``owner`` (the plugin's name) claims the device: no other owner can open it until
+    :func:`release`. Without an owner nothing is claimed or checked.
+    """
     if port.startswith("sim://"):
         from ..sim.devices import create_sim_device
 
@@ -54,7 +120,34 @@ def open_transport(port: str, baudrate: int = 115200, timeout: float = 0.1) -> T
             path, speed=float(params.get("speed", 1.0)), loop=params.get("loop") == "1",
             timeout=timeout,
         )
-    return serial.serial_for_url(port, baudrate=baudrate, timeout=timeout, write_timeout=1.0)
+    loose = port.startswith("hwgrep://")
+    if loose:
+        port = _hwgrep(port[len("hwgrep://"):], owner)
+    if "://" in port:  # socket://, loop://, rfc2217://: not a device to claim
+        return serial.serial_for_url(port, baudrate=baudrate, timeout=timeout, write_timeout=1.0)
+    with _claims_lock:
+        holder = _claims.get(_key(port))
+        move = _loose.get(holder) if holder and not loose else None
+        if not (owner and holder not in (None, owner)):
+            if owner:
+                _claims[_key(port)] = owner  # before opening, so two openers can't race
+                if loose and on_yield:
+                    _loose[owner] = on_yield
+            holder = None
+    if holder:
+        if move:  # it only found this device by a pattern: it moves, we retry shortly
+            move()
+            raise serial.SerialException(f"{port} is in use by {holder} (asked it to use another device)")
+        raise serial.SerialException(f"{port} is in use by {holder}")
+    try:
+        return serial.serial_for_url(port, baudrate=baudrate, timeout=timeout, write_timeout=1.0,
+                                     exclusive=True)
+    except Exception:
+        if owner:
+            with _claims_lock:
+                if _claims.get(_key(port)) == owner:
+                    del _claims[_key(port)]
+        raise
 
 
 class FakeSerial:
