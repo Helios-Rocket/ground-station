@@ -124,3 +124,49 @@ def test_devices_panel_presets(qtbot, make_station, tmp_path, monkeypatch):
                     and gs.plugin("ctl").opts.port == b2["device"], timeout=3000)
     listed[:] = [a2]
     assert p2.apply_preset("Launch") and "ports are present" in p2.status.text()
+
+
+def test_devices_panel_choose_again_after_unplug(qtbot, make_station, monkeypatch):
+    """Choose a device, unplug it, plug another, rescan: the new one is listed and can be chosen.
+
+    The box kept focus after the first choice, and focus froze its list for good.
+    """
+    pytest.importorskip("PySide6")
+    from helios_gs.ui.api import StationAPI
+    from helios_gs.ui.qt.panel_devices import DevicesPanel
+
+    a = port("/dev/cu.usbmodem1", **TEENSY)
+    b = port("/dev/cu.usbserial-B", vid=0x0403, pid=0x6015, manufacturer="FTDI", serial_number="B1")
+    c = port("/dev/cu.usbserial-C", vid=0x0403, pid=0x6015, manufacturer="FTDI", serial_number="C1")
+    listed = [a, b]
+    monkeypatch.setattr(StationAPI, "serial_ports", staticmethod(lambda: list(listed)))
+    gs = make_station([{"name": "rx", "type": "serial_lines", "port": "/dev/none"}])
+    gs.start()
+    p = DevicesPanel(StationAPI(gs))
+    qtbot.addWidget(p)
+    p.show()
+    combo = p.combos["rx"]
+    monkeypatch.setattr(combo.lineEdit(), "hasFocus", lambda: True)  # as after a click
+
+    def choose(dev):
+        i = combo.findData(dev)
+        assert i >= 0, f"{dev} not listed: {[combo.itemData(k) for k in range(combo.count())]}"
+        combo.setCurrentIndex(i)
+        combo.activated.emit(i)
+
+    choose(b["device"])
+    qtbot.waitUntil(lambda: gs.plugin("rx").opts.port == b["device"], timeout=3000)
+    listed[:] = [a, c]  # b unplugged, c plugged in
+    p.rescan(force=True, user=True)
+    assert "not plugged in" in combo.itemText(0)
+    choose(c["device"])
+    qtbot.waitUntil(lambda: gs.plugin("rx").opts.port == c["device"], timeout=3000)
+    # Rescan pressed with nothing changed still refreshes; a half-typed entry survives a timed scan.
+    combo.lineEdit().setText("sim://")
+    combo.lineEdit().setModified(True)
+    listed.append(b)
+    p.rescan(force=True)
+    assert combo.currentText() == "sim://"
+    p.rescan(force=True)  # still held, and still pending
+    p.rescan(force=True, user=True)
+    assert combo.findData(b["device"]) >= 0

@@ -81,7 +81,7 @@ class DevicesPanel(Panel):
         self.write_btn = QPushButton("Write to config")
         self.write_btn.clicked.connect(self._write_config)
         rescan = QPushButton("Rescan")
-        rescan.clicked.connect(lambda: self.rescan(force=True))
+        rescan.clicked.connect(lambda: self.rescan(force=True, user=True))
         bar.addWidget(self.write_btn)
         bar.addWidget(rescan)
         lay.addLayout(bar)
@@ -282,15 +282,26 @@ class DevicesPanel(Panel):
             self._say("No serial inputs in this configuration.")
 
     def _chosen(self, name: str, combo: QComboBox) -> None:
-        port = combo.currentData() or combo.currentText().strip()
+        typed = combo.lineEdit().isModified()
+        port = (combo.currentText().strip() if typed else None) or combo.currentData() \
+            or combo.currentText().strip()
+        combo.lineEdit().setModified(False)  # chosen: the next scan may refill this list
+        combo.lineEdit().clearFocus()
         if port:
             self.api.set_port(name, port)
             self._say(f"{name} → {port} (until restart; save a preset or write to config to keep it)")
             self._ports_key = ""
 
-    def _fill_combo(self, combo: QComboBox, current: str, used: dict[str, list[str]], me: str) -> None:
-        if combo.view().isVisible() or combo.lineEdit().hasFocus():
-            return  # the operator is choosing: don't pull the list from under them
+    def _fill_combo(self, combo: QComboBox, current: str, used: dict[str, list[str]], me: str,
+                    user: bool = False) -> bool:
+        """Refill one input's list. False = left alone because the operator is choosing.
+
+        Only an open list, or text being typed, holds it (not mere focus: after a choice the
+        box keeps focus, and that froze the list, so a newly plugged device never showed up).
+        Rescan pressed by the operator refills even half-typed text.
+        """
+        if combo.view().isVisible() or (combo.lineEdit().isModified() and not user):
+            return False
         combo.blockSignals(True)
         combo.clear()
         here = P.find(current, self.ports)
@@ -306,9 +317,11 @@ class DevicesPanel(Panel):
             combo.insertItem(0, current + missing, current)
             combo.setCurrentIndex(0)
         combo.setToolTip(_details(here) if here else current)
+        combo.lineEdit().setModified(False)
         combo.blockSignals(False)
+        return True
 
-    def rescan(self, force: bool = False) -> None:
+    def rescan(self, force: bool = False, user: bool = False) -> None:
         now = time.monotonic()
         if not force and now - self._last_scan < self.opts["scan_s"]:
             return
@@ -323,7 +336,7 @@ class DevicesPanel(Panel):
                      or p["device"].upper().startswith("COM")]
         inputs = self.api.serial_inputs()
         key = json.dumps([ports, inputs], sort_keys=True, default=str)
-        if key == self._ports_key:
+        if key == self._ports_key and not user:
             return
         self._ports_key = key
         self.ports = ports
@@ -332,9 +345,12 @@ class DevicesPanel(Panel):
             p = P.find(i["port"], ports)
             if p:
                 used.setdefault(p["device"], []).append(i["name"])
+        skipped = False
         for i in inputs:
             if i["name"] in self.combos:
-                self._fill_combo(self.combos[i["name"]], i["port"], used, i["name"])
+                skipped |= not self._fill_combo(self.combos[i["name"]], i["port"], used, i["name"], user)
+        if skipped:
+            self._ports_key = ""  # try that list again next scan, or it stays stale
         self.found.setText(f"Devices plugged in ({len(ports)})" if ports else
                            "No USB serial devices found: plug them in (and check cables carry data)")
         self.devices.setRowCount(len(ports))
