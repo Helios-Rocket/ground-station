@@ -3,7 +3,18 @@
 import sys
 import time
 
-from helios_gs.services.announcer import engine_command, render_command, spoken_alt, spoken_speed, words
+from helios_gs.services.announcer import (
+    countdown_energy,
+    engine_command,
+    pick_voice,
+    plain,
+    render_command,
+    say_markup,
+    spoken_alt,
+    spoken_speed,
+    ssml_markup,
+    words,
+)
 from tests.conftest import wait_for
 from tests.test_streaming import free_port
 
@@ -51,8 +62,8 @@ def test_speaks_events_once_with_units(make_station):
     gs.bus.publish("event.flight", {"event": "unknown_thing", "vehicle": "booster"}, source="flight")
     assert wait_for(lambda: len(ann.spoken) >= 2, timeout=3)
     time.sleep(0.2)
-    assert ann.spoken == ["Sustainer apogee, seventy-nine thousand nine hundred feet.",
-                          "Stage separation confirmed."]
+    assert ann.spoken == ["Sustainer apogee! seventy-nine thousand nine hundred feet!",
+                          "Stage separation confirmed!"]
     msgs = caps.drain()
     assert [m.data["text"] for m in msgs] == ann.spoken and msgs[0].data["kind"] == "event"
 
@@ -64,8 +75,8 @@ def test_milestones_and_vehicle_filter(make_station):
     gs.bus.publish("event.flight", {"event": "landing", "vehicle": "booster"}, source="flight")
     assert wait_for(lambda: len(ann.spoken) >= 2, timeout=3)
     time.sleep(0.2)
-    assert ann.spoken == ["Sustainer is now higher than Mt. Everest.",
-                          "Booster passes Airliner cruising altitude."]
+    assert ann.spoken == ["Sustainer is now higher than Mt. Everest!",
+                          "Booster passes Airliner cruising altitude!"]
 
 
 def test_countdown_calls_holds_and_recycle(make_station):
@@ -81,10 +92,10 @@ def test_countdown_calls_holds_and_recycle(make_station):
     assert ann.spoken == ["T minus ten.", "nine", "Hold, hold, hold.", "Count resumed.",
                           "eight", "seven", "six", "five", "four", "three"]
     gs.bus.publish("event.flight", {"event": "liftoff", "vehicle": "sustainer"}, source="flight")
-    assert wait_for(lambda: ann.spoken[-1].startswith("Liftoff!"), timeout=3)
+    assert wait_for(lambda: ann.spoken[-1].startswith("And liftoff!"), timeout=3)
     mission(gs, "idle", None)  # recycled: events can be said again next flight
     gs.bus.publish("event.flight", {"event": "liftoff", "vehicle": "sustainer"}, source="flight")
-    assert wait_for(lambda: sum(s.startswith("Liftoff!") for s in ann.spoken) == 2, timeout=3)
+    assert wait_for(lambda: sum(s.startswith("And liftoff!") for s in ann.spoken) == 2, timeout=3)
 
 
 def test_commands_and_overlay_caption(make_station):
@@ -126,11 +137,12 @@ def test_link_alerts_in_flight_only(make_station):
     gs.bus.publish("vehicle.sustainer", stale, source="flight")  # said once
     gs.bus.publish("vehicle.sustainer", {"phase": "coast", "alt_agl": 1500.0, "stale": []}, source="flight")
     assert wait_for(lambda: ann.spoken[-1:] == ["Sustainer signal back."], timeout=3)
-    assert ann.spoken == ["Liftoff! Liftoff of Helios.", "Sustainer signal lost.", "Sustainer signal back."]
+    assert ann.spoken == ["And liftoff! We have liftoff of Helios!", "Sustainer signal lost.",
+                          "Sustainer signal back."]
     gs.bus.publish("event.flight", {"event": "landing", "vehicle": "sustainer"}, source="flight")
     gs.bus.publish("vehicle.sustainer", stale, source="flight")  # landed: radios off is normal
     time.sleep(0.3)
-    assert ann.spoken[-1] == "Sustainer has landed."
+    assert ann.spoken[-1] == "Sustainer has landed. Welcome home!"
 
 
 def test_link_alert_waits_for_the_grace_period(make_station):
@@ -196,3 +208,52 @@ def test_voice_on_the_stream_through_the_overlay(make_station):
 def test_real_voices_are_silent_in_tests(make_station):
     gs, ann, _ = station(make_station, engine="auto")
     assert not ann.voiced and ann.status.detail == "captions only"
+
+
+def test_delivery_markup():
+    line = "And | *liftoff*! | We have liftoff of Helios!"
+    assert plain(line) == "And liftoff! We have liftoff of Helios!"
+    hot = say_markup(line, 1.0)
+    assert hot.startswith("[[rate +45]] [[pbas +3]]")
+    assert "[[pbas +7]] [[emph +]] liftoff [[emph -]] [[pbas -7]]" in hot and "[[slnc 280]]" in hot
+    assert say_markup("Disk almost full.", 0.0) == "Disk almost full."  # calm: untouched
+    assert say_markup("*two*", 2.0).count("[[pbas +11]]") == 1
+    ssml = ssml_markup("Fish & *chips* | now", 1.0)
+    assert ssml.startswith("<speak") and "&amp;" in ssml and '<break time="280ms"/>' in ssml
+    assert '<emphasis level="strong"><prosody pitch="+35%">chips</prosody></emphasis>' in ssml
+    say = engine_command("say", "*go*", energy=0.5)
+    assert say[0] == "say" and "[[emph +]] go" in say[-1]
+    esp = engine_command("espeak-ng", "*go*", energy=0.5)
+    assert esp[-2] == "-m" and esp[-1].startswith("<speak")
+    assert engine_command("command", "*go* | now", custom=["x", "{text}"]) == ["x", "go now"]
+    ps = render_command("powershell", "*go*", "C:/a.wav", energy=1.0)
+    assert "SpeakSsml(" in ps[-1] and "SetOutputToWaveFile('C:/a.wav')" in ps[-1]
+    assert countdown_energy(10) < countdown_energy(3) < countdown_energy(1) <= 1.0
+    assert countdown_energy(600) < countdown_energy(10)
+
+
+def test_pick_voice():
+    voices = [("Karen", "en_AU"), ("Lee (Premium)", "en_AU"), ("Samantha", "en_US"),
+              ("Bubbles", "en_US"), ("Moira", "en_IE")]
+    assert pick_voice("en_AU", voices) == "Lee (Premium)"  # premium first
+    assert pick_voice("en-ie", voices) == "Moira"
+    assert pick_voice("Karen", voices) == "Karen"
+    assert pick_voice("en_NZ", voices) == ""  # none installed: default voice
+    assert pick_voice("", voices) == ""
+    assert pick_voice("Some Voice", voices) == "Some Voice"  # unlisted name: let the engine try
+
+
+def test_voice_and_excitement_commands(make_station, tmp_path):
+    out = tmp_path / "argv.txt"
+    echo = ["sh", "-c", f'echo "$0" >> {out}', "{text}"]
+    gs, ann, _ = station(make_station, engine="command", command=echo)
+    st = gs.bus.subscribe("announcer.ann")
+    ann.voices = [("Karen", "en_AU"), ("Moira", "en_IE")]
+    gs.send_command("ann", "set_voice", voice="en_IE")
+    gs.send_command("ann", "set_excitement", value=5)
+    assert wait_for(lambda: ann.voice == "Moira" and ann.excitement == 2.0, timeout=3)
+    gs.send_command("ann", "voices")
+    assert wait_for(lambda: any(m.data.get("voice") == "Moira" and m.data.get("voices")
+                                for m in st.drain()), timeout=3)
+    gs.send_command("ann", "test")
+    assert wait_for(lambda: out.exists() and "Stand by for liftoff!" in out.read_text(), timeout=3)

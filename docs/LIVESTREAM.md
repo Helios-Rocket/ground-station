@@ -281,14 +281,29 @@ above the lower third (element `captions`).
   type: announcer
   vehicle: ground
   engine: auto          # auto | say | spd-say | espeak | espeak-ng | powershell | command | none
-  # voice: Samantha     # engine-specific voice name
+  voice: en_AU          # a voice name (Karen) or a locale: the best installed voice for it
+  excitement: 1.0       # 0 = flat, 1 = lively (default), 2 = hype
   # rate: 190           # words per minute
   # units: metric
   output: both          # both | speakers (laptop) | stream (livestream audio only)
   # command: ["piper-say", "{text}"]    # with engine: command
   # render: ["piper", "--output_file", "{file}", "--text", "{text}"]  # engine: command, for the stream
-  # event_lines: {apogee: "{Vehicle} apogee at {alt}!"}   # override any line
+  # event_lines: {apogee: "{Vehicle} apogee! | *{alt}*!"}   # override any line
 ```
+
+**Voice and delivery.** Use the Stream panel's VOICE row to switch voices live. Australian voices
+are listed first. **Calm / Lively / Hype!** sets how fired up the announcer sounds, and **Test**
+says "Stand by for liftoff!" in the current voice. Each line has its own energy: liftoff, stage 2
+ignition and apogee are called all-out, the countdown builds from ten to one, and alerts and the
+poll stay calm. In a line, `*word*` makes that word punch (higher pitch plus emphasis) and `|` adds
+a dramatic pause. That works in `event_lines` and in lines you type in the Stream panel, and
+captions show the plain text. On macOS this uses `say`'s pitch, rate, emphasis and pause commands;
+on Linux (espeak-ng) and Windows it uses SSML.
+
+macOS includes **Karen** (Australian). For a much more natural voice, download **Karen (Premium)**
+or **Lee (Premium)** in System Settings → Accessibility → Spoken Content → System Voice → Manage
+Voices, then restart the station. `voice: en_AU` picks a Premium voice over the standard one when
+one is installed.
 
 It also speaks `event.alert` messages (disk space, battery from the `system` plugin; option
 `alerts`) and the Go/No-Go poll (option `polls`). In flight it calls out link problems: "Sustainer signal lost" when a stage's altitude has

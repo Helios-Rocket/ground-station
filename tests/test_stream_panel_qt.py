@@ -97,3 +97,23 @@ def test_announcer_row_says_and_mutes(qtbot, window):  # noqa: F811
     assert sp.say_text.text() == ""
     sp.mute.setChecked(True)
     qtbot.waitUntil(lambda: ann.muted, timeout=3000)
+
+
+def test_voice_picker_and_energy(qtbot, window):  # noqa: F811
+    win, gs = window
+    sp = panel(win, "Stream")
+    ann = gs.plugin("announcer")
+    ann.voices = [("Samantha", "en_US"), ("Karen", "en_AU"), ("Thomas", "fr_FR"), ("Lee", "en_AU")]
+    ann.voiced = True
+    gs.send_command("announcer", "voices")  # republish the list
+    qtbot.waitUntil(lambda: (sp.tick(True), sp.voice_box.count())[1] == 5, timeout=3000)
+    labels = [sp.voice_box.itemText(i) for i in range(sp.voice_box.count())]
+    assert labels[0] == "Default voice" and labels[1:3] == ["Karen  ·  en_AU", "Lee  ·  en_AU"]
+    assert labels[-1].startswith("Thomas")  # other languages last
+    sp.voice_box.setCurrentIndex(2)
+    sp.voice_box.activated.emit(2)
+    qtbot.waitUntil(lambda: ann.voice == "Lee", timeout=3000)
+    sp.energy_box.setCurrentIndex(2)
+    sp.energy_box.activated.emit(2)
+    qtbot.waitUntil(lambda: ann.excitement == 1.8, timeout=3000)
+    qtbot.waitUntil(lambda: (sp.tick(True), sp.voice_box.currentData())[1] == "Lee", timeout=3000)

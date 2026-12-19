@@ -58,7 +58,7 @@ class StreamPanel(Panel):
 
     def __init__(self, api: Any):
         super().__init__(api)
-        self.sub = api.subscribe("stream.*", "director.*")
+        self.sub = api.subscribe("stream.*", "director.*", "announcer.*")
         self.obs = api.plugin_names("obs")
         overlays = api.plugin_names("overlay")
         self.overlay = overlays[0] if overlays else None
@@ -188,10 +188,26 @@ class StreamPanel(Panel):
         self.mute = QCheckBox("Mute voice")
         self.mute.setToolTip("Captions keep showing on the stream")
         self.mute.toggled.connect(lambda on: self._send_to(self.announcer, "mute" if on else "unmute"))
+        self.voice_box = QComboBox()
+        self.voice_box.setToolTip("Announcer voice (installed voices; get more natural Premium voices in "
+                                  "System Settings → Accessibility → Spoken Content)")
+        self.voice_box.activated.connect(
+            lambda _i: self._send_to(self.announcer, "set_voice", voice=self.voice_box.currentData() or ""))
+        self.energy_box = QComboBox()
+        for label, v in (("Calm", 0.3), ("Lively", 1.0), ("Hype!", 1.8)):
+            self.energy_box.addItem(label, v)
+        self.energy_box.setCurrentIndex(1)
+        self.energy_box.setToolTip("How fired up the announcer sounds")
+        self.energy_box.activated.connect(
+            lambda _i: self._send_to(self.announcer, "set_excitement", value=self.energy_box.currentData()))
+        test = QPushButton("Test")
+        test.setToolTip("\"Stand by for liftoff!\" in the current voice")
+        test.clicked.connect(lambda: self._send_to(self.announcer, "test"))
+        self._voices_shown: list[Any] | None = None
         al = QHBoxLayout()
         al.addWidget(self._caption("VOICE"))
         al.addWidget(self.say_text, 1)
-        for w in (say, self.mute):
+        for w in (say, self.voice_box, self.energy_box, test, self.mute):
             al.addWidget(w)
         self.announce_row = QWidget()
         self.announce_row.setLayout(al)
@@ -310,6 +326,29 @@ class StreamPanel(Panel):
         except Exception as e:  # noqa: BLE001
             self.msg.setText(f"error: {e}")
 
+    def _apply_announcer(self, a: dict[str, Any]) -> None:
+        """Voice list (once) and the current voice / excitement from ``announcer.<name>``."""
+        voices = a.get("voices") or []
+        if voices != self._voices_shown:
+            self._voices_shown = voices
+            self.voice_box.clear()
+            self.voice_box.addItem("Default voice", "")
+            # Locale order: Australian first, then the other English voices, then the rest.
+            def key(v: list[str]) -> tuple[int, str, str]:
+                loc = v[1]
+                return (0 if loc == "en_AU" else 1 if loc.startswith("en") else 2, loc, v[0])
+            for name, loc in sorted(voices, key=key):
+                self.voice_box.addItem(f"{name}  ·  {loc}", name)
+        i = self.voice_box.findData(a.get("voice") or "")
+        if i >= 0 and i != self.voice_box.currentIndex():
+            self.voice_box.setCurrentIndex(i)
+        self.voice_box.setEnabled(bool(a.get("voiced")))
+        ex = a.get("excitement")
+        if isinstance(ex, (int, float)):
+            j = min(range(self.energy_box.count()), key=lambda k: abs(self.energy_box.itemData(k) - ex))
+            if j != self.energy_box.currentIndex():
+                self.energy_box.setCurrentIndex(j)
+
     def _say(self) -> None:
         text = self.say_text.text().strip()
         if text:
@@ -400,6 +439,8 @@ class StreamPanel(Panel):
             latest[m.topic.partition(".")[0]] = m.data
         if "director" in latest:
             self._apply_director(latest["director"])
+        if isinstance(latest.get("announcer"), dict):
+            self._apply_announcer(latest["announcer"])
         s = latest.get("stream")
         if s is None:
             return

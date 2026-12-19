@@ -151,7 +151,7 @@ plugins:
   # none = captions only; auto = the OS voice (say / spd-say / PowerShell).
   # output: both = laptop speakers + the livestream (the overlay page plays it
   # into OBS); speakers or stream for just one.
-  - {name: announcer, type: announcer, engine: auto, output: both, vehicle: ground}
+  - {name: announcer, type: announcer, engine: auto, output: both, voice: en_AU, vehicle: ground}
   # report.html in the session folder when both stages land (or the station stops).
   - {name: report, type: report, vehicle: ground}
   # Go/No-Go poll board (Go/No-Go panel; voiced by the announcer, shown on the stream).
