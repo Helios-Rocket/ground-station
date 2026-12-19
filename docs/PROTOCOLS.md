@@ -136,6 +136,15 @@ The firmware also accepts `1`/`2`/`0` and `STATUS`, is case-insensitive, and end
   each module's channel from `FREQ_BASE_MHZ`; verify against the datasheets), address, air data
   rate and FEC setting.
 
+**WINTER's radio settings** (from its working C driver): **915 MHz, SF7, 250 kHz bandwidth,
+CR 4/5, preamble 12, explicit (variable-length) header, CRC off.** An E32 can't be set to these:
+it only offers six "air data rate" presets (0.3k–19.2k), and Ebyte doesn't publish the spreading
+factor, bandwidth or sync word behind each one. It also adds its own framing. So unless one
+preset happens to match (test all six against the real transmitter), the E32s won't hear WINTER.
+To receive it for sure, the receiver needs radios whose SX1276 is reachable directly over SPI
+(e.g. RFM95W or Ebyte E19-915M20S), set to exactly these values. That would also give real RSSI
+and SNR per packet instead of the link-quality estimate.
+
 ## Antenna tracker: ✅
 
 Firmware: [firmware/Antenna_Tracker/Antenna_Tracker.ino](../firmware/Antenna_Tracker/Antenna_Tracker.ino),
@@ -179,6 +188,9 @@ command before it is sent.
 
 1. Tracker mechanics: servo or DC motor + encoder/pot per axis, gear ratios, travel, home switches.
 2. APro framing and message set (WINTER and Eos), plus the Eos OTA telemetry/control protocol.
+   WINTER's radio settings (SF7 / 250 kHz / CR 4/5 / preamble 12 / CRC off) don't map onto an E32 air-rate
+   preset: test the E32s against the real transmitter, or move the receiver to SPI SX1276 modules. Also
+   needed: WINTER's sync word.
    Diversity receiver: confirm the `FREQ_BASE_MHZ` channel bases (862 / 900 MHz) against the E32 datasheets.
 3. Which USB-serial chip each device uses (for stable `hwgrep://` names), and which TeleBT
    listens to which vehicle.
