@@ -262,7 +262,12 @@
     if (!el) return;
     const mode = LOOK.readout === "odometer" ? "odo" : LOOK.readout === "segment" ? "seg" : "txt";
     if (el._mode === mode && el._text === text) return;
-    if (mode === "txt") el.textContent = text;
+    if (mode === "txt") {
+      // a monospace comma takes a whole digit's width: wrap it so CSS can tuck it in
+      if (text.includes(",")) {
+        el.innerHTML = text.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`).replace(/,/g, '<i class="sep">,</i>');
+      } else el.textContent = text;
+    }
     else if (mode === "seg") segments(el, text, el._mode !== "seg");
     else odometer(el, text, el._mode !== "odo");
     el.classList.toggle("ro-seg", mode === "seg");

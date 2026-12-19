@@ -169,7 +169,7 @@ body.solid { background: #000; }
 .ladder text { font: 700 14px var(--sans); letter-spacing: 1px; fill: rgba(255, 255, 255, .72); text-anchor: end;
   text-shadow: 0 1px 2px rgba(0, 0, 0, .95), 0 0 1px rgba(0, 0, 0, .9); }
 .ladder text.passed { fill: #fff; font-weight: 700; }
-.ladder text.val { font: 700 13px var(--mono); text-anchor: start; }
+.ladder text.val { font: 700 13px var(--sans); font-variant-numeric: tabular-nums; letter-spacing: .5px; text-anchor: start; }
 .ladder .peak { stroke: #fff; stroke-width: 2; stroke-dasharray: 3 3; }
 
 /* Lower third */
@@ -671,3 +671,18 @@ body.solid { background: #000; }
 /* Wide faces on small dials: keep the digits clear of the needle hub. */
 #stage.gauge-dial:is(.font-space, .font-orbitron) .gauge .g-val { font-size: 22px; top: 126px; }
 .ro-seg .seg-cell { display: contents; }
+
+/* ------------------------------------------------------------ typographic details */
+/* A monospace comma is as wide as a digit: tuck it in so "12,977" reads as one number. */
+.sep { font-style: normal; }
+#stage:is(.font-clean, .font-mission, .font-stencil, .font-typewriter, .font-terminal) .sep { margin: 0 -.18em; }
+/* Timeline labels: a soft halo over the picture, none on a card. */
+.orbit-timeline text { stroke: rgba(0, 0, 0, .6); stroke-width: 3px; }
+#stage:is(.arrange-widgets:not(.card_clock-off), .card_clock-on) .orbit-timeline text { stroke: none; }
+/* Wide display faces (Orbitron, Michroma) set at the size of a normal face look shouted:
+   smaller and tighter for the small labels. */
+#stage:is(.font-orbitron, .font-space) .orbit-timeline text { font-size: 12.5px; letter-spacing: .6px; }
+#stage:is(.font-orbitron, .font-space) .ladder text { font-size: 12px; letter-spacing: .4px; }
+#stage:is(.font-orbitron, .font-space) .ladder text.val { font-size: 12px; }
+#stage:is(.font-orbitron, .font-space) :is(.gauge .g-label, .gauge .g-unit) { font-size: 12px; letter-spacing: 1px; }
+#stage:is(.font-orbitron, .font-space) .orbit-mission { font-size: 12px; letter-spacing: 3px; }

@@ -253,6 +253,27 @@
     return { el: g, val, peak, needle, key: "g" + (gaugeN++), num: g.querySelector(".g-val"), unit: g.querySelector(".g-unit"),
              label: g.querySelector(".g-label"), last: "" };
   }
+  // The number sits inside the ring whatever the font: a wide font (or a 5-digit altitude)
+  // is scaled down to the ring's inner width. Measured only when the length or font changes.
+  let fitGen = 0;
+  if (document.fonts) document.fonts.addEventListener("loadingdone", () => { fitGen++; });
+  function fitGauge(g, text) {
+    const key = `${text.length}|${stage.className.match(/\b(font|readout|gauge)-\S+/g)}|${fitGen}`;
+    if (key === g.fitKey) return;
+    const now = performance.now();
+    if (g.fitRetry && now < g.fitRetry) return;
+    const n = g.num;
+    n.style.transform = "";
+    const box = g.el.getBoundingClientRect().width;
+    const r = document.createRange();
+    r.selectNodeContents(n);
+    const w = r.getBoundingClientRect().width;
+    if (!box || !w) { g.fitRetry = now + 500; return; } // not on screen: look again later
+    g.fitRetry = 0;
+    g.fitKey = key;
+    const k = Math.min(1, box * 0.7 / w);
+    if (k < 0.995) n.style.transform = `scale(${k.toFixed(3)})`;
+  }
   function setGauge(g, frac, text, unit, peakFrac, shake = 0) {
     frac = Math.max(0, Math.min(1, frac || 0));
     if (LK && LK.physical()) { // a needle has mass: it overshoots, settles and shivers under thrust
@@ -270,6 +291,7 @@
     g.needle.setAttribute("transform", `translate(${GA.cx} ${GA.cy}) rotate(${(GA.start + GA.span * frac).toFixed(2)})`);
     if (text !== g.last) { g.last = text; }
     if (LK) LK.setNum(g.num, text); else g.num.textContent = text;
+    fitGauge(g, text);
     if (g.unit.textContent !== unit) g.unit.textContent = unit;
     if (peakFrac != null && peakFrac > 0.01) {
       const a = (GA.start + GA.span * Math.min(1, peakFrac)) * Math.PI / 180;
@@ -420,11 +442,25 @@
     tlLast = now;
     const m = mission();
     // Drawn offscreen and copied only when it changed: no needless rebuilds (flicker).
+    const font = LK ? LK.LOOK.font : "";
+    if (font !== tlFont) { tlFont = font; tlTextH = 0; }
     TL = TL_OFF;
     renderTimeline(m, m ? tPlus(m) ?? 0 : 0, (S.site && S.site.timeline_s) || 120);
     TL = TL_LIVE;
     const h = TL_OFF.innerHTML;
     if (h !== tlHtml) { tlHtml = h; TL_LIVE.replaceChildren(...TL_OFF.childNodes); }
+  }
+  // Height of a timeline label in the current font (reset when the font changes).
+  let tlTextH = 0, tlFont = null;
+  if (document.fonts) document.fonts.addEventListener("loadingdone", () => { tlTextH = 0; tlHtml = ""; });
+  // Does a label box (with 3 px to spare) cross the arc between x0 and x1?
+  function tlCrossesArc(box, x0, x1, yTop) {
+    const a = Math.max(box[0], x0), b = Math.min(box[2], x1);
+    if (a > b) return false;
+    const y = (x) => TLG.cy - Math.sqrt(Math.max(0, TLG.r * TLG.r - (x - TLG.cx) ** 2)) - yTop;
+    const xs = [a, b, Math.max(a, Math.min(b, TLG.cx))];
+    const lo = Math.min(...xs.map(y)), hi = Math.max(...xs.map(y));
+    return hi > box[1] - 3 && lo < box[3] + 3;
   }
   function renderTimeline(m, t, span) {
     TL.textContent = "";
@@ -466,27 +502,40 @@
     svg("circle", { class: "now", cx: TLG.cx, cy: TL_TOP, r: 5, fill: "#fff" }, TL);
     const placed = [];
     clusters.sort((a, b) => b.prio - a.prio);
+    // The same event of each stage apart (both apogees...): say whose it is.
+    const count = {};
+    for (const c of clusters) count[c.lead.label] = (count[c.lead.label] || 0) + 1;
     for (const c of clusters) {
       const n = c.lead;
       const tx = svg("text", { class: n.done ? "done" : "todo" }, TL);
       tx.textContent = n.label.toUpperCase();
+      if (count[n.label] > 1 && STAGES.includes(n.v)) {
+        const who = svg("tspan", { class: "more", dx: 5 }, tx);
+        who.textContent = n.v === "sustainer" ? "SUS" : "BST";
+      }
       if (c.items.length > 1) {
-        const more = svg("tspan", { class: "more", dx: 8 }, tx);
+        const more = svg("tspan", { class: "more", dx: 5 }, tx);
         more.textContent = "+" + (c.items.length - 1);
       }
       const w = tx.getComputedTextLength() + 8;
+      const th = tlTextH || (tlTextH = tx.getBBox().height || 18);
       const cx = Math.max(w / 2 + 2, Math.min(TL_W - w / 2 - 2, n.x));
       let ok = false;
       for (let r = 0; r < TL_ROWS.length && !ok; r++) {
         const by = n.y + TL_ROWS[r];
-        const box = [cx - w / 2, by - 15, cx + w / 2, by + 4];
-        if (placed.some((b) => !(box[2] < b[0] || box[0] > b[2] || box[3] < b[1] || box[1] > b[3]))) continue;
+        const box = [cx - w / 2, by - th * 0.8, cx + w / 2, by + th * 0.2];
+        // 6 px between labels side by side, 4 px between rows
+        if (placed.some((b) => !(box[2] + 6 < b[0] || box[0] > b[2] + 6 || box[3] + 4 < b[1] || box[1] > b[3] + 4))) continue;
+        if (tlCrossesArc(box, p0[0], p1[0], yTop)) continue; // never written across the line
         placed.push(box);
         tx.setAttribute("x", cx);
         tx.setAttribute("y", by);
-        if (r >= 2 || Math.abs(cx - n.x) > 4) { // leader line to the node
+        // Leader line for labels on the far rows: straight down (or up) to the node; one nudged
+        // in from the edge keeps its line inside the label, never a diagonal across the arc.
+        const lx = Math.max(box[0] + 6, Math.min(box[2] - 6, n.x));
+        if (r >= 2 && Math.abs(lx - n.x) < 1) {
           const y0 = TL_ROWS[r] < 0 ? by + 5 : by - 17;
-          svg("line", { class: "lead", x1: n.x, y1: n.y + (TL_ROWS[r] < 0 ? -8 : 8), x2: cx, y2: y0 }, TL);
+          svg("line", { class: "lead", x1: n.x, y1: n.y + (TL_ROWS[r] < 0 ? -8 : 8), x2: n.x, y2: y0 }, TL);
         }
         ok = true;
       }
@@ -497,7 +546,7 @@
   // Altitude ladder: a vertical scale of famous altitudes (from the milestones service),
   // with each stage's marker climbing past them and a dashed line at its peak.
   const LAD = $("ladder");
-  const LAD_H = 400, LAD_X = 240, LAD_TOP = 20;
+  const LAD_H = 400, LAD_TOP = 20, LAD_CARD = ":is(.arrange-widgets:not(.card_ladder-off), .card_ladder-on)";
   const ladderPeak = { sustainer: 0, booster: 0 };
   let ladLast = 0;
   // The ladder is redrawn as markup and only touched when that markup changes: rebuilding it
@@ -524,6 +573,8 @@
     const shown = all.filter((ms) => ms.value <= top * 1.02);
     if (shown.length) top = Math.max(top, shown[shown.length - 1].value * 1.05);
     const ladH = Math.round(ladderRoom());
+    // On a card the readout must stay inside it: everything moves left.
+    const LAD_X = stage.matches(LAD_CARD) ? 168 : 240;
     // sqrt scale: low milestones (buildings, Whitney) don't all pile up at the bottom
     const Y = (h) => +(LAD_TOP + ladH * (1 - Math.sqrt(Math.max(0, h) / top))).toFixed(1);
     let h = `<line class="rail" x1="${LAD_X}" y1="${Y(0)}" x2="${LAD_X}" y2="${Y(top)}"/>`;
