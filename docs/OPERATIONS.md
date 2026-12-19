@@ -311,8 +311,10 @@ Recordings are always SI.
    radio/vehicle isn't transmitting yet.
 3. **Debug** tab: watch the raw lines from each radio. Rising `crc_errors` in Health means a
    radio link problem.
-4. **Trackers** tab: Enable → Home → Point to a known landmark. Check the azimuth convention
-   (true north) and set `az_offset` if needed. Check that the tracker location isn't "NOT SET".
+4. **Trackers** tab: Enable → Home → Point to a known landmark. If it misses, aim the mount at
+   the landmark and send `ZERO <az> <el>` then `SAVE` to the tracker (Debug tab send box). See
+   [PROTOCOLS.md](PROTOCOLS.md#antenna-tracker-). Alternatively,
+   set `az_offset` in the config. Check that the tracker location isn't "NOT SET".
 5. Put the trackers in **AUTO** when the vehicles report GPS. The auto-aim line shows the
    computed az/el/range. Any manual **Point** switches that tracker to MANUAL right away
    (override); click AUTO to resume.

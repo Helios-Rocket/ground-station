@@ -59,7 +59,7 @@ def test_each_tracker_follows_its_own_stage(make_station):
     assert s.connected.wait(2) and b.connected.wait(2)
     gs.send_command("trk_s", "enable")
     gs.send_command("trk_b", "enable")
-    assert wait_for(lambda: s.state["device_state"] == "enabled" and b.state["device_state"] == "enabled")
+    assert wait_for(lambda: s.state["device_state"] == "idle" and b.state["device_state"] == "idle")
     # After separation: sustainer high and north, booster low and east.
     for _ in range(3):
         gs.bus.publish("position.sus", {"lat": 33.00, "lon": -106.97, "alt_m": 6400.0})

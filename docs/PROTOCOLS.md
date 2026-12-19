@@ -136,29 +136,70 @@ The firmware also accepts `1`/`2`/`0` and `STATUS`, is case-insensitive, and end
   each module's channel from `FREQ_BASE_MHZ`; verify against the datasheets), address, air data
   rate and FEC setting.
 
-## Antenna tracker: 🚧
+## Antenna tracker: ✅
 
-Code: [protocols/tracker.py](../src/helios_gs/protocols/tracker.py). The placeholder is a
-newline-terminated ASCII protocol:
+Firmware: [firmware/Antenna_Tracker/Antenna_Tracker.ino](../firmware/Antenna_Tracker/Antenna_Tracker.ino)
+(Alfredo NoU2 / ESP32). Codec: [protocols/tracker.py](../src/helios_gs/protocols/tracker.py).
+Simulator: `sim://tracker` speaks the same protocol.
+
+USB serial at 115200 baud. Lines of ASCII ending in `\n`, case-insensitive. Angles are in
+degrees: azimuth clockwise from **true** north, elevation above the horizon.
 
 | GS → tracker | | Tracker → GS | |
 |---|---|---|---|
-| `ENABLE` / `DISABLE` | motors on/off | `POS <az> <el> [state]` | periodic feedback (≈10 Hz) |
-| `HOME` / `RESET` | home / reboot | `ACK <cmd>` | accepted |
-| `POINT <az> <el>` | degrees, 2 dp | `ERR <text>` | rejected / fault |
-| `STATUS` | immediate `POS` | | |
+| `HELLO` | sent on connect | `ID HELIOS-TRACKER <fw> <proto> <name>` | reply, also sent at boot |
+| `ENABLE` / `DISABLE` | motors on/off; ENABLE clears a fault | `POS <az> <el> <state> <taz> <tel>` | position, state and target (10 Hz) |
+| `POINT <az> <el>` | 2 dp; no ACK, `POS` confirms it | `ACK <cmd>` | accepted |
+| `STOP` | stop where it is | `ERR <text>` | rejected, or a fault |
+| `JOG <daz> <del>` | move by that much | `CFG <key> <value>` | a setting |
+| `HOME` | find home switches, go to park | `# <text>` | comment / help |
+| `ZERO <az> <el>` | "it points at az/el right now" | | |
+| `STATUS` | `POS` now; the station's heartbeat | | |
+| `SET k v` / `GET k` / `CONFIG` | settings | | |
+| `SAVE` / `DEFAULTS` / `RESET` | to flash / factory / reboot | | |
 
-To implement the real protocol, subclass `TrackerCodec` (encode methods + `decode(line)`), then
-set `codec: my_module:MyCodec` on each tracker. Binary protocols work too: also give the tracker
-plugin a framer (see [PLUGINS.md](PLUGINS.md)).
+States: `disabled`, `idle` (on target), `moving`, `homing`, `nolink`, `limit` (the target was
+out of reach, so it went to the nearest reachable point) and `fault`.
 
-Conventions: azimuth is degrees clockwise from **true** north, elevation is degrees above the
-horizon. `az_offset` corrects mechanical misalignment for auto-aim. `el_min`/`el_max` clamp every
-command.
+**Safety.**
+- The tracker boots disabled.
+- **Link watchdog:** if nothing arrives from the station for `link_timeout` seconds (default
+  3 s), the tracker holds still in state `nolink`.
+- The station plugin sends `STATUS` whenever it hasn't sent anything for `heartbeat_s`
+  (default 1 s).
+- Every target is clamped to the axis limits.
+
+**Axes.** Each axis is configured with `SET` and kept with `SAVE`. The `kind` setting picks
+the drive:
+- `servo`: a hobby servo on servo port 1–4. This is the default (az = port 1, el = port 2).
+- `enc`: a DC motor on motor port 1–6 with a quadrature encoder, closed loop with PID and an
+  optional home switch.
+- `pot`: a DC motor with a potentiometer on an ADC pin.
+
+Motion is speed- and acceleration-limited.
+
+With `flip 1`, a pan of only 180° covers the whole sky. For targets behind the pan's travel,
+the tilt goes past the zenith (tilt axis 0–180°). Run `CONFIG` on the tracker for every setting.
+
+**Setting one up** (Serial Monitor at 115200, or the send box in the Debug tab):
+1. `CONFIG` to see the settings. Then set the axis kind, ports, limits and pulse range for your
+   mount, for example `SET el.us_max 2400`, and send `SAVE`.
+2. `ENABLE`, then `POINT` at something you know the direction of (or `JOG` onto it).
+3. Send `ZERO <its az> <its el>`, then `SAVE`. This stores `north` and the trims.
+   Encoder axes lose their position at power-off: use `HOME`, or `ZERO` again.
+
+The station side: `heartbeat_s` (TrackerOptions), and the commands `stop`, `jog`
+(daz, del), `zero` (az, el) and `setting` (key[, value]). Replies show up as `device_id`,
+`device_target` and `settings` in `tracker.<name>`. For a different tracker, subclass
+`TrackerCodec` and set `codec: my_module:MyCodec`.
+
+`az_offset` corrects misalignment for auto-aim on the station side, and `el_min`/`el_max` clamp
+every command before it is sent. The firmware's `north`, set by `ZERO`, does the same job in
+the tracker. Use one of them, not both.
 
 ## Open questions for the hardware teams
 
-1. Tracker wire protocol, feedback rate, soft limits, and what "Reset" does.
+1. Tracker mechanics: servo or DC motor + encoder/pot per axis, gear ratios, travel, home switches.
 2. APro framing and message set (WINTER and Eos), plus the Eos OTA telemetry/control protocol.
    Diversity receiver: confirm the `FREQ_BASE_MHZ` channel bases (862 / 900 MHz) against the E32 datasheets.
 3. Which USB-serial chip each device uses (for stable `hwgrep://` names), and which TeleBT

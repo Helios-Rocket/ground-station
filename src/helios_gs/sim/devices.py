@@ -16,8 +16,9 @@ Any periodic device also takes ``drop`` (fraction of packets lost) and ``outage=
                         ``rate`` (Hz of sensor packets, 10), ``corrupt``.
 ``sim://apro``          APro binary frames. ``rate`` (Hz, 50), ``noise`` (bytes of
                         garbage injected between frames, 0).
-``sim://tracker``       Antenna tracker: obeys ENABLE/DISABLE/HOME/RESET/POINT,
-                        slews at ``slew`` deg/s, reports POS at ``rate`` Hz (10).
+``sim://tracker``       Antenna tracker (the Antenna_Tracker firmware protocol):
+                        slews at ``slew`` deg/s, reports POS at ``rate`` Hz (10),
+                        ``link`` s link watchdog (0 = off).
 ``sim://flood``         Valid Featherweight lines at ``rate`` Hz (stress testing).
 ``sim://e32div``        Control port of the Teensy dual-E32 diversity receiver.
 =====================  ===========================================================
@@ -218,71 +219,141 @@ class AProSim(_PeriodicSim):
 
 
 class TrackerSim(_PeriodicSim):
-    """Simulated pan/tilt tracker using the placeholder ASCII protocol."""
+    """Simulated pan/tilt tracker speaking the ``firmware/Antenna_Tracker`` protocol.
+
+    Params: ``slew`` deg/s, ``az``/``el`` start, ``link`` link timeout s (0 off,
+    the default), ``rate`` POS Hz.
+    """
+
+    STATES = ("disabled", "idle", "moving", "homing", "nolink", "limit", "fault")
 
     def __init__(self, params: dict[str, str], timeout: float):
         self.codec = TrackerCodec()
         self.slew = float(params.get("slew", 60.0))
         self.az = float(params.get("az", 0.0))
         self.el = float(params.get("el", 0.0))
+        self.link = float(params.get("link", 0.0))
         self.target = (self.az, self.el)
         self.enabled = False
-        self.state = "disabled"
-        self._last = time.monotonic()
+        self.homing = False
+        self.limited = False
+        self.settings: dict[str, str] = {
+            "name": "sim", "north": "0", "rate": params.get("rate", "10"),
+            "link_timeout": str(self.link), "el.min": "0", "el.max": "90"}
+        self._last = self._last_rx = time.monotonic()
         self._lock = threading.Lock()
         self._rx = b""
         super().__init__(params, timeout, default_rate=10.0)
+        self.feed_line("ID HELIOS-TRACKER sim 1 sim")
+
+    def _state(self, now: float) -> str:
+        if not self.enabled:
+            return "disabled"
+        if self.homing:
+            return "homing"
+        if self.link > 0 and now - self._last_rx > self.link:
+            return "nolink"
+        d_az = (self.target[0] - self.az + 540) % 360 - 180
+        if abs(d_az) > 0.01 or abs(self.target[1] - self.el) > 0.01:
+            return "moving"
+        return "limit" if self.limited else "idle"
+
+    def _pos(self, now: float) -> str:
+        return (f"POS {self.az:.2f} {self.el:.2f} {self._state(now)} "
+                f"{self.target[0]:.2f} {self.target[1]:.2f}")
 
     def tick(self) -> None:
         now = time.monotonic()
         dt, self._last = now - self._last, now
         with self._lock:
-            if self.enabled:
+            if self._state(now) in ("moving", "homing"):
                 step = self.slew * dt
                 d_az = (self.target[0] - self.az + 540) % 360 - 180  # shortest way round
                 d_el = self.target[1] - self.el
                 self.az = (self.az + max(-step, min(step, d_az))) % 360
                 self.el += max(-step, min(step, d_el))
-                if self.state == "homing" and abs(d_az) < 0.01 and abs(d_el) < 0.01:
-                    self.state = "enabled"
-            line = f"POS {self.az:.2f} {self.el:.2f} {self.state}"
+                if self.homing and abs(d_az) <= step and abs(d_el) <= step:
+                    self.homing = False
+            line = self._pos(now)
         self.feed_line(line)
+
+    def _two(self, toks: list[str]) -> tuple[float, float] | None:
+        try:
+            return float(toks[1]), float(toks[2])
+        except (IndexError, ValueError):
+            return None
 
     def on_write(self, data: bytes) -> None:
         self._rx += data
         *lines, self._rx = self._rx.split(b"\n")
         for raw in lines:
-            toks = raw.decode(errors="replace").strip().upper().split()
+            text = raw.decode(errors="replace").strip()
+            toks = text.split()
             if not toks:
                 continue
-            cmd = toks[0]
+            cmd = toks[0].upper()
+            now = time.monotonic()
             with self._lock:
-                if cmd == "ENABLE":
-                    self.enabled, self.state = True, "enabled"
-                elif cmd == "DISABLE":
-                    self.enabled, self.state = False, "disabled"
-                elif cmd == "HOME":
-                    if not self.enabled:
-                        self.feed_line("ERR not enabled")
-                        continue
-                    self.target, self.state = (0.0, 0.0), "homing"
-                elif cmd == "RESET":
-                    self.enabled, self.state, self.target = False, "disabled", (self.az, self.el)
-                elif cmd == "POINT" and len(toks) == 3:
-                    if not self.enabled:
-                        self.feed_line("ERR not enabled")
-                        continue
-                    try:
-                        self.target = (float(toks[1]) % 360, max(0.0, min(90.0, float(toks[2]))))
-                    except ValueError:
-                        self.feed_line("ERR bad args")
-                        continue
-                elif cmd == "STATUS":
-                    pass
-                else:
-                    self.feed_line(f"ERR unknown {cmd}")
-                    continue
-            self.feed_line(f"ACK {cmd}")
+                self._last_rx = now
+                out = self._command(cmd, toks, now)
+            for line in out:
+                self.feed_line(line)
+
+    def _command(self, cmd: str, toks: list[str], now: float) -> list[str]:
+        if cmd == "HELLO":
+            return [f"ID HELIOS-TRACKER sim 1 {self.settings['name']}"]
+        if cmd == "STATUS":
+            return [self._pos(now)]
+        if cmd == "ENABLE":
+            self.enabled, self.target = True, (self.az, self.el)
+        elif cmd == "DISABLE":
+            self.enabled, self.homing = False, False
+        elif cmd in ("HOME", "POINT", "JOG"):
+            if not self.enabled:
+                return ["ERR disabled"]
+            if cmd == "HOME":
+                self.target, self.homing = (0.0, 0.0), True
+            else:
+                v = self._two(toks)
+                if v is None:
+                    return [f"ERR {cmd} needs two numbers"]
+                if cmd == "JOG":
+                    v = (self.target[0] + v[0], self.target[1] + v[1])
+                lo, hi = float(self.settings["el.min"]), float(self.settings["el.max"])
+                el = max(lo, min(hi, v[1]))
+                self.limited = el != v[1]
+                self.target = (v[0] % 360, el)
+                if cmd == "POINT":
+                    return []
+        elif cmd == "STOP":
+            self.target, self.homing = (self.az, self.el), False
+        elif cmd == "ZERO":
+            v = self._two(toks)
+            if v is None:
+                return ["ERR ZERO needs az el"]
+            self.az, self.el = v[0] % 360, v[1]
+            self.target = (self.az, self.el)
+        elif cmd == "RESET":
+            self.enabled, self.homing, self.target = False, False, (self.az, self.el)
+            return [f"ACK {cmd}", "ID HELIOS-TRACKER sim 1 sim"]
+        elif cmd in ("SET", "GET"):
+            key = toks[1].lower() if len(toks) > 1 else ""
+            if key not in self.settings:
+                return ["ERR unknown key"]
+            if cmd == "SET":
+                if len(toks) < 3:
+                    return ["ERR bad value"]
+                self.settings[key] = " ".join(toks[2:])
+                if key == "link_timeout":
+                    self.link = float(self.settings[key])
+            return [f"CFG {key} {self.settings[key]}"]
+        elif cmd == "CONFIG":
+            return [f"CFG {k} {v}" for k, v in self.settings.items()]
+        elif cmd in ("SAVE", "DEFAULTS"):
+            pass
+        else:
+            return ["ERR unknown command"]
+        return [f"ACK {cmd}"]
 
 
 class FloodSim(_PeriodicSim):

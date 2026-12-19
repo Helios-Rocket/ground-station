@@ -668,8 +668,8 @@ class TrackerWidget(QGroupBox):
         self.mode.clicked.connect(self._toggle_mode)
 
         btns = QHBoxLayout()
-        for label, cmd in (("Enable", "enable"), ("Disable", "disable"), ("Home", "home"),
-                           ("Reset", "reset"), ("Status", "status")):
+        for label, cmd in (("Enable", "enable"), ("Disable", "disable"), ("Stop", "stop"),
+                           ("Home", "home"), ("Reset", "reset"), ("Status", "status")):
             b = QPushButton(label)
             b.clicked.connect(lambda _=False, c=cmd: self._send(c))
             btns.addWidget(b)
@@ -732,9 +732,12 @@ class TrackerWidget(QGroupBox):
         self.mode.setStyleSheet("background:#2e7d32;color:white" if auto else "")
         loc = s.get("location")
         loc_s = f"{loc['lat']:.5f}, {loc['lon']:.5f}, {loc['alt_m']:.0f} m" if loc else "NOT SET"
+        dev = s.get("device_id") or {}
+        dev_s = f"   ({dev.get('name', '?')}, firmware {dev.get('firmware', '?')})" if dev else ""
         self.info.setText(
-            f"device: {s.get('device_state')}   connected: {s.get('connected')}   "
-            f"target: {s.get('target')}\nlocation: {loc_s}\n"
+            f"device: {s.get('device_state')}{dev_s}   connected: {s.get('connected')}   "
+            f"target: {s.get('target')}   device target: {s.get('device_target')}\n"
+            f"location: {loc_s}\n"
             f"last ack: {s.get('last_ack')}   last error: {s.get('last_error')}")
 
     def update_solution(self, sol: dict[str, Any] | None, source: str) -> None:

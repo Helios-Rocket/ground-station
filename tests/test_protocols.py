@@ -220,6 +220,18 @@ def test_tracker_codec():
     assert c.decode("ERR limit")["type"] == "error"
     assert c.decode("POS x y")["type"] == "error"
     assert c.decode("") is None and c.decode("hello") is None
+    assert c.decode("POS 1 2 moving 10.5 20") == {
+        "type": "pos", "az": 1.0, "el": 2.0, "state": "moving", "device_target": [10.5, 20.0]}
+    assert c.decode("ID HELIOS-TRACKER 1.0.0 1 north") == {
+        "type": "id", "model": "HELIOS-TRACKER", "firmware": "1.0.0", "protocol": "1",
+        "name": "north"}
+    assert c.decode("CFG az.Speed 60") == {"type": "cfg", "key": "az.speed", "value": "60"}
+    assert c.decode("# help text")["type"] == "comment"
+    assert c.jog(-1, 2.5) == b"JOG -1.00 2.50\n" and c.zero(0, 90) == b"ZERO 0.00 90.00\n"
+    assert c.set("az.kind", "enc") == b"SET az.kind enc\n" and c.get("rate") == b"GET rate\n"
+    for bad in (("", 1), ("a b", 1), ("k", ""), ("k", "1\nRESET")):
+        with pytest.raises(ValueError):
+            c.set(*bad)
 
 
 @pytest.mark.parametrize("az,exp", [(0, 0), (360, 0), (-10, 350), (725, 5), (359.5, 359.5)])

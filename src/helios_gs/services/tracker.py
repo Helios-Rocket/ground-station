@@ -6,15 +6,17 @@
     publishes ``tracker.<name>`` state::
 
         {"az", "el", "device_state", "mode": "manual"|"auto", "target": [az, el],
-         "location": {"lat", "lon", "alt_m"} | None, "last_ack", "last_error", "connected"}
+         "location": {"lat", "lon", "alt_m"} | None, "last_ack", "last_error", "connected",
+         "device_target": [az, el] | None, "device_id": {...} | None, "settings": {key: value}}
 
     Commands (``cmd.<name>``): ``enable``, ``disable``, ``home``, ``reset``,
-    ``status``, ``point`` (az, el[, auto]), ``set_mode`` (mode),
-    ``set_location`` (lat, lon, alt_m), ``raw`` (text).
+    ``status``, ``stop``, ``hello``, ``config``, ``save``, ``point`` (az, el[,
+    auto]), ``jog`` (daz, del), ``zero`` (az, el), ``setting`` (key[, value]),
+    ``set_mode`` (mode), ``set_location`` (lat, lon, alt_m), ``raw`` (text).
 
-    **Manual override:** a ``point`` *without* ``auto: true`` switches the
-    tracker to manual mode, so auto-aim can never fight an operator. Auto
-    points are ignored unless the tracker is in ``auto`` mode.
+    **Manual override:** a ``point`` *without* ``auto: true``, a ``jog`` or a
+    ``stop`` switches the tracker to manual mode, so auto-aim can never fight
+    an operator. Auto points are ignored unless the tracker is in ``auto`` mode.
 
 ``autoaim``
     Subscribes to ``position.*`` topics, picks the freshest fix, converts it to
@@ -57,6 +59,9 @@ class TrackerOptions(SerialOptions):
     el_max: float = 90.0
     start_mode: str = "manual"
     stale_after_s: float = 2.0
+    #: Send STATUS this often (s) so the tracker's link watchdog knows we are
+    #: here (it stops moving after its ``link_timeout``). 0 = off.
+    heartbeat_s: float = 1.0
 
 
 @register_plugin("tracker")
@@ -74,7 +79,9 @@ class TrackerDevice(SerialSource):
             "az": None, "el": None, "device_state": "unknown", "mode": self.opts.start_mode,
             "target": None, "location": loc.model_dump() if loc else None,
             "last_ack": None, "last_error": None, "connected": False,
+            "device_target": None, "device_id": None, "settings": {},
         }
+        self._last_tx = 0.0
 
     # ---------------------------------------------------------------- lifecycle
     def on_start(self) -> None:
@@ -85,8 +92,14 @@ class TrackerDevice(SerialSource):
 
     def on_connect(self) -> None:
         self.state["connected"] = True
+        self.state["device_id"] = None
         super().on_connect()
+        self.write(self.codec.hello())
         self._publish_state()
+
+    def write(self, data: bytes) -> None:
+        super().write(data)
+        self._last_tx = time.monotonic()
 
     def _on_location(self, msgs: list[Message]) -> None:
         if self.opts.location is not None:
@@ -108,7 +121,16 @@ class TrackerDevice(SerialSource):
             self.state["az"], self.state["el"] = d["az"], d["el"]
             if "state" in d:
                 self.state["device_state"] = d["state"]
+            if "device_target" in d:
+                self.state["device_target"] = d["device_target"]
             self.mark_data()
+        elif d["type"] == "id":
+            self.state["device_id"] = {k: v for k, v in d.items() if k != "type"}
+            self.log.info("tracker: %s", " ".join(str(v) for v in self.state["device_id"].values()))
+        elif d["type"] == "cfg":
+            self.state["settings"] = {**self.state["settings"], d["key"]: d["value"]}
+        elif d["type"] == "comment":
+            return
         elif d["type"] == "ack":
             self.state["last_ack"] = d["command"]
         elif d["type"] == "error":
@@ -118,6 +140,12 @@ class TrackerDevice(SerialSource):
         self._publish_state()
 
     def _update_health(self) -> None:
+        hb = self.opts.heartbeat_s
+        if hb > 0 and time.monotonic() - self._last_tx >= hb and self.connected.is_set():
+            try:
+                self.write(self.codec.status())
+            except ConnectionError:
+                pass
         super()._update_health()
         if self.status.state is State.OK:
             s = self.state
@@ -141,8 +169,21 @@ class TrackerDevice(SerialSource):
             self.state["target"] = [round(az, 3), round(el, 3)]
             self.write(codec.point(az, el))
             self.count("points_sent")
-        elif c in ("enable", "disable", "home", "reset", "status"):
+        elif c in ("enable", "disable", "home", "reset", "status", "stop", "hello",
+                   "config", "save"):
+            if c == "stop":
+                self.state["mode"] = "manual"  # or auto-aim would start it again
             self.write(getattr(codec, c)())
+        elif c == "jog":
+            self.state["mode"] = "manual"
+            self.write(codec.jog(float(cmd.get("daz", 0.0)), float(cmd.get("del", 0.0))))
+        elif c == "zero":
+            self.write(codec.zero(float(cmd["az"]), float(cmd["el"])))
+        elif c == "setting":  # tracker setting: {"key", "value"}; no value = read it
+            if cmd.get("value") is None:
+                self.write(codec.get(str(cmd["key"])))
+            else:
+                self.write(codec.set(str(cmd["key"]), cmd["value"]))
         elif c == "set_mode":
             mode = cmd["mode"]
             if mode not in ("manual", "auto"):

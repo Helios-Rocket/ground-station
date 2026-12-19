@@ -35,7 +35,7 @@ def test_manual_commands_and_feedback(make_station):
     p = gs.plugin("trk")
     assert p.connected.wait(2)
     gs.send_command("trk", "point", az=90, el=45)  # not enabled yet -> device error
-    assert wait_for(lambda: p.state["last_error"] == "not enabled")
+    assert wait_for(lambda: p.state["last_error"] == "disabled")
     gs.send_command("trk", "enable")
     gs.send_command("trk", "point", az=90, el=45)
     assert wait_for(lambda: p.state["az"] is not None and abs(p.state["az"] - 90) < 0.5
@@ -115,3 +115,46 @@ def test_tracker_location_from_gps_topic(make_station):
     ])
     gs.start()
     assert wait_for(lambda: gs.plugin("trk").state["location"] is not None)
+
+
+def test_firmware_protocol_extras(make_station):
+    """HELLO on connect, settings, STOP/JOG/ZERO, the device's own target."""
+    gs = make_station([_tracker(start_mode="auto")])
+    gs.start()
+    p = gs.plugin("trk")
+    assert p.connected.wait(2)
+    assert wait_for(lambda: (p.state["device_id"] or {}).get("model") == "HELIOS-TRACKER")
+    gs.send_command("trk", "enable")
+    gs.send_command("trk", "point", az=40, el=20)
+    assert wait_for(lambda: p.state["device_target"] == [40.0, 20.0])
+    gs.send_command("trk", "jog", daz=5, **{"del": -5})
+    assert wait_for(lambda: p.state["device_target"] == [45.0, 15.0])
+    assert p.state["mode"] == "manual"  # a jog is an operator override
+    gs.send_command("trk", "set_mode", mode="auto")
+    gs.send_command("trk", "stop")
+    assert wait_for(lambda: p.state["last_ack"] == "STOP")
+    assert p.state["mode"] == "manual"  # so auto-aim does not start it again
+    gs.send_command("trk", "zero", az=100, el=10)
+    assert wait_for(lambda: p.state["az"] == pytest.approx(100, abs=0.01)
+                    and p.state["el"] == pytest.approx(10, abs=0.01))
+    gs.send_command("trk", "setting", key="north", value=12.5)
+    assert wait_for(lambda: p.state["settings"].get("north") == "12.5")
+    gs.send_command("trk", "setting", key="name")
+    assert wait_for(lambda: p.state["settings"].get("name") == "sim")
+    gs.send_command("trk", "setting", key="bad key", value=1)  # refused, plugin lives on
+    gs.send_command("trk", "status")
+    assert wait_for(lambda: p.status.counters.get("tx_bytes", 0) > 0)
+
+
+def test_heartbeat_keeps_the_link_watchdog_happy(make_station):
+    gs = make_station([
+        {**_tracker("hb"), "port": "sim://tracker?rate=20&link=0.6", "heartbeat_s": 0.25},
+        {**_tracker("quiet"), "port": "sim://tracker?rate=20&link=0.6", "heartbeat_s": 0},
+    ])
+    gs.start()
+    hb, quiet = gs.plugin("hb"), gs.plugin("quiet")
+    assert hb.connected.wait(2) and quiet.connected.wait(2)
+    gs.send_command("hb", "enable")
+    gs.send_command("quiet", "enable")
+    assert wait_for(lambda: quiet.state["device_state"] == "nolink", timeout=4)
+    assert hb.state["device_state"] == "idle"
