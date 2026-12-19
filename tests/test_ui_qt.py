@@ -102,6 +102,26 @@ def test_tracker_buttons_send_commands(qtbot, window):
     qtbot.waitUntil(lambda: p.state["mode"] == "auto", timeout=3000)
 
 
+def test_tracker_sliders_drive_sky_and_axes(qtbot, window):
+    win, gs = window
+    w = panel(win, "Trackers").widgets["tracker_booster"]
+    p = gs.plugin("tracker_booster")
+    gs.send_command("tracker_booster", "enable")
+    qtbot.waitUntil(lambda: p.state["device_state"] not in ("disabled", "unknown"), timeout=3000)
+    az, el = w.sliders
+    for v in range(0, 900, 100):  # a drag: many changes, few commands
+        az.setValue(v)
+    el.setValue(300)
+    qtbot.waitUntil(lambda: p.state["target"] == [80.0, 30.0], timeout=3000)
+    assert p.status.counters.get("points_sent", 0) <= 3
+    assert p.state["mode"] == "manual"
+    w.slide_mode.setCurrentIndex(1)  # axes: pan/tilt straight to the motors
+    assert w.slide_labels[0].text().startswith("Pan")
+    w.sliders[0].setValue(-450)
+    w.sliders[1].setValue(1200)
+    qtbot.waitUntil(lambda: b"AXES -45.00 120.00" in bytes(p._ser.written), timeout=3000)
+
+
 def test_debug_raw_send(qtbot, window):
     win, gs = window
     debug = panel(win, "Debug")

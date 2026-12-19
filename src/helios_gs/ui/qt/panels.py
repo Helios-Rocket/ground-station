@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 import pyqtgraph as pg  # noqa: E402  (after PySide6 so pyqtgraph picks the binding)
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSlider,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -687,6 +688,35 @@ class TrackerWidget(QGroupBox):
         prow.addWidget(point)
         prow.addWidget(self.mode)
 
+        # Sliders (bench testing): drag and the tracker follows, at most 10 commands a second.
+        # Sky = azimuth/elevation (POINT); Axes = pan/tilt straight to the motors (AXES), without
+        # north or the flip over the zenith: for checking directions and limits.
+        self.slide_mode = QComboBox()
+        self.slide_mode.addItem("Sky az/el", "sky")
+        self.slide_mode.addItem("Axes pan/tilt", "axes")
+        self.slide_mode.setToolTip("What the sliders move: the pointing direction, or each axis itself")
+        self.slide_mode.currentIndexChanged.connect(self._slide_ranges)
+        self.sliders: list[QSlider] = []
+        self.slide_labels: list[QLabel] = []
+        srow = QGridLayout()
+        srow.addWidget(self.slide_mode, 0, 0, 2, 1)
+        for i in range(2):
+            sl = QSlider(Qt.Orientation.Horizontal)
+            sl.valueChanged.connect(self._slide_moved)
+            lab = QLabel()
+            lab.setMinimumWidth(110)
+            self.sliders.append(sl)
+            self.slide_labels.append(lab)
+            srow.addWidget(lab, i, 1)
+            srow.addWidget(sl, i, 2)
+        srow.setColumnStretch(2, 1)
+        self._slide_timer = QTimer(self)
+        self._slide_timer.setSingleShot(True)
+        self._slide_timer.setInterval(100)
+        self._slide_timer.timeout.connect(self._slide_send)
+        self._slide_quiet = False
+        self._slide_ranges()
+
         top = QHBoxLayout()
         top.addWidget(self.az)
         top.addWidget(self.el)
@@ -696,6 +726,7 @@ class TrackerWidget(QGroupBox):
         cl.setContentsMargins(0, 0, 0, 0)
         cl.addLayout(btns)
         cl.addLayout(prow)
+        cl.addLayout(srow)
         lay = QVBoxLayout(self)
         lay.addLayout(top)
         lay.addWidget(self.controls)
@@ -718,6 +749,34 @@ class TrackerWidget(QGroupBox):
             self.api.send(self.name, cmd, **kw)
         except Exception as e:  # noqa: BLE001
             self.info.setText(f"error: {e}")
+
+    #: Slider ranges in degrees: (name, min, max, start) per axis, per mode.
+    SLIDES = {"sky": (("Az", 0, 360, 0), ("El", -10, 90, 0)),
+              "axes": (("Pan", -180, 180, 0), ("Tilt", 0, 180, 0))}
+
+    def _slide_ranges(self) -> None:
+        self._slide_quiet = True  # new ranges are not a request to move
+        for sl, lab, (name, lo, hi, start) in zip(self.sliders, self.slide_labels,
+                                                  self.SLIDES[self.slide_mode.currentData()],
+                                                  strict=True):
+            sl.setRange(lo * 10, hi * 10)  # tenths of a degree
+            sl.setValue(start * 10)
+            sl.setProperty("name", name)
+            lab.setText(f"{name} {start:.1f}°")
+        self._slide_quiet = False
+
+    def _slide_moved(self) -> None:
+        for sl, lab in zip(self.sliders, self.slide_labels, strict=True):
+            lab.setText(f"{sl.property('name')} {sl.value() / 10:.1f}°")
+        if not self._slide_quiet and not self._slide_timer.isActive():
+            self._slide_timer.start()
+
+    def _slide_send(self) -> None:
+        a, b = (sl.value() / 10 for sl in self.sliders)
+        if self.slide_mode.currentData() == "axes":
+            self._send("axes", pan=a, tilt=b)
+        else:
+            self._send("point", az=a, el=b)
 
     def _toggle_mode(self) -> None:
         self._send("set_mode", mode="auto" if self.mode.isChecked() else "manual")

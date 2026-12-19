@@ -150,7 +150,8 @@ degrees: azimuth clockwise from **true** north, elevation above the horizon.
 | `HELLO` | sent on connect | `ID HELIOS-TRACKER <fw> <proto> <name>` | reply, also sent at boot |
 | `ENABLE` / `DISABLE` | motors on/off; ENABLE clears a fault | `POS <az> <el> <state> <taz> <tel>` | position, state and target (10 Hz) |
 | `POINT <az> <el>` | 2 dp; no ACK, `POS` confirms it | `ACK <cmd>` | accepted |
-| `STOP` | stop where it is | `ERR <text>` | rejected, or a fault |
+| `AXES <pan> <tilt>` | the axes themselves (testing); no ACK | `ERR <text>` | rejected, or a fault |
+| `STOP` | stop where it is | | |
 | `JOG <daz> <del>` | move by that much | `CFG <key> <value>` | a setting |
 | `HOME` | find home switches, go to park | `# <text>` | comment / help |
 | `ZERO <az> <el>` | "it points at az/el right now" | | |

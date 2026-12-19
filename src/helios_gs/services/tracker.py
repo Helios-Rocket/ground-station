@@ -11,10 +11,10 @@
 
     Commands (``cmd.<name>``): ``enable``, ``disable``, ``home``, ``reset``,
     ``status``, ``stop``, ``hello``, ``config``, ``save``, ``point`` (az, el[,
-    auto]), ``jog`` (daz, del), ``zero`` (az, el), ``setting`` (key[, value]),
+    auto]), ``axes`` (pan, tilt), ``jog`` (daz, del), ``zero`` (az, el), ``setting`` (key[, value]),
     ``set_mode`` (mode), ``set_location`` (lat, lon, alt_m), ``raw`` (text).
 
-    **Manual override:** a ``point`` *without* ``auto: true``, a ``jog`` or a
+    **Manual override:** a ``point`` *without* ``auto: true``, ``axes``, a ``jog`` or a
     ``stop`` switches the tracker to manual mode, so auto-aim can never fight
     an operator. Auto points are ignored unless the tracker is in ``auto`` mode.
 
@@ -177,6 +177,9 @@ class TrackerDevice(SerialSource):
         elif c == "jog":
             self.state["mode"] = "manual"
             self.write(codec.jog(float(cmd.get("daz", 0.0)), float(cmd.get("del", 0.0))))
+        elif c == "axes":  # raw axis angles (bench testing): pan, tilt
+            self.state["mode"] = "manual"
+            self.write(codec.axes(float(cmd["pan"]), float(cmd["tilt"])))
         elif c == "zero":
             self.write(codec.zero(float(cmd["az"]), float(cmd["el"])))
         elif c == "setting":  # tracker setting: {"key", "value"}; no value = read it

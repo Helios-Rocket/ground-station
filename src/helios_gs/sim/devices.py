@@ -308,7 +308,7 @@ class TrackerSim(_PeriodicSim):
             self.enabled, self.target = True, (self.az, self.el)
         elif cmd == "DISABLE":
             self.enabled, self.homing = False, False
-        elif cmd in ("HOME", "POINT", "JOG"):
+        elif cmd in ("HOME", "POINT", "JOG", "AXES"):
             if not self.enabled:
                 return ["ERR disabled"]
             if cmd == "HOME":
@@ -323,7 +323,7 @@ class TrackerSim(_PeriodicSim):
                 el = max(lo, min(hi, v[1]))
                 self.limited = el != v[1]
                 self.target = (v[0] % 360, el)
-                if cmd == "POINT":
+                if cmd in ("POINT", "AXES"):  # the sim's pan is azimuth (north 0)
                     return []
         elif cmd == "STOP":
             self.target, self.homing = (self.az, self.el), False

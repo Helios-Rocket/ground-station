@@ -13,6 +13,7 @@ Ground station -> tracker      Meaning
 ``HELLO``                      Reply ``ID HELIOS-TRACKER <fw> <proto> <name>``
 ``ENABLE`` / ``DISABLE``       Motors on / off (also clears a fault)
 ``POINT <az> <el>``            Go there (2 dp); confirmed by ``POS``, no ACK
+``AXES <pan> <tilt>``          Move the axes themselves (axis degrees; testing)
 ``STOP``                       Stop where it is
 ``JOG <daz> <del>``            Move by that much
 ``HOME``                       Find home switches, go to the park position
@@ -72,6 +73,9 @@ class TrackerCodec:
 
     def point(self, az: float, el: float) -> bytes:
         return f"POINT {az:.2f} {el:.2f}\n".encode()
+
+    def axes(self, pan: float, tilt: float) -> bytes:
+        return f"AXES {pan:.2f} {tilt:.2f}\n".encode()
 
     def jog(self, daz: float, del_: float) -> bytes:
         return f"JOG {daz:.2f} {del_:.2f}\n".encode()

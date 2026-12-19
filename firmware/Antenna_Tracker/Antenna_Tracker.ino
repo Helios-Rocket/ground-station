@@ -24,6 +24,8 @@
     HELLO                 -> ID HELIOS-TRACKER <firmware> <protocol> <name>
     ENABLE / DISABLE      motors on / off (off: servos limp, motors coast)
     POINT <az> <el>       go there (shortest way, speed/accel limited)
+    AXES <pan> <tilt>     move the axes themselves, in axis degrees (no north, no
+                          flip): for testing and setting limits; no ACK
     STOP                  stop where it is now
     JOG <daz> <del>       move by that much from the current target
     HOME                  find the home switches (enc axes) and go to park
@@ -585,7 +587,7 @@ bool saveConfig() {
 //  Commands
 // =====================================================================
 void help() {
-  Serial.println("# HELLO | ENABLE | DISABLE | POINT az el | STOP | JOG daz del | HOME | ZERO az el");
+  Serial.println("# HELLO | ENABLE | DISABLE | POINT az el | AXES pan tilt | STOP | JOG daz del | HOME | ZERO az el");
   Serial.println("# STATUS | SET key value | GET key | CONFIG | SAVE | DEFAULTS | RESET | HELP");
   Serial.println("# reply: POS az el state target_az target_el; ACK cmd; ERR text");
 }
@@ -617,6 +619,14 @@ void handle(char* line) {
     limited = !skyToMount(az, el, p, t);
     pan.target = p;
     tilt.target = t;
+  } else if (!strcmp(cmd, "AXES")) {
+    float p, t;
+    if (!parse2(args, p, t)) return err("AXES needs pan tilt");
+    if (!enabled) return err("disabled");
+    if (pan.homing || tilt.homing) return err("homing");
+    pan.target = constrain(p, cfg.az.minDeg, cfg.az.maxDeg);
+    tilt.target = constrain(t, cfg.el.minDeg, cfg.el.maxDeg);
+    limited = pan.target != p || tilt.target != t;
   } else if (!strcmp(cmd, "STATUS")) {
     sendPos();
   } else if (!strcmp(cmd, "HELLO") || !strcmp(cmd, "ID")) {
