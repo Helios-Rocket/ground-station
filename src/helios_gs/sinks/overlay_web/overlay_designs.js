@@ -569,16 +569,12 @@
       const c = this.c, tn = A.nowT();
       H.txt(this.top.children[0], A.fmtClock(A.tPlus(A.mission())));
       H.txt(this.top.children[1], A.PHASES[H.phase(A)] || "");
-      // History, sampled from the (smoothed) state 10 times a second.
-      if (now - this.lastSample > 100) {
-        this.lastSample = now;
-        for (const v of A.STAGES) {
-          const st = A.veh(v), h = this.hist[v];
-          if (!st || st.alt_agl == null) continue;
-          if (h.length && st.alt_agl < 2 && h[h.length - 1].a > 50 && H.phase(A, v) === "pad") h.length = 0; // new flight
-          h.push({ t: tn, a: Math.max(0, st.alt_agl), s: st.speed || 0 });
-          while (h.length > 2400) h.shift();
-        }
+      // History: the station's altitude profile of the flight (overlay.js keeps it current, and
+      // fetches what came before the page opened), plus the live point of each stage.
+      for (const v of A.STAGES) {
+        const st = A.veh(v), h = (A.profile[v] || []).map((p) => ({ t: p[0], a: Math.max(0, p[1]), s: p[2] }));
+        if (st && st.alt_agl != null && h.length) h.push({ t: tn, a: Math.max(0, st.alt_agl), s: st.speed || 0 });
+        this.hist[v] = h;
       }
       let top = 300;
       for (const v of A.STAGES) for (const p of this.hist[v]) top = Math.max(top, p.a);
