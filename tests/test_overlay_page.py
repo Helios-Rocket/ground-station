@@ -339,3 +339,25 @@ def test_designed_themes_draw_and_switch(page):
     gs.send_command("overlay", "set_theme", theme="orbit")
     until("!document.querySelector('.dz.dz-on')")
     assert not errors, errors
+
+
+def test_ladder_steady_and_clear_of_booster_card(page):
+    """The altitude ladder must not be rebuilt while nothing changes (its labels flickered),
+    and must shrink rather than slide under a taller booster card."""
+    gs, view, js, until, errors = page
+    until("document.querySelectorAll('#ladder text').length > 2")
+    # Freeze the feed: same state over and over, as on the pad.
+    js("window.__st = JSON.parse(JSON.stringify(HELIOS.state)); HELIOS.feed(window.__st); true")
+    js("window.__n = 0; new MutationObserver((m) => { window.__n += m.length; })"
+       ".observe(document.getElementById('ladder'),"
+       " {childList: true, subtree: true, characterData: true}); true")
+    js("window.__t0 = performance.now(); window.__iv = setInterval(() => HELIOS.feed(window.__st), 50); true")
+    until("performance.now() - window.__t0 > 1000")
+    js("clearInterval(window.__iv); true")
+    assert js("window.__n") == 0, "ladder rebuilt while nothing changed"
+    # A much taller booster card (big font, dials...): the ladder keeps above it.
+    js("document.getElementById('orbit-booster').style.paddingTop = '150px'; true")
+    until("""(() => { const card = document.getElementById('orbit-booster').getBoundingClientRect();
+        const t = [...document.querySelectorAll('#ladder text')].map((e) => e.getBoundingClientRect().bottom);
+        return t.length && Math.max(...t) < card.top; })()""")
+    assert not errors, errors

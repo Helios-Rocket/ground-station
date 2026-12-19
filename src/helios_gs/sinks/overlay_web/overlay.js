@@ -371,7 +371,16 @@
   // closer than a few pixels form a cluster labelled with its most important event
   // ("LIFTOFF +3"); labels are placed most important first, in four rows (with leader
   // lines for the outer rows), never overlapping and never leaving the frame.
-  const TL = $("orbit-timeline");
+  const TL_LIVE = $("orbit-timeline");
+  let TL = TL_LIVE;  // renderTimeline draws here (an offscreen copy, see drawTimeline)
+  // Same class and place as the real one (labels are measured), but hidden.
+  const TL_OFF = TL_LIVE.cloneNode(false);
+  TL_OFF.removeAttribute("id");
+  TL_OFF.classList.remove("el-timeline");
+  TL_OFF.setAttribute("aria-hidden", "true");
+  TL_OFF.style.cssText = "position:absolute; left:0; top:0; visibility:hidden; pointer-events:none";
+  TL_LIVE.parentNode.appendChild(TL_OFF);
+  let tlHtml = "";
   const TL_W = 720;
   const TLG = { cx: TL_W / 2, cy: 1700, r: 1700, half: 0.205 }; // gentle arc; half-angle (rad)
   const TL_TOP = 62; // y of "now" (the top of the arc) inside the svg
@@ -410,7 +419,12 @@
     if (now - tlLast < 100) return; // 10 Hz is plenty
     tlLast = now;
     const m = mission();
+    // Drawn offscreen and copied only when it changed: no needless rebuilds (flicker).
+    TL = TL_OFF;
     renderTimeline(m, m ? tPlus(m) ?? 0 : 0, (S.site && S.site.timeline_s) || 120);
+    TL = TL_LIVE;
+    const h = TL_OFF.innerHTML;
+    if (h !== tlHtml) { tlHtml = h; TL_LIVE.replaceChildren(...TL_OFF.childNodes); }
   }
   function renderTimeline(m, t, span) {
     TL.textContent = "";
@@ -486,28 +500,41 @@
   const LAD_H = 400, LAD_X = 240, LAD_TOP = 20;
   const ladderPeak = { sustainer: 0, booster: 0 };
   let ladLast = 0;
+  // The ladder is redrawn as markup and only touched when that markup changes: rebuilding it
+  // every tick made its labels flicker (most visibly through a glass card on top of it).
+  let ladHtml = "";
+  function ladderRoom() {
+    // Keep the ladder clear of the booster card below it (a large font or gauge makes the card taller).
+    const card = orbit.booster && orbit.booster.root;
+    const lr = LAD.getBoundingClientRect();
+    if (!card || !lr.height || card.style.visibility === "hidden") return LAD_H;
+    const cr = card.getBoundingClientRect();
+    if (!cr.height || cr.left > lr.right || cr.right < lr.left) return LAD_H;
+    const perPx = 440 / lr.height;
+    const room = (cr.top - lr.top) * perPx - LAD_TOP - 24;
+    return Math.max(80, Math.min(LAD_H, room));
+  }
   function drawLadder(now) {
     if (now - ladLast < 100) return;
     ladLast = now;
     const all = ((S.site && S.site.milestones) || []).filter((ms) => ms.kind === "alt");
-    LAD.textContent = "";
-    if (!all.length) return;
+    if (!all.length) { if (ladHtml) { LAD.textContent = ""; ladHtml = ""; } return; }
     const gm = (S.site && S.site.gauge_max && S.site.gauge_max.sustainer) || {};
     let top = Math.max(gm.alt || 0, ...STAGES.map((v) => ladderPeak[v] * 1.15), 1000);
     const shown = all.filter((ms) => ms.value <= top * 1.02);
     if (shown.length) top = Math.max(top, shown[shown.length - 1].value * 1.05);
+    const ladH = Math.round(ladderRoom());
     // sqrt scale: low milestones (buildings, Whitney) don't all pile up at the bottom
-    const Y = (h) => LAD_TOP + LAD_H * (1 - Math.sqrt(Math.max(0, h) / top));
-    svg("line", { class: "rail", x1: LAD_X, y1: Y(0), x2: LAD_X, y2: Y(top) }, LAD);
+    const Y = (h) => +(LAD_TOP + ladH * (1 - Math.sqrt(Math.max(0, h) / top))).toFixed(1);
+    let h = `<line class="rail" x1="${LAD_X}" y1="${Y(0)}" x2="${LAD_X}" y2="${Y(top)}"/>`;
     const passed = new Set((S.milestones || []).map((p) => p.value));
     let lastY = 1e9;
     for (const ms of shown.slice().sort((a, b) => a.value - b.value)) {
       const y = Y(ms.value), ok = passed.has(ms.value);
-      svg("line", { class: "tick" + (ok ? " passed" : ""), x1: LAD_X - 8, y1: y, x2: LAD_X + 8, y2: y }, LAD);
+      h += `<line class="tick${ok ? " passed" : ""}" x1="${LAD_X - 8}" y1="${y}" x2="${LAD_X + 8}" y2="${y}"/>`;
       if (lastY - y < 17) continue; // too close to the label below: tick only
       lastY = y;
-      const t = svg("text", { x: LAD_X - 14, y: y + 4, class: ok ? "passed" : "" }, LAD);
-      t.textContent = (ms.short || ms.label).toUpperCase();
+      h += `<text x="${LAD_X - 14}" y="${y + 4}" class="${ok ? "passed" : ""}">${esc((ms.short || ms.label).toUpperCase())}</text>`;
     }
     for (const v of STAGES) {
       const st = veh(v);
@@ -516,19 +543,19 @@
       ladderPeak[v] = Math.max(ladderPeak[v], alt);
       const y = Y(alt), dx = v === "sustainer" ? 0 : 18;
       if (v === "sustainer" && alt > 1) {
-        svg("line", { class: "fill", x1: LAD_X, y1: Y(0), x2: LAD_X, y2: y, stroke: COLORS[v] }, LAD);
+        h += `<line class="fill" x1="${LAD_X}" y1="${Y(0)}" x2="${LAD_X}" y2="${y}" stroke="${COLORS[v]}"/>`;
       }
       if (ladderPeak[v] - alt > 30) {
         const py = Y(ladderPeak[v]);
-        svg("line", { class: "peak", x1: LAD_X + 4 + dx, y1: py, x2: LAD_X + 22 + dx, y2: py }, LAD);
+        h += `<line class="peak" x1="${LAD_X + 4 + dx}" y1="${py}" x2="${LAD_X + 22 + dx}" y2="${py}"/>`;
       }
-      svg("path", { d: `M ${LAD_X + 6 + dx} ${y} l 14 -8 v 16 z`, fill: COLORS[v] }, LAD);
+      h += `<path d="M ${LAD_X + 6 + dx} ${y} l 14 -8 v 16 z" fill="${COLORS[v]}"/>`;
       if (v === "sustainer") {
-        const [a, u] = U.alt(alt);
-        const tv = svg("text", { x: LAD_X + 40, y: y + 5, class: "val", fill: COLORS[v] }, LAD);
-        tv.textContent = `${a} ${u}`;
+        const [a, u] = U.alt(rd("lad.alt", alt, 100));
+        h += `<text x="${LAD_X + 40}" y="${y + 5}" class="val" fill="${COLORS[v]}">${a} ${u}</text>`;
       }
     }
+    if (h !== ladHtml) { LAD.innerHTML = h; ladHtml = h; }
   }
 
   // Stage colours from the config (ui_settings.sustainer_color / booster_color).
