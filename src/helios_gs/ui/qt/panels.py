@@ -661,14 +661,14 @@ class TrackerWidget(QGroupBox):
         self.el = QLabel("el —")
         for lbl in (self.az, self.el):
             lbl.setFont(big)
-        self.info = QLabel("")
-        self.info.setWordWrap(True)
+        self.info = QLabel("device: —\ntarget: —\nlocation: —\nlast ack: —")  # 4 lines, always
         self.solution = QLabel("auto-aim: —")
-        self.solution.setWordWrap(True)
-        # Nothing here may change the panel's width as values change (that reflowed the whole
-        # Trackers panel): readouts get a fixed width, free text wraps in whatever width there is.
+        # Nothing here may change the panel's size as values change (that reflowed the whole
+        # Trackers panel): readouts get a fixed width; the text is a fixed number of lines that
+        # never wrap (wrapped labels report too small a height, and got cut off) and is clipped
+        # at the right when the panel is narrow, the whole of it in the tooltip.
         for lbl in (self.info, self.solution):
-            lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             lbl.setMinimumWidth(1)
         self.mode = QPushButton("AUTO")
         self.mode.setCheckable(True)
@@ -705,18 +705,19 @@ class TrackerWidget(QGroupBox):
         self.slide_mode.currentIndexChanged.connect(self._slide_ranges)
         self.sliders: list[QSlider] = []
         self.slide_labels: list[QLabel] = []
-        srow = QGridLayout()
-        srow.addWidget(self.slide_mode, 0, 0, 2, 1)
-        for i in range(2):
+        srow = QHBoxLayout()  # one row: mode, then each axis's label and slider side by side
+        srow.addWidget(self.slide_mode)
+        for _ in range(2):
             sl = QSlider(Qt.Orientation.Horizontal)
+            sl.setMinimumWidth(60)
             sl.valueChanged.connect(self._slide_moved)
             lab = QLabel()
             lab.setFixedWidth(QFontMetrics(lab.font()).horizontalAdvance("Tilt −180.0°") + 8)
+            lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.sliders.append(sl)
             self.slide_labels.append(lab)
-            srow.addWidget(lab, i, 1)
-            srow.addWidget(sl, i, 2)
-        srow.setColumnStretch(2, 1)
+            srow.addWidget(lab)
+            srow.addWidget(sl, 1)
         self._slide_timer = QTimer(self)
         self._slide_timer.setSingleShot(True)
         self._slide_timer.setInterval(100)
@@ -806,16 +807,20 @@ class TrackerWidget(QGroupBox):
         loc_s = f"{loc['lat']:.5f}, {loc['lon']:.5f}, {loc['alt_m']:.0f} m" if loc else "NOT SET"
         dev = s.get("device_id") or {}
         dev_s = f"   ({dev.get('name', '?')}, firmware {dev.get('firmware', '?')})" if dev else ""
-        self.info.setText(
-            f"device: {s.get('device_state')}{dev_s}   connected: {s.get('connected')}   "
-            f"target: {s.get('target')}   device target: {s.get('device_target')}\n"
-            f"location: {loc_s}\n"
-            f"last ack: {s.get('last_ack')}   last error: {s.get('last_error')}")
+        text = (f"device: {s.get('device_state')}{dev_s}   connected: {s.get('connected')}\n"
+                f"target: {s.get('target')}   device target: {s.get('device_target')}\n"
+                f"location: {loc_s}\n"
+                f"last ack: {s.get('last_ack')}   last error: {s.get('last_error')}")
+        if text != self.info.text():
+            self.info.setText(text)
+            self.info.setToolTip(text)
 
     def update_solution(self, sol: dict[str, Any] | None, source: str) -> None:
         if sol:
-            self.solution.setText(f"auto-aim ({source}): az {sol['az']:.2f}°  el {sol['el']:.2f}°"
-                                  f"  range {sol['range_m'] / 1000:.2f} km")
+            text = (f"auto-aim ({source}): az {sol['az']:.2f}°  el {sol['el']:.2f}°"
+                    f"  range {sol['range_m'] / 1000:.2f} km")
+            self.solution.setText(text)
+            self.solution.setToolTip(text)
 
 
 class TrackerPanel(Panel):

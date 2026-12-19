@@ -122,7 +122,7 @@ def test_tracker_sliders_drive_sky_and_axes(qtbot, window):
     qtbot.waitUntil(lambda: b"AXES -45.00 120.00" in bytes(p._ser.written), timeout=3000)
 
 
-def test_tracker_widget_width_does_not_follow_its_values(qtbot):
+def test_tracker_widget_size_does_not_follow_its_values(qtbot):
     """Changing numbers and long status text must not resize the panel (it reflowed the rest)."""
     from helios_gs.ui.qt.panels import TrackerWidget
 
@@ -138,7 +138,7 @@ def test_tracker_widget_width_does_not_follow_its_values(qtbot):
     w.show()
     base = {"mode": "manual", "location": None, "connected": True, "target": None}
     w.update_state({**base, "az": 1.0, "el": 1.0, "device_state": "idle"})
-    width = w.sizeHint().width()
+    size = w.sizeHint().toTuple()
     w.update_state({**base, "az": 359.99, "el": -88.5, "device_state": "moving",
                     "device_id": {"name": "a-very-long-tracker-name", "firmware": "1.0.0"},
                     "target": [359.999, 89.999], "device_target": [359.99, 89.99],
@@ -146,7 +146,8 @@ def test_tracker_widget_width_does_not_follow_its_values(qtbot):
     w.update_solution({"az": 359.99, "el": 89.99, "range_m": 123456.0}, "position.some_long_source")
     w.slide_mode.setCurrentIndex(1)
     w.sliders[1].setValue(-1800)
-    assert w.sizeHint().width() == width
+    assert w.sizeHint().toTuple() == size  # neither wider nor taller
+    assert not w.info.wordWrap()  # a wrapped label under-reports its height: it got cut off
 
 
 def test_debug_raw_send(qtbot, window):
