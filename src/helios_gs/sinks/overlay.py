@@ -436,7 +436,8 @@ class OverlayServer(Plugin):
             del files[old]
         self.audio = (getattr(self, "audio", []) + [
             {"id": d["id"], "url": f"/audio/{key}.wav", "t_wall": d.get("t_wall"),
-             "kind": d.get("kind")}])[-10:]
+             "kind": d.get("kind"), "priority": d.get("priority", 50),
+             "max_age": d.get("max_age", 10.0)}])[-10:]
 
     def _track(self, v: str, st: dict[str, Any]) -> None:
         """Flight path per stage ([lon, lat, alt_agl], thinned) for pages that join late."""

@@ -782,12 +782,14 @@
     }
     el.classList.toggle("on", on);
   }
-  // Announcer voice (event.announce_audio): play each new line once, in order, so the
-  // voice is part of the OBS Browser Source audio. Lines from before the page loaded
-  // are skipped; stale ones (e.g. after a long stall) too.
+  // Announcer voice (event.announce_audio): plays each new line once, so the voice is part of
+  // the OBS Browser Source audio. Same rules as the announcer: the most important fresh line
+  // first (priority), and a line older than its max_age is skipped rather than played late.
+  // Lines from before the page loaded are skipped.
   let audioSeen = null;
-  const audioQueue = [];
+  let audioQueue = [];
   let audioBusy = false;
+  const clipAge = (a) => Date.now() / 1000 + serverSkew - (a.t_wall || 0);
   function queueAudio() {
     const list = (S && S.audio) || [];
     const newest = list.length ? list[list.length - 1].id : 0;
@@ -796,13 +798,23 @@
     for (const a of list) if (a.id > audioSeen) { audioQueue.push(a); audioSeen = a.id; }
     playAudio();
   }
+  function nextClip() {
+    audioQueue = audioQueue.filter((a) => clipAge(a) <= (a.max_age != null ? a.max_age : 10));
+    if (!audioQueue.length) return null;
+    let best = 0;
+    for (let i = 1; i < audioQueue.length; i++) {
+      const a = audioQueue[i], b = audioQueue[best];
+      if ((a.priority || 0) > (b.priority || 0)) best = i;
+    }
+    return audioQueue.splice(best, 1)[0];
+  }
   function playAudio() {
-    if (audioBusy || !audioQueue.length) return;
-    const a = audioQueue.shift();
-    const age = Date.now() / 1000 + serverSkew - (a.t_wall || 0);
-    if (age > (a.kind === "countdown" ? 3 : 20)) { playAudio(); return; }
+    if (audioBusy) return;
+    const a = nextClip();
+    if (!a) return;
     audioBusy = true;
     const el = new Audio(a.url);
+    if (audioQueue.length) el.playbackRate = 1.12; // catching up
     const next = () => { audioBusy = false; playAudio(); };
     el.onended = next;
     el.onerror = next;

@@ -4,6 +4,8 @@ import sys
 import time
 
 from helios_gs.services.announcer import (
+    Line,
+    LineQueue,
     countdown_energy,
     engine_command,
     pick_voice,
@@ -257,3 +259,54 @@ def test_voice_and_excitement_commands(make_station, tmp_path):
                                 for m in st.drain()), timeout=3)
     gs.send_command("ann", "test")
     assert wait_for(lambda: out.exists() and "Stand by for liftoff!" in out.read_text(), timeout=3)
+
+
+def test_line_queue_priority_and_freshness():
+    q = LineQueue(maxsize=3)
+    q.put(Line(100.0, "milestone", "faster than a bullet", 0.7, 30, 3.0))
+    q.put(Line(100.5, "event", "separation", 0.8, 90, 5.0))
+    q.put(Line(100.6, "manual", "hello", 0.5, 65, 15.0))
+    line, waiting = q.get(timeout=0, now=101.0)
+    assert line.text == "separation" and waiting == 2  # most important first
+    line, waiting = q.get(timeout=0, now=101.1)
+    assert line.text == "hello"
+    line, waiting = q.get(timeout=0, now=104.0)  # the milestone went stale: dropped, not said late
+    assert line is None and q.dropped == 1
+    for i in range(4):  # full: the least important, oldest goes
+        q.put(Line(200.0 + i, "manual", f"m{i}", 0.5, 65 if i else 10, 15.0))
+    assert [x.text for x in q.items] == ["m1", "m2", "m3"] and q.dropped == 2
+    assert say_markup("go", 0.0, rush=True) == "[[rate +50]] go"
+
+
+def test_stack_is_one_rocket_until_separation(make_station):
+    gs, ann, _ = station(make_station)
+    pub = gs.bus.publish
+    for v in ("sustainer", "booster"):
+        pub("event.flight", {"event": "liftoff", "vehicle": v}, source="flight")
+    for v in ("booster", "sustainer"):
+        pub("event.milestone", {"vehicle": v, "label": "Faster than an airliner"}, source="m")
+        pub("event.flight", {"event": "burnout", "vehicle": v}, source="flight")
+    pub("event.flight", {"event": "separation", "vehicle": "booster"}, source="flight")
+    for v in ("booster", "sustainer"):
+        pub("event.milestone", {"vehicle": v, "label": "Higher than Mt. Everest"}, source="m")
+    assert wait_for(lambda: len(ann.spoken) >= 6, timeout=3)
+    time.sleep(0.2)
+    assert ann.spoken == ["And liftoff! We have liftoff of Helios!",
+                          "Helios is now faster than an airliner!", "Helios burnout.",
+                          "Stage separation confirmed!", "Booster is now higher than Mt. Everest!",
+                          "Sustainer is now higher than Mt. Everest!"]
+
+
+def test_stream_voice_does_not_wait_for_the_speakers(make_station, tmp_path):
+    gs = make_station([{"name": "ann", "type": "announcer", "engine": "command", "output": "both",
+                        "command": ["sh", "-c", "sleep 3", "{text}"],
+                        "render": [sys.executable, "-c", WAV_WRITER, "{file}", "{text}"]}])
+    audio = gs.bus.subscribe("event.announce_audio")
+    gs.start()
+    for text in ("one", "two", "three"):
+        gs.send_command("ann", "say", text=text)
+    t0 = time.monotonic()
+    got = []
+    assert wait_for(lambda: (got.extend(m.data for m in audio.drain()), len(got) == 3)[1], timeout=5)
+    assert time.monotonic() - t0 < 2.5  # all rendered while the speakers still say "one"
+    assert [g["text"] for g in got] == ["one", "two", "three"] and got[0]["priority"] == 65

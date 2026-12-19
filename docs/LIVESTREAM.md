@@ -310,8 +310,15 @@ It also speaks `event.alert` messages (disk space, battery from the `system` plu
 been stale for `link_lost_s` (2 s), and "Sustainer signal back" when it returns (`link_alerts:
 false` turns this off).
 
-`engine: none` gives captions without a voice. Late lines are dropped rather than queued, so the
-voice never falls behind the flight. Commands (`cmd.announcer`): `say {text}`, `mute`,
+`engine: none` gives captions without a voice.
+
+**It never falls behind the flight.** Lines wait in a priority queue. The countdown, liftoff,
+separation, stage 2 ignition, apogee and critical alerts go first. Every kind of line has a
+freshness limit: 3 s for a milestone, 4 s for liftoff, 30 s for an alert. Past it the line is
+skipped, never said late, but its caption still shows. While lines are waiting, the voice speaks
+faster. Until stage separation both stages are one rocket, so "Helios is now faster than an
+airliner!" is called once, not once per stage. On a simulated far80k flight the worst delay for
+an important call went from 10.6 s to 0.6 s. Turn off the faster talking with `rush: false`. Commands (`cmd.announcer`): `say {text}`, `mute`,
 `unmute`, `test`.
 
 ### The voice on the stream
@@ -324,9 +331,9 @@ stream and the recording. You don't need to capture the laptop's audio, and the 
 leak into the stream through a microphone. To hear the stream mix in your headphones, set that
 source's monitoring to *Monitor and Output* in OBS (Advanced Audio Properties).
 
-The stream voice starts about half a second after the laptop voice, the time it takes to render
-the line. Countdown lines older than 3 s, and other lines older than 20 s, are skipped rather
-than played late. A page opened in a normal browser tab plays nothing until you click it
+The stream voice has its own worker, so it never waits for the laptop speakers. It starts about
+half a second after a line is announced, the time it takes to render it. The page uses the same
+priorities and freshness limits, and plays slightly faster while it has a backlog. A page opened in a normal browser tab plays nothing until you click it
 (browser autoplay rules); OBS has no such restriction.
 
 ## Customising the page

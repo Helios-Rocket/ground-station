@@ -35,9 +35,15 @@ plain text.
 best installed voice for it, Premium/Enhanced first). Change it live with the
 ``set_voice`` command (the Stream panel's voice picker).
 
-Lines are queued and spoken one at a time. Countdown calls are dropped if
-they would be late (``max_late_s``), other lines once they are older than
-``max_age_s``, so the voice never falls behind the flight.
+**Never behind the flight.** Lines wait in a priority queue, not a FIFO.
+The countdown, liftoff, separation, ignition, apogee and critical alerts
+jump ahead, and each kind of line has a freshness limit (:data:`LINE_RULES`:
+a milestone is worth saying for 3 s, a liftoff call for 4 s, an alert for 30 s).
+While more lines are waiting, the voice speaks faster. Until stage separation
+the stack is one rocket, so a milestone or burnout is called once ("Helios is
+now faster than a rifle bullet!"), not for both stages. The stream voice is
+rendered by its own worker, so it never waits for the laptop speakers, and
+the overlay page applies the same priorities and limits when it plays it.
 
 Commands: ``say`` (text, may use ``*word*`` and ``|``), ``mute``, ``unmute``,
 ``test``, ``set_voice`` (voice), ``set_excitement`` (value), ``voices``
@@ -48,11 +54,12 @@ from __future__ import annotations
 
 import os
 import platform
-import queue
 import re
 import shutil
 import subprocess
+import threading
 import time
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Literal
 from xml.sax.saxutils import escape as xml_escape
@@ -82,6 +89,71 @@ EVENT_ENERGY: dict[str, float] = {
     "liftoff": 1.0, "mach1": 0.8, "max_q": 0.5, "burnout": 0.4, "separation": 0.8,
     "ignition": 0.9, "burnout2": 0.5, "apogee": 0.9, "main": 0.5, "landing": 0.6,
 }
+#: (priority, freshness limit in s) per kind of line; flight events use EVENT_RULES.
+#: Higher priority is spoken first; a line older than its limit is dropped, not said late.
+LINE_RULES: dict[str, tuple[int, float]] = {
+    "countdown": (100, 0.8), "hold": (95, 5.0), "alert_crit": (88, 30.0), "link": (75, 5.0),
+    "poll": (70, 15.0), "manual": (65, 15.0), "alert": (60, 30.0), "milestone": (30, 3.0),
+}
+EVENT_RULES: dict[str, tuple[int, float]] = {
+    "liftoff": (98, 4.0), "separation": (90, 5.0), "ignition": (90, 5.0), "apogee": (85, 8.0),
+    "landing": (80, 15.0), "main": (80, 10.0), "burnout2": (60, 5.0), "burnout": (55, 4.0),
+    "mach1": (50, 4.0), "max_q": (45, 4.0),
+}
+#: Events that belong to the whole stack until stage separation (called once, not per stage).
+STACK_EVENTS = ("burnout", "mach1", "max_q")
+
+
+@dataclass
+class Line:
+    """One queued announcement."""
+
+    t: float  # when it was announced (epoch s)
+    kind: str
+    text: str  # may contain *punch* and |
+    energy: float
+    priority: int = 50
+    max_age: float = 10.0
+
+
+class LineQueue:
+    """Priority queue with freshness limits: :meth:`get` returns the most important line
+    that is still fresh (oldest first among equals) and silently drops stale ones."""
+
+    def __init__(self, maxsize: int = 50):
+        self.maxsize = maxsize
+        self.items: list[Line] = []
+        self.dropped = 0
+        self._cv = threading.Condition()
+
+    def put(self, line: Line) -> None:
+        with self._cv:
+            self.items.append(line)
+            if len(self.items) > self.maxsize:  # full: lose the least important, oldest
+                self.items.remove(min(self.items, key=lambda x: (x.priority, -x.t)))
+                self.dropped += 1
+            self._cv.notify()
+
+    def get(self, timeout: float = 0.2, now: float | None = None) -> tuple[Line | None, int]:
+        """(next line or None, how many lines are still waiting after it)."""
+        with self._cv:
+            if not self.items:
+                self._cv.wait(timeout)
+            now = time.time() if now is None else now
+            fresh = [x for x in self.items if now - x.t <= x.max_age]
+            self.dropped += len(self.items) - len(fresh)
+            if not fresh:
+                self.items = []
+                return None, 0
+            best = max(fresh, key=lambda x: (x.priority, -x.t))
+            fresh.remove(best)
+            self.items = fresh
+            return best, len(fresh)
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+
 #: Energy for other kinds of line.
 KIND_ENERGY: dict[str, float] = {
     "milestone": 0.7, "manual": 0.5, "hold": 0.3, "poll": 0.25, "alert": 0.0, "link": 0.3,
@@ -112,24 +184,25 @@ def plain(text: str) -> str:
     return re.sub(r"\s+", " ", _PUNCH.sub(r"\1", text).replace("|", " ")).strip()
 
 
-def say_markup(text: str, energy: float) -> str:
+def say_markup(text: str, energy: float, rush: bool = False) -> str:
     """``*punch*`` / ``|`` + energy -> macOS ``say`` embedded commands.
 
     Measured on the built-in voices: relative ``pbas`` (pitch) and ``rate`` work,
     as do ``emph`` and ``slnc``; ``pmod`` does not, so inflection comes from
     lifting the punch words above the line."""
     e = max(0.0, min(2.0, energy))
-    if e <= 0 and "*" not in text and "|" not in text:
+    if e <= 0 and not rush and "*" not in text and "|" not in text:
         return text
     lift = round(3 + 4 * e)
     body = _PUNCH.sub(lambda m: f"[[pbas +{lift}]] [[emph +]] {m.group(1)} [[emph -]] [[pbas -{lift}]]",
                       text)
-    body = body.replace("|", f"[[slnc {round(120 + 160 * e)}]]")
-    pre = f"[[rate +{round(45 * e)}]] [[pbas +{round(3 * e)}]] " if e > 0 else ""
+    body = body.replace("|", f"[[slnc {round(60 if rush else 120 + 160 * e)}]]")
+    rate = round(45 * e) + (50 if rush else 0)
+    pre = (f"[[rate +{rate}]] " if rate else "") + (f"[[pbas +{round(3 * e)}]] " if e > 0 else "")
     return re.sub(r"\s+", " ", pre + body).strip()
 
 
-def ssml_markup(text: str, energy: float, lang: str = "en-US") -> str:
+def ssml_markup(text: str, energy: float, lang: str = "en-US", rush: bool = False) -> str:
     """The same delivery as SSML (espeak-ng ``-m``, Windows ``SpeakSsml``)."""
     e = max(0.0, min(2.0, energy))
     parts = []
@@ -139,14 +212,15 @@ def ssml_markup(text: str, energy: float, lang: str = "en-US") -> str:
             parts.append(f'<emphasis level="strong"><prosody pitch="+{round(15 + 20 * e)}%">'
                          f"{chunk}</prosody></emphasis>")
         else:
-            parts.append(chunk.replace("|", f'<break time="{round(120 + 160 * e)}ms"/>'))
+            parts.append(chunk.replace("|", f'<break time="{round(60 if rush else 120 + 160 * e)}ms"/>'))
     body = "".join(parts)
     return (f'<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="{lang}">'
-            f'<prosody rate="+{round(25 * e)}%" pitch="+{round(8 * e)}%">{body}</prosody></speak>')
+            f'<prosody rate="+{round(25 * e) + (30 if rush else 0)}%" pitch="+{round(8 * e)}%">'
+            f"{body}</prosody></speak>")
 
 
-def _marked(text: str, energy: float) -> bool:
-    return energy > 0 or "*" in text or "|" in text
+def _marked(text: str, energy: float, rush: bool = False) -> bool:
+    return energy > 0 or rush or "*" in text or "|" in text
 
 
 # --------------------------------------------------------------------- voices
@@ -260,22 +334,23 @@ def _resolve(engine: str) -> str:
     return next((e for e in ("spd-say", "espeak-ng", "espeak") if shutil.which(e)), "none")
 
 
-def _espeak(engine: str, text: str, voice: str, rate: int, energy: float) -> list[str]:
+def _espeak(engine: str, text: str, voice: str, rate: int, energy: float, rush: bool = False) -> list[str]:
     head = [engine, *(["-v", voice] if voice else []), *(["-s", str(rate)] if rate else [])]
-    if _marked(text, energy):
-        return [*head, "-m", ssml_markup(text, energy)]
+    if _marked(text, energy, rush):
+        return [*head, "-m", ssml_markup(text, energy, rush=rush)]
     return [*head, text]
 
 
-def _powershell(text: str, voice: str, rate: int, energy: float, path: str | None) -> list[str]:
+def _powershell(text: str, voice: str, rate: int, energy: float, path: str | None,
+                rush: bool = False) -> list[str]:
     def q(x: str) -> str:
         return x.replace("'", "''")
 
     sel = f"$s.SelectVoice('{q(voice)}');" if voice else ""
     r = f"$s.Rate={max(-10, min(10, (rate - 175) // 20))};" if rate else ""
     out = f"$s.SetOutputToWaveFile('{q(path)}');" if path else ""
-    if _marked(text, energy):
-        speak = f"$s.SpeakSsml('{q(ssml_markup(text, energy))}');"
+    if _marked(text, energy, rush):
+        speak = f"$s.SpeakSsml('{q(ssml_markup(text, energy, rush=rush))}');"
     else:
         speak = f"$s.Speak('{q(text)}');"
     return ["powershell", "-NoProfile", "-Command",
@@ -285,7 +360,8 @@ def _powershell(text: str, voice: str, rate: int, energy: float, path: str | Non
 
 
 def render_command(engine: str, text: str, path: str, voice: str = "", rate: int = 0,
-                   custom: list[str] | None = None, energy: float = 0.0) -> list[str] | None:
+                   custom: list[str] | None = None, energy: float = 0.0,
+                   rush: bool = False) -> list[str] | None:
     """The argv that writes ``text`` as speech to the WAV file ``path``, or None if unavailable.
 
     ``text`` may use ``*punch*`` and ``|`` (see :func:`say_markup`). ``custom`` (engine
@@ -301,17 +377,19 @@ def render_command(engine: str, text: str, path: str, voice: str = "", rate: int
         engine = next((e for e in ("espeak-ng", "espeak") if shutil.which(e)), "none")
     if engine == "say":
         return ["say", *(["-v", voice] if voice else []), *(["-r", str(rate)] if rate else []),
-                "--file-format=WAVE", "--data-format=LEI16@22050", "-o", path, say_markup(text, energy)]
+                "--file-format=WAVE", "--data-format=LEI16@22050", "-o", path,
+                say_markup(text, energy, rush)]
     if engine in ("espeak", "espeak-ng"):
-        argv = _espeak(engine, text, voice, rate, energy)
+        argv = _espeak(engine, text, voice, rate, energy, rush)
         return [*argv[:-1], "-w", path, argv[-1]]
     if engine == "powershell":
-        return _powershell(text, voice, rate, energy, path)
+        return _powershell(text, voice, rate, energy, path, rush)
     return None
 
 
 def engine_command(engine: str, text: str, voice: str = "", rate: int = 0,
-                   custom: list[str] | None = None, energy: float = 0.0) -> list[str] | None:
+                   custom: list[str] | None = None, energy: float = 0.0,
+                   rush: bool = False) -> list[str] | None:
     """The argv that speaks ``text`` (blocking until done), or None if unavailable."""
     if engine == "none":
         return None
@@ -320,14 +398,14 @@ def engine_command(engine: str, text: str, voice: str = "", rate: int = 0,
     engine = _resolve(engine)
     if engine == "say":
         return ["say", *(["-v", voice] if voice else []), *(["-r", str(rate)] if rate else []),
-                say_markup(text, energy)]
+                say_markup(text, energy, rush)]
     if engine == "spd-say":
         return ["spd-say", "-w", *(["-o", voice] if voice else []),
                 *(["-r", str(max(-100, min(100, rate - 175)))] if rate else []), plain(text)]
     if engine in ("espeak", "espeak-ng"):
-        return _espeak(engine, text, voice, rate, energy)
+        return _espeak(engine, text, voice, rate, energy, rush)
     if engine == "powershell":
-        return _powershell(text, voice, rate, energy, None)
+        return _powershell(text, voice, rate, energy, None, rush)
     return None
 
 
@@ -367,8 +445,12 @@ class AnnouncerOptions(BaseModel):
     link_alerts: bool = True
     #: How long the altitude must stay stale before "signal lost" is said.
     link_lost_s: float = 2.0
+    #: Freshness limit for countdown calls (s): a call this late is skipped.
     max_late_s: float = 0.8
+    #: Freshness limit for lines of a kind not in LINE_RULES (s).
     max_age_s: float = 12.0
+    #: Speak faster while more lines are waiting.
+    rush: bool = True
     muted: bool = False
 
 
@@ -380,7 +462,10 @@ class Announcer(Plugin):
     publishes = ("event.announce", "announcer.<name>")
 
     def on_start(self) -> None:
-        self.q: queue.Queue[tuple[float, str, str, float]] = queue.Queue(maxsize=50)
+        self.q = LineQueue()  # laptop speakers
+        self.rq = LineQueue()  # stream renders (own worker: never waits for the speakers)
+        self._separated = False
+        self._stack_said: set[str] = set()
         self.spoken: list[str] = []  # history, for tests and the status panel
         self.muted = self.opts.muted
         self._mode: str | None = None
@@ -414,6 +499,11 @@ class Announcer(Plugin):
         where = " + ".join(w for w, on in (("speakers", self.speakers), ("stream", self.streams)) if on)
         self.set_state(State.OK, f"voice ({where}) + captions" if self.voiced else "captions only")
         self._publish_status()
+        self._render_thr: threading.Thread | None = None
+        if self.streams:
+            self._render_thr = threading.Thread(target=self._render_loop, name=f"{self.name}-render",
+                                                daemon=True)
+            self._render_thr.start()
 
     def on_stop(self) -> None:
         if self._proc and self._proc.poll() is None:
@@ -460,11 +550,18 @@ class Announcer(Plugin):
             elif m.topic == "event.milestone":
                 if self.opts.milestones and d.get("label"):
                     v = str(d.get("vehicle") or "").title()
+                    if v and self._stacked():  # one rocket until separation: say it once
+                        if d["label"] in self._stack_said:
+                            continue
+                        self._stack_said.add(d["label"])
+                        v = self._mission()
                     self.announce(f"{v} {_lower_first(d['label'])}!" if v else f"*{d['label']}*!",
                                   "milestone")
             elif m.topic == "event.alert":
                 if self.opts.alerts and d.get("text"):
-                    self.announce(("Warning. " if d.get("level") == "crit" else "") + str(d["text"]), "alert")
+                    crit = d.get("level") == "crit"
+                    self.announce(("Warning. " if crit else "") + str(d["text"]),
+                                  "alert_crit" if crit else "alert")
             elif m.topic == "event.poll":
                 if self.opts.polls and d.get("say"):
                     go = d.get("kind") == "result" and d.get("status") == "go"
@@ -491,8 +588,15 @@ class Announcer(Plugin):
                 self._lost.discard(v)
                 self.announce(f"{v.title()} signal *back*.", "link", energy=0.5)
 
+    def _stacked(self) -> bool:
+        """Flying and not yet separated: both stages are one rocket."""
+        return bool(self._flying) and not self._separated
+
     def _on_event(self, ev: dict[str, Any]) -> None:
         name, v = str(ev.get("event", "")), str(ev.get("vehicle", ""))
+        stack = name in STACK_EVENTS and self._stacked()
+        if name == "separation":
+            self._separated = True
         if name == "liftoff":
             self._flying.add(v)
         elif name == "landing":
@@ -501,16 +605,18 @@ class Announcer(Plugin):
             self._stale_since.pop(v, None)
         if not self.opts.events or name not in self.opts.event_lines:
             return
-        once = name in ("liftoff", "separation", "ignition", "burnout2")
+        once = name in ("liftoff", "separation", "ignition", "burnout2") or stack
         key = (name, "" if once else v)
         if key in self._said_events or (not once and v not in self.opts.vehicles):
             return
         self._said_events.add(key)
         u = self.opts.units
+        who = self._mission() if stack else (v.title() or "Rocket")
         text = self.opts.event_lines[name].format(
-            vehicle=v, Vehicle=v.title() or "Rocket", label=ev.get("label", name), mission=self._mission(),
+            vehicle=v, Vehicle=who, label=ev.get("label", name), mission=self._mission(),
             alt=spoken_alt(ev.get("alt_agl"), u), speed=spoken_speed(ev.get("speed"), u))
-        self.announce(text, "event", energy=EVENT_ENERGY.get(name, 0.5))
+        self.announce(text, "event", energy=EVENT_ENERGY.get(name, 0.5),
+                      rule=EVENT_RULES.get(name))
 
     def _on_mission(self, d: dict[str, Any]) -> None:
         mode, t = d.get("mode"), d.get("t_plus")
@@ -521,6 +627,8 @@ class Announcer(Plugin):
                 self.announce("Count resumed.", "hold")
             if mode == "idle" and not d.get("events"):
                 self._said_events.clear()
+                self._stack_said.clear()
+                self._separated = False
                 self._flying.clear()
                 self._lost.clear()
                 self._stale_since.clear()
@@ -536,8 +644,11 @@ class Announcer(Plugin):
             self._last_t = None
 
     # ----------------------------------------------------------------- output
-    def announce(self, text: str, kind: str = "manual", energy: float | None = None) -> None:
-        """Speak + caption ``text`` (``*punch*`` and ``|`` allowed; captions get it plain)."""
+    def announce(self, text: str, kind: str = "manual", energy: float | None = None,
+                 rule: tuple[int, float] | None = None) -> None:
+        """Speak + caption ``text`` (``*punch*`` and ``|`` allowed; captions get it plain).
+
+        ``rule`` = (priority, freshness limit s); default from :data:`LINE_RULES`."""
         text = text.strip()
         shown = plain(text)
         if not shown:
@@ -545,40 +656,40 @@ class Announcer(Plugin):
         now = time.time()
         self.spoken.append(shown)
         del self.spoken[:-100]
-        self.bus.publish("event.announce", {"text": shown, "kind": kind, "t_wall": now}, source=self.name)
-        self._publish_status(shown, kind)
+        caption_kind = "alert" if kind == "alert_crit" else kind
+        self.bus.publish("event.announce", {"text": shown, "kind": caption_kind, "t_wall": now},
+                         source=self.name)
+        self._publish_status(shown, caption_kind)
         self.mark_data()
         self.count("lines")
         if self.voiced and not self.muted:
-            e = KIND_ENERGY.get(kind, 0.5) if energy is None else energy
-            try:
-                self.q.put_nowait((now, kind, text, e))
-            except queue.Full:
-                self.count("dropped")
+            prio, age = rule or LINE_RULES.get(kind, (50, self.opts.max_age_s))
+            if kind == "countdown":
+                age = self.opts.max_late_s
+            e = KIND_ENERGY.get(caption_kind, 0.5) if energy is None else energy
+            for q, on in ((self.q, self.speakers), (self.rq, self.streams)):
+                if on:
+                    q.put(Line(now, caption_kind, text, e, prio, age))
+
+    def _flags(self) -> int:
+        return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
     def run(self) -> None:
+        """Laptop speakers: one line at a time, most important fresh line first."""
+        o = self.opts
         while not self.stopping:
-            try:
-                t, kind, text, energy = self.q.get(timeout=0.2)
-            except queue.Empty:
+            line, waiting = self.q.get(timeout=0.2)
+            self.status.counters["dropped"] = self.q.dropped + self.rq.dropped
+            if line is None:
                 continue
-            late = time.time() - t
-            if late > (self.opts.max_late_s if kind == "countdown" else self.opts.max_age_s):
-                self.count("dropped")
+            argv = engine_command(o.engine, line.text, self.voice, o.rate, o.command,
+                                  line.energy * self.excitement, rush=o.rush and waiting > 0)
+            if not argv:
                 continue
-            o = self.opts
-            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
             try:
-                # Laptop speakers start first; the stream copy renders meanwhile.
-                e = energy * self.excitement
-                argv = (engine_command(o.engine, text, self.voice, o.rate, o.command, e)
-                        if self.speakers else None)
-                if argv:
-                    self._proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL,
-                                                  stderr=subprocess.DEVNULL, creationflags=flags)
-                if self.streams:
-                    self._render(text, kind, t, flags, e)
-                while self._proc is not None and self._proc.poll() is None:
+                self._proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                              creationflags=self._flags())
+                while self._proc.poll() is None:
                     if self.sleep(0.05):
                         self._proc.kill()
                         return
@@ -588,18 +699,26 @@ class Announcer(Plugin):
             finally:
                 self._proc = None
 
-    def _render(self, text: str, kind: str, t_wall: float, flags: int, energy: float = 0.0) -> None:
+    def _render_loop(self) -> None:
+        """Stream voice: render each line as soon as it is announced (own worker)."""
+        while not self.stopping:
+            line, waiting = self.rq.get(timeout=0.2)
+            if line is not None:
+                self._render(line, rush=self.opts.rush and waiting > 0)
+
+    def _render(self, line: Line, rush: bool = False) -> None:
         """Speech -> WAV in the session folder, then ``event.announce_audio`` for the stream."""
         o = self.opts
         self.audio_dir.mkdir(parents=True, exist_ok=True)
         self._n_audio += 1
         path = self.audio_dir / f"{self._n_audio:04d}.wav"
-        argv = render_command(o.engine, text, str(path), self.voice, o.rate, o.render or o.command, energy)
+        argv = render_command(o.engine, line.text, str(path), self.voice, o.rate, o.render or o.command,
+                              line.energy * self.excitement, rush=rush)
         if not argv:
             return
         try:
             subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           creationflags=flags, timeout=20, check=False)
+                           creationflags=self._flags(), timeout=20, check=False)
         except (OSError, subprocess.TimeoutExpired) as e:
             self.log.warning("rendering speech for the stream failed: %s", e)
             self.count("errors")
@@ -608,8 +727,9 @@ class Announcer(Plugin):
             self.count("errors")
             return
         self.count("stream_lines")
-        self.bus.publish("event.announce_audio", {"id": self._n_audio, "file": str(path), "text": plain(text),
-                                                  "kind": kind, "t_wall": t_wall}, source=self.name)
+        self.bus.publish("event.announce_audio", {
+            "id": self._n_audio, "file": str(path), "text": plain(line.text), "kind": line.kind,
+            "t_wall": line.t, "priority": line.priority, "max_age": line.max_age}, source=self.name)
 
 
 def _lower_first(s: str) -> str:
