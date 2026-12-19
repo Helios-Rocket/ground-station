@@ -171,6 +171,35 @@ body.solid { background: #000; }
 .ladder text.passed { fill: #fff; font-weight: 700; }
 .ladder text.val { font: 700 13px var(--sans); font-variant-numeric: tabular-nums; letter-spacing: .5px; text-anchor: start; }
 .ladder .peak { stroke: #fff; stroke-width: 2; stroke-dasharray: 3 3; }
+/* Barometric altimeter (Look → side = altimeter in place of the ladder; alt_gauge = altimeter on
+   the altitude gauge): black face, white numerals and graduations, counter windows. */
+.altimeter { display: none; position: absolute; right: 70px; top: 330px; width: 300px; height: 300px; }
+#stage.side-altimeter .ladder { display: none; }
+#stage.side-altimeter .altimeter { display: block; }
+.al-in { position: relative; width: 100%; height: 100%; }
+.al-in > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, .55)); }
+.al-bezel { fill: #1d2126; stroke: #4a525b; stroke-width: 1.5; }
+.al-face { fill: #090b0d; stroke: #000; stroke-width: 1; }
+.al-maj { stroke: #f1f1f1; stroke-width: 2.2; }
+.al-min { stroke: rgba(241, 241, 241, .7); stroke-width: 1; }
+.al-num { fill: #f4f4f4; font-family: var(--sans); font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+.al-cap { fill: rgba(244, 244, 244, .85); font-family: var(--sans); font-weight: 700; letter-spacing: .08em; text-anchor: middle; }
+.al-win { fill: #000; stroke: rgba(255, 255, 255, .25); stroke-width: .8; }
+.al-kol { fill: #f4f4f4; font-family: var(--mono); font-weight: 600; text-anchor: middle; }
+.al-hub { fill: #15181c; stroke: #8a929b; stroke-width: 1.2; }
+.al-h path, .al-h line { filter: drop-shadow(0 1.5px 1px rgba(0, 0, 0, .8)); }
+.al-count { position: absolute; left: 34%; right: 34%; height: 9%; display: flex; align-items: center;
+  justify-content: center; font: 700 19px var(--mono); color: #f4f4f4; letter-spacing: 0; line-height: 1; z-index: 1; }
+.al-count.ro-odo, .al-count.ro-seg { font-size: 17px; }
+/* the altitude gauge as an altimeter */
+.gauge .g-altim { display: none; }
+.gauge.altim .g-altim { display: inline; }
+.gauge.altim :is(.g-face, .g-track, .g-arc, .g-ticks, .g-needle, .g-label),
+.gauge.altim > svg > line { display: none !important; }
+#stage .gauge.altim .g-val { top: 124px; height: 23px; line-height: 23px; font-size: 17px; letter-spacing: 0; z-index: 2; color: #f4f4f4; }
+#stage .gauge.altim .g-val:is(.ro-odo, .ro-seg) { top: 126px; font-size: 16px; }
+#stage .gauge.altim .g-unit { display: none; }
 
 /* Lower third */
 #lower3 {
@@ -585,6 +614,7 @@ body.solid { background: #000; }
 #stage.cardon-clock.cardon-timeline .orbit-center,
 #stage.cardon-clock:not(.cardon-timeline) .orbit-clockbox,
 #stage.cardon-timeline:not(.cardon-clock) .orbit-tlbox,
+#stage.cardon-ladder .altimeter,
 #stage.cardon-ladder .ladder {
   background-color: rgba(var(--pr), var(--pa));
   backdrop-filter: var(--pfilter); -webkit-backdrop-filter: var(--pfilter);
@@ -604,6 +634,7 @@ body.solid { background: #000; }
 #stage.cardon-clock:not(.cardon-timeline) .orbit-clockbox { padding: calc(12px * var(--padk, 1)) 0 calc(14px * var(--padk, 1)); margin-bottom: 10px; }
 #stage.cardon-timeline:not(.cardon-clock) .orbit-tlbox { padding: calc(4px * var(--padk, 1)) 0 calc(8px * (var(--padk, 1) - 1)); margin-top: 10px; }
 /* the ladder card sits between the PiP and the booster card */
+#stage.cardon-ladder .altimeter { right: 28px; top: 316px; padding: calc(14px * var(--padk, 1)); box-sizing: content-box; }
 #stage.cardon-ladder .ladder { right: 28px; top: 316px; width: 260px; height: 380px; padding: calc(10px * var(--padk, 1)) calc(10px * (var(--padk, 1) - 1)); }
 #stage.cardon-stages :is(.os-extra, .gauge .g-unit, .gauge .g-label),
 #stage.cardon-clock .orbit-mission { color: var(--pd); }

@@ -77,6 +77,10 @@ LOOKS: dict[str, tuple[str, ...]] = {
     "readout": READOUTS,
     #: Gauge face: progress arc, or a dial with ticks and a needle.
     "gauge": ("arc", "dial"),
+    #: The altitude gauge like the others, or a barometric altimeter (three hands, 0-9 dial).
+    "alt_gauge": ("gauge", "altimeter"),
+    #: At the side: the altitude ladder, or an altimeter with both stages' hands.
+    "side": ("ladder", "altimeter"),
     #: Smooth easing, or physical: needles with mass and spring (overshoot, settle, jitter).
     "motion": ("smooth", "physical"),
     #: Surface: clean, film grain, CRT monitor, or hardware panels (bezels, screws, glass).

@@ -34,7 +34,7 @@
  */
 (() => {
   "use strict";
-  const DEFAULT = { font: "clean", readout: "smooth", gauge: "arc", motion: "smooth", finish: "clean", tint: "color",
+  const DEFAULT = { font: "clean", readout: "smooth", gauge: "arc", alt_gauge: "gauge", side: "ladder", motion: "smooth", finish: "clean", tint: "color",
                     vignette: "normal", bounce: "medium",
                     // style: corners, panel material and opacity, colour palette, arrangement,
                     // how callouts come in, and their decoration (overlay.css STYLE section)

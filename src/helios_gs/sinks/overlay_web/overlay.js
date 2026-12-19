@@ -229,6 +229,38 @@
   }
   const FULL_ARC = arcPath(1);
   const ARC_LEN = GA.r * Math.PI * 2 * GA.span / 360;
+  // Barometric altimeter face (Look → alt_gauge / side): numerals 0-9 round the dial, 50
+  // graduations, "ALT" and the scale. Hands are groups rotated about the centre.
+  function altFace(cx, cy, r, scale, kollsman) {
+    let h = `<circle class="al-bezel" cx="${cx}" cy="${cy}" r="${r + r * 0.09}"/>
+      <circle class="al-face" cx="${cx}" cy="${cy}" r="${r}"/>`;
+    for (let i = 0; i < 50; i++) {
+      const a = i / 50 * 2 * Math.PI, sn = Math.sin(a), c = -Math.cos(a), major = i % 5 === 0;
+      const r1 = r * 0.97, r0 = r * (major ? 0.82 : 0.89);
+      h += `<line class="${major ? "al-maj" : "al-min"}" x1="${(cx + r0 * sn).toFixed(2)}" y1="${(cy + r0 * c).toFixed(2)}" x2="${(cx + r1 * sn).toFixed(2)}" y2="${(cy + r1 * c).toFixed(2)}"/>`;
+    }
+    for (let n = 0; n < 10; n++) {
+      const a = n / 10 * 2 * Math.PI, rr = r * 0.69;
+      h += `<text class="al-num" x="${(cx + rr * Math.sin(a)).toFixed(2)}" y="${(cy - rr * Math.cos(a)).toFixed(2)}" style="font-size:${(r * 0.22).toFixed(1)}px">${n}</text>`;
+    }
+    h += `<text class="al-cap" x="${cx}" y="${cy - r * 0.3}" style="font-size:${(r * 0.12).toFixed(1)}px">ALT</text>
+      <text class="al-cap al-scale" x="${cx}" y="${cy - r * 0.17}" style="font-size:${(r * 0.075).toFixed(1)}px">${scale}</text>`;
+    if (kollsman) {
+      const w = r * 0.34, hh = r * 0.14, x = cx + r * 0.3, y = cy - hh / 2;
+      h += `<rect class="al-win" x="${x}" y="${y}" width="${w}" height="${hh}" rx="1.5"/>
+        <text class="al-kol" x="${x + w / 2}" y="${y + hh * 0.78}" style="font-size:${(hh * 0.8).toFixed(1)}px">${kollsman}</text>`;
+    }
+    return h;
+  }
+  // A hand: "long" (broad, pointed), "short" (wide), "thin" (needle with a triangle at the rim).
+  function altHand(kind, r, color) {
+    if (kind === "short") return `<path d="M -4.5 ${r * 0.12} L -4.5 ${-r * 0.42} L 0 ${-r * 0.55} L 4.5 ${-r * 0.42} L 4.5 ${r * 0.12} Z" fill="${color}"/>`;
+    if (kind === "thin") return `<line x1="0" y1="${r * 0.1}" x2="0" y2="${-r * 0.86}" stroke="${color}" stroke-width="1.2"/>
+      <path d="M 0 ${-r * 0.86} l -4.5 -${r * 0.1} h 9 z" fill="${color}"/>`;
+    return `<path d="M -2.6 ${r * 0.18} L -2.6 ${-r * 0.66} L 0 ${-r * 0.84} L 2.6 ${-r * 0.66} L 2.6 ${r * 0.18} Z" fill="${color}"/>`;
+  }
+  /** Altitude in the display unit, for the hands (ft, or m when metric). */
+  const altUnits = (m) => Math.max(0, UNITS === "metric" ? m : m / FT);
   let gaugeN = 0;
   function makeGauge(label, color) {
     const g = document.createElement("div");
@@ -250,8 +282,10 @@
     svg("polygon", { points: "-14,-3.5 66,-1.2 69,0 66,1.2 -14,3.5", fill: color }, needle);
     svg("circle", { class: "g-hub", cx: 0, cy: 0, r: 8 }, needle);
     const peak = svg("line", { stroke: "#fff", "stroke-width": 3, opacity: 0 }, s);
+    // altimeter face (shown only on the altitude gauge with alt_gauge = altimeter): built on first use
+    const altim = svg("g", { class: "g-altim" }, s);
     g.insertAdjacentHTML("beforeend", `<div class="g-val num">—</div><div class="g-unit"></div><div class="g-label">${label}</div>`);
-    return { el: g, val, peak, needle, key: "g" + (gaugeN++), num: g.querySelector(".g-val"), unit: g.querySelector(".g-unit"),
+    return { el: g, val, peak, needle, altim, key: "g" + (gaugeN++), num: g.querySelector(".g-val"), unit: g.querySelector(".g-unit"),
              label: g.querySelector(".g-label"), last: "" };
   }
   // The number sits inside the ring whatever the font: a wide font (or a 5-digit altitude)
@@ -307,6 +341,32 @@
     <path d="M0 -58 C 9 -44 10 -30 10 -14 L10 40 L-10 40 L-10 -14 C -10 -30 -9 -44 0 -58 Z" fill="${color}" opacity=".95"/>
     <path d="M10 22 L16 46 L10 40 Z M-10 22 L-16 46 L-10 40 Z" fill="${color}"/>
     <path class="flame" d="M-6 41 Q0 70 6 41 Z" fill="#ffd27a" opacity="0"/></g></svg>`;
+  // The altitude gauge as a three-pointer altimeter: long hand 1,000 per turn, short hand
+  // 10,000, thin needle 100,000 (one numeral = 100 / 1,000 / 10,000). alt = null: normal gauge.
+  function gaugeAltimeter(g, alt, v) {
+    const on = alt != null;
+    if (g.el.classList.contains("altim") !== on) g.el.classList.toggle("altim", on);
+    if (!on) return;
+    const unit = UNITS === "metric" ? "M" : "FEET";
+    if (g.altimUnit !== unit) {
+      g.altimUnit = unit;
+      const c = GA.cx, r = 80;
+      g.altim.innerHTML = altFace(c, GA.cy, r, `100 ${unit}`, null)
+        + `<rect class="al-win" x="${c - 30}" y="${GA.cy + 16}" width="60" height="19" rx="2"/>`
+        + `<g class="al-h al-h3" transform="translate(${c} ${GA.cy})">${altHand("thin", r, "#e8e8e8")}</g>`
+        + `<g class="al-h al-h2" transform="translate(${c} ${GA.cy})">${altHand("short", r, "#f2f2f2")}</g>`
+        + `<g class="al-h al-h1" transform="translate(${c} ${GA.cy})">${altHand("long", r, COLORS[v])}</g>`
+        + `<circle class="al-hub" cx="${c}" cy="${GA.cy}" r="5"/>`;
+      g.altimHands = [".al-h1", ".al-h2", ".al-h3"].map((q) => g.altim.querySelector(q));
+      g.altimLast = "";
+    }
+    const a = altUnits(alt);
+    const deg = [a % 1000 / 1000, a % 10000 / 10000, a % 100000 / 100000].map((f) => (f * 360).toFixed(2));
+    const k = deg.join();
+    if (k === g.altimLast) return;
+    g.altimLast = k;
+    g.altimHands.forEach((h, i) => h.setAttribute("transform", `translate(${GA.cx} ${GA.cy}) rotate(${deg[i]})`));
+  }
   const orbit = {};
   for (const v of STAGES) {
     const root = $("orbit-" + v);
@@ -372,6 +432,7 @@
       const max = q.max(st, gm), mag = q.abs ? Math.abs(x) : x;
       const [t, u] = q.fmt(rd(`${v}.${name}.${i}`, x, 0, o.root));
       setGauge(g, mag / max, t, u, q.peak ? (q.peak(st) || 0) / max : null, shake);
+      gaugeAltimeter(g, name === "altitude" && LK && LK.LOOK.alt_gauge === "altimeter" ? x : null, v);
     });
     const ph = PHASES[st.phase] || (st.phase || "").toUpperCase();
     if (o.phase.textContent !== ph) o.phase.textContent = ph;
@@ -629,6 +690,51 @@
     if (h !== ladHtml) { LAD.innerHTML = h; ladHtml = h; }
   }
 
+  // Side altimeter (Look → side = altimeter, in place of the ladder): one dial for both stages.
+  // Each stage has a long hand (10,000 per turn: the numerals are thousands) and a triangle on
+  // the rim (100,000 per turn), in its colour, and a counter window with its altitude.
+  const ALTI = $("altimeter");
+  let altiUnit = "";
+  const alti = {};
+  function drawAltimeter(dt) {
+    if (!ALTI) return;
+    const unit = UNITS === "metric" ? "M" : "FEET";
+    if (unit !== altiUnit) {
+      altiUnit = unit;
+      const c = 100, r = 88;
+      let h = `<div class="al-in"><svg viewBox="0 0 200 200">${altFace(c, c, r, `1000 ${unit}`, UNITS === "metric" ? "1013" : "29.92")}`;
+      STAGES.forEach((v, i) => {
+        h += `<rect class="al-win" x="68" y="${109 + i * 20}" width="64" height="18" rx="2" style="stroke:${COLORS[v]}"/>`;
+      });
+      for (const v of STAGES.slice().reverse()) {
+        h += `<g class="al-h" data-v="${v}" data-k="rim" transform="translate(${c} ${c})"><path d="M 0 ${-r * 0.97} l -5.5 -9 h 11 z" fill="${COLORS[v]}" stroke="#000" stroke-width=".6"/></g>
+          <g class="al-h" data-v="${v}" data-k="hand" transform="translate(${c} ${c})">${altHand("long", r, COLORS[v])}</g>`;
+      }
+      h += `<circle class="al-hub" cx="${c}" cy="${c}" r="6"/></svg>`
+        + STAGES.map((v, i) => `<div class="al-count num" data-v="${v}" style="top:${(109 + i * 20) / 2}%;color:${COLORS[v]}"></div>`).join("") + "</div>";
+      ALTI.innerHTML = h;
+      for (const v of STAGES) {
+        alti[v] = { hand: ALTI.querySelector(`[data-v="${v}"][data-k="hand"]`), rim: ALTI.querySelector(`[data-v="${v}"][data-k="rim"]`),
+                    count: ALTI.querySelector(`.al-count[data-v="${v}"]`), last: "" };
+      }
+    }
+    for (const v of STAGES) {
+      const st = veh(v), o = alti[v];
+      const m = st && st.alt_agl != null ? ease("alti." + v, st.alt_agl, dt) : null;
+      const a = m == null ? 0 : altUnits(m);
+      const k = `${(a % 10000 / 10000 * 360).toFixed(2)}|${(a % 100000 / 100000 * 360).toFixed(2)}`;
+      if (k !== o.last) {
+        o.last = k;
+        const [h1, h2] = k.split("|");
+        o.hand.setAttribute("transform", `translate(100 100) rotate(${h1})`);
+        o.rim.setAttribute("transform", `translate(100 100) rotate(${h2})`);
+      }
+      const shown = m == null ? null : rd("alti.n." + v, a, 100, ALTI);
+      const text = shown == null ? "—" : fmtInt(shown);
+      if (LK) LK.setNum(o.count, text); else setTxt(o.count, text);
+    }
+  }
+
   // Stage colours from the config (ui_settings.sustainer_color / booster_color).
   function applyColors(colors) {
     for (const v of STAGES) {
@@ -636,6 +742,8 @@
       if (!c || !/^#[0-9a-fA-F]{3,8}$|^rgba?\([\d\s.,%]+\)$/.test(c) || c === COLORS[v]) continue;
       COLORS[v] = c;
       document.documentElement.style.setProperty(v === "sustainer" ? "--sus" : "--boo", c);
+      altiUnit = ""; // altimeters are rebuilt in the new colours
+      orbit[v].speed.altimUnit = orbit[v].alt.altimUnit = null;
       const o = orbit[v];
       o.root.querySelector(".os-title").style.color = c;
       o.speed.val.setAttribute("stroke", c);
@@ -1093,7 +1201,8 @@
         el.classList.toggle("hold", !!hold);
       }
       setTxt($("hud-mode"), m ? ({ idle: "STANDBY", countdown: "COUNTDOWN", hold: "HOLD", flight: "FLIGHT" }[m.mode] || "") : "");
-      if (D.theme === "orbit") { for (const v of STAGES) drawOrbitStage(v, dt); drawTimeline(now); drawLadder(now); }
+      if (D.theme === "orbit") { for (const v of STAGES) drawOrbitStage(v, dt); drawTimeline(now);
+        if (LK && LK.LOOK.side === "altimeter") drawAltimeter(dt); else drawLadder(now); }
       else if (D.theme === "hud") {
         for (const v of STAGES) drawHudStage(v, dt);
         drawHorizon(dt);

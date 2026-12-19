@@ -58,15 +58,15 @@ THEME_LABELS = {
     "rails": "Rails (edges only)",
 }
 LOOK_TABS: dict[str, tuple[str, ...]] = {
-    "Type": ("font", "readout", "gauge", "motion", "bounce"),
+    "Type": ("font", "readout", "gauge", "alt_gauge", "motion", "bounce"),
     "Surface": ("panels", "corners", "palette", "trim", "entrance", "arrange", "finish", "tint", "vignette"),
     "Cards": ("card_stages", "card_clock", "card_timeline", "card_ladder", "card_callout", "card_captions"),
-    "Frame": ("camera", "trace", "plan"),
+    "Frame": ("camera", "trace", "plan", "side"),
     "Blocks": ("font_stages", "font_clock", "font_timeline", "font_ladder", "font_callout",
                "font_captions", "readout_stages", "readout_clock"),
 }
 #: Menu names for look keys whose key alone would be unclear.
-LOOK_NAMES = {"plan": "Timeline plan",
+LOOK_NAMES = {"plan": "Timeline plan", "alt_gauge": "Altitude gauge", "side": "Side display",
               **{f"font_{b}": f"{b.capitalize()} font" for b in
                  ("stages", "clock", "timeline", "ladder", "callout", "captions")},
               "readout_stages": "Stages numbers", "readout_clock": "Clock numbers"}
@@ -81,6 +81,10 @@ LOOK_TIPS = {
     "font": "Typeface of the stream graphics",
     "readout": "How numbers change: smooth, stepped (hardware refresh), rolling odometer, or LED segments",
     "gauge": "Progress arc, or a dial with ticks and a needle",
+    "alt_gauge": "Altitude gauge like the others, or a barometric altimeter (hands for hundreds, "
+                 "thousands and ten-thousands, the number in a counter window)",
+    "side": "At the side: the altitude ladder, or an altimeter showing both stages (a hand and a "
+            "counter each, in the stage colours)",
     "motion": "Smooth easing, or physical needles with mass and spring",
     "finish": "Surface: clean, film grain, CRT monitor, or hardware panels",
     "tint": "Full colour, or a monochrome phosphor (graphics only, not the cameras)",
