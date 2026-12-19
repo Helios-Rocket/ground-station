@@ -179,8 +179,16 @@ the drive:
 
 Motion is speed- and acceleration-limited.
 
-With `flip 1`, a pan of only 180° covers the whole sky. For targets behind the pan's travel,
-the tilt goes past the zenith (tilt axis 0–180°). Run `CONFIG` on the tracker for every setting.
+Default mount: two servos that each turn −180…+180°. `servo_lo`/`servo_hi` are the axis angles
+at `us_min`/`us_max` (default 540/2300 µs; set these to your servos' pulse range). The soft
+limits `min`/`max` are separate and can be narrower:
+- Pan: −180…180, so every azimuth is reachable.
+- Tilt: 0…180, from the horizon through the zenith (90) to the far horizon. The servo's centre
+  is the horizon.
+
+With `flip 1`, near the pan's end stop the tracker turns the pan 180° and tips the tilt over the
+top instead of unwinding a whole turn. A pan with only 180° of travel reaches the azimuths
+behind it the same way. Run `CONFIG` on the tracker for every setting.
 
 **Setting one up** (Serial Monitor at 115200, or the send box in the Debug tab):
 1. `CONFIG` to see the settings. Then set the axis kind, ports, limits and pulse range for your

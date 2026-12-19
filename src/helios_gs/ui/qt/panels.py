@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 import pyqtgraph as pg  # noqa: E402  (after PySide6 so pyqtgraph picks the binding)
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QImage, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QSplitter,
     QTableWidget,
@@ -663,6 +664,12 @@ class TrackerWidget(QGroupBox):
         self.info = QLabel("")
         self.info.setWordWrap(True)
         self.solution = QLabel("auto-aim: —")
+        self.solution.setWordWrap(True)
+        # Nothing here may change the panel's width as values change (that reflowed the whole
+        # Trackers panel): readouts get a fixed width, free text wraps in whatever width there is.
+        for lbl in (self.info, self.solution):
+            lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            lbl.setMinimumWidth(1)
         self.mode = QPushButton("AUTO")
         self.mode.setCheckable(True)
         self.mode.setToolTip("Auto: follow rocket GPS. Any manual Point switches to manual.")
@@ -704,7 +711,7 @@ class TrackerWidget(QGroupBox):
             sl = QSlider(Qt.Orientation.Horizontal)
             sl.valueChanged.connect(self._slide_moved)
             lab = QLabel()
-            lab.setMinimumWidth(110)
+            lab.setFixedWidth(QFontMetrics(lab.font()).horizontalAdvance("Tilt −180.0°") + 8)
             self.sliders.append(sl)
             self.slide_labels.append(lab)
             srow.addWidget(lab, i, 1)
@@ -732,7 +739,12 @@ class TrackerWidget(QGroupBox):
         lay.addWidget(self.controls)
         lay.addWidget(self.solution)
         lay.addWidget(self.info)
+        self._fix_angle_width()
         self.err = ""
+
+    def _fix_angle_width(self) -> None:
+        for lbl, widest in ((self.az, "az 888.88°"), (self.el, "el −88.88°")):
+            lbl.setFixedWidth(QFontMetrics(lbl.font()).horizontalAdvance(widest) + 6)
 
     def configure(self, angle_pt: int, controls: bool, aim: bool, details: bool) -> None:
         big = QFont()
@@ -740,6 +752,7 @@ class TrackerWidget(QGroupBox):
         big.setBold(True)
         for lbl in (self.az, self.el):
             lbl.setFont(big)
+        self._fix_angle_width()
         self.controls.setVisible(controls)
         self.solution.setVisible(aim)
         self.info.setVisible(details)
@@ -752,7 +765,7 @@ class TrackerWidget(QGroupBox):
 
     #: Slider ranges in degrees: (name, min, max, start) per axis, per mode.
     SLIDES = {"sky": (("Az", 0, 360, 0), ("El", -10, 90, 0)),
-              "axes": (("Pan", -180, 180, 0), ("Tilt", 0, 180, 0))}
+              "axes": (("Pan", -180, 180, 0), ("Tilt", -180, 180, 0))}
 
     def _slide_ranges(self) -> None:
         self._slide_quiet = True  # new ranges are not a request to move

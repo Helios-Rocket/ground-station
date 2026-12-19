@@ -11,9 +11,12 @@
            closed loop, optional home switch. Relative: HOME or ZERO it.
     pot    DC motor + potentiometer on an ADC pin, closed loop, absolute.
 
-  With a pan axis of limited travel (a 180 deg servo), "flip" reaches the
-  azimuths behind it by turning the pan 180 deg and tipping the tilt past the
-  zenith (elevation axis 0..180). So two 180 deg servos cover the whole sky.
+  Default mount: two servos that each turn -180..+180 deg (servo_lo/servo_hi:
+  the axis angle at us_min/us_max). Pan covers every azimuth; tilt runs from the
+  horizon (0) through the zenith (90) to the far horizon (180). "flip" uses that:
+  near the pan's end stop it turns the pan 180 and tips the tilt over the top
+  rather than unwinding a whole turn. A pan with less travel (a 180 deg servo)
+  reaches the azimuths behind it the same way.
 
   ----------------------------------------------------------------- PROTOCOL
   Lines of ASCII, ended by \n (\r ignored), case-insensitive, at most 120
@@ -68,7 +71,7 @@
 
 #define FW_VERSION "1.0.0"
 #define PROTO_VERSION 1
-#define CFG_MAGIC 0x48545231UL  // "HTR1": bump when Config changes layout
+#define CFG_MAGIC 0x48545232UL  // "HTR2": bump when Config changes layout
 
 // =====================================================================
 //  Configuration (SET / GET / SAVE)
@@ -85,9 +88,12 @@ struct AxisCfg {
   float accel;         // max acceleration, deg/s^2
   float park;          // where HOME (and power-up) puts it, axis degrees
   float trim;          // added to the measured position (ZERO sets it)
-  // servo: the pulse at minDeg and at maxDeg
+  // servo: the pulse at each end of its travel, and the axis angle there. The
+  // soft limits (min/max) are separate and may be narrower.
   uint16_t usMin;
   uint16_t usMax;
+  float servoLo;       // axis degrees at usMin
+  float servoHi;       // axis degrees at usMax
   // enc
   int8_t encA;
   int8_t encB;
@@ -142,6 +148,8 @@ void setDefaults() {
   base.accel = 120;
   base.usMin = 540;            // the NoU2 library's default servo range
   base.usMax = 2300;
+  base.servoLo = -180;         // +-180 deg servos
+  base.servoHi = 180;
   base.encA = -1;
   base.encB = -1;
   base.countsPerDeg = 10;
@@ -161,10 +169,10 @@ void setDefaults() {
   base.homeDeg = 0;
   base.homeOut = -0.25;
 
-  cfg.az = base;               // pan: servo port 1, 180 deg of travel
+  cfg.az = base;               // pan: servo port 1, the whole turn
   cfg.az.port = 1;
-  cfg.az.minDeg = -90;
-  cfg.az.maxDeg = 90;
+  cfg.az.minDeg = -180;
+  cfg.az.maxDeg = 180;
   cfg.az.park = 0;
   cfg.el = base;               // tilt: servo port 2, horizon to horizon
   cfg.el.port = 2;
@@ -187,6 +195,7 @@ void setDefaults() {
   AX(ax, minDeg, "min", 'f'), AX(ax, maxDeg, "max", 'f'), AX(ax, speed, "speed", 'f'), \
   AX(ax, accel, "accel", 'f'), AX(ax, park, "park", 'f'), AX(ax, trim, "trim", 'f'), \
   AX(ax, usMin, "us_min", 'u'), AX(ax, usMax, "us_max", 'u'), \
+  AX(ax, servoLo, "servo_lo", 'f'), AX(ax, servoHi, "servo_hi", 'f'), \
   AX(ax, encA, "enc_a", 'i'), AX(ax, encB, "enc_b", 'i'), AX(ax, countsPerDeg, "cpd", 'f'), \
   AX(ax, potPin, "pot_pin", 'i'), AX(ax, potLo, "pot_lo", 's'), AX(ax, potHi, "pot_hi", 's'), \
   AX(ax, potLoDeg, "pot_lo_deg", 'f'), AX(ax, potHiDeg, "pot_hi_deg", 'f'), \
@@ -362,8 +371,8 @@ struct Axis {
       NoU_Servo* s = servo();
       if (!s) return;
       if (!enabled) { s->writeMicroseconds(0); return; }  // no pulses: limp
-      float span = c->maxDeg - c->minDeg;
-      float f = span != 0 ? (setpoint - c->trim - c->minDeg) / span : 0;
+      float span = c->servoHi - c->servoLo;
+      float f = span != 0 ? (setpoint - c->trim - c->servoLo) / span : 0;
       if (c->dir < 0) f = 1 - f;
       f = constrain(f, 0.0f, 1.0f);
       s->writeMicroseconds((uint16_t)(c->usMin + f * ((float)c->usMax - c->usMin)));
