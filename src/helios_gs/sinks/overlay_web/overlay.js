@@ -45,8 +45,9 @@
   let UNITS = Q.get("units") || "imperial";
   const FT = 0.3048, MPH = 0.44704;
   // Never "-0" / "-0.0": noise around zero must not flip a minus sign on and off.
-  const fmtInt = (v) => (Math.round(v) || 0).toLocaleString("en-US");
-  const fx = (v, n) => { const s = v.toFixed(n); return /^-0\.?0*$/.test(s) ? s.slice(1) : s; };
+  // Negative numbers get a real minus sign (−), as wide as a plus, not a short hyphen.
+  const fmtInt = (v) => (Math.round(v) || 0).toLocaleString("en-US").replace("-", "−");
+  const fx = (v, n) => { const s = v.toFixed(n); return /^-0\.?0*$/.test(s) ? s.slice(1) : s.replace("-", "−"); };
   const U = {
     alt(m) { return UNITS === "metric" ? (Math.abs(m) >= 10000 ? [fx(m / 1000, 1), "KM"] : [fmtInt(m), "M"])
                                         : [fmtInt(m / FT), "FT"]; },
@@ -799,7 +800,8 @@
       const altV = rd("m" + v + ".alt", st.alt_agl, 100), spdV = rd("m" + v + ".spd", st.speed, 100);
       const a = altV != null ? U.alt(altV) : ["—", ""], s = spdV != null ? U.speed(spdV) : ["—", ""];
       return `<div class="${isLost(st) ? "lost-on" : ""}"><span class="tag" style="color:${COLORS[v]}">${TITLES[v]}</span>`
-        + `<span class="num">${a[0]} ${a[1]}</span><span class="num">${s[0]} ${s[1]}</span></div>`;
+        + `<span class="num">${a[0]}</span><span class="u">${a[1]}</span>`
+        + `<span class="num">${s[0]}</span><span class="u">${s[1]}</span></div>`;
     }).join("");
     const el = $("min-stages");
     if (el.innerHTML !== rows) el.innerHTML = rows;

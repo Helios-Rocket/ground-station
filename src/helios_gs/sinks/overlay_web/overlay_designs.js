@@ -234,7 +234,7 @@
         c.globalAlpha = 1 - Math.pow(d / half, 3);
         const major = k % every === 0;
         c.beginPath(); c.moveTo(x, y); c.lineTo(x + side * (major ? 22 : 11), y); c.stroke();
-        if (major && d > 26) c.fillText(Math.round(k * minor).toLocaleString("en-US"), x + side * 30, y);
+        if (major && d > 42) c.fillText(Math.round(k * minor).toLocaleString("en-US"), x + side * 30, y);
       }
       c.globalAlpha = 1;
       // The pointer box with the exact value.
@@ -484,7 +484,7 @@
         <path d="M 104 142 Q 110 166 116 142 Z" fill="#d9622b"/></svg>`;
     },
     setRow(i, s) {
-      s = s.toUpperCase().replace(/[^ A-Z0-9:+\-./']/g, " ").padEnd(15).slice(0, 15);
+      s = s.toUpperCase().replace(/−/g, "-").replace(/[^ A-Z0-9:+\-./']/g, " ").padEnd(15).slice(0, 15);
       this.rows[i].forEach((c, j) => { c.tgt = s[j]; });
     },
     stepFlaps(now) {

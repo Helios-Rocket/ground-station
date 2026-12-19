@@ -228,7 +228,7 @@
   define("blueprint", {
     build(r) {
       this.side = H.el("div", "bp-panel bp-side el-stages", r);
-      this.side.innerHTML = `<div class="bp-cap">FIG. 1 · VEHICLE</div><svg viewBox="0 0 260 560">
+      this.side.innerHTML = `<div class="bp-cap">FIG. 1 · VEHICLE</div><svg viewBox="0 0 300 560">
         <g class="sus">
           <g class="chute"><path d="M 70 70 Q 130 0 190 70 Z"/><path d="M 70 70 L 130 150 M 100 62 L 130 150 M 160 62 L 130 150 M 190 70 L 130 150"/></g>
           <path d="M 130 150 C 142 175 146 200 146 225 L 146 330 L 114 330 L 114 225 C 114 200 118 175 130 150 Z"/>
@@ -301,7 +301,9 @@
       const step = H.nice(this.scale / 5);
       for (let k = 0; k * step <= this.scale; k++) {
         const y = Y(k * step);
-        h += `<line class="tk" x1="40" y1="${y}" x2="52" y2="${y}"/><text class="tl" x="36" y="${y + 5}">${(k * step / 1000).toLocaleString("en-US")}k</text>`;
+        h += `<line class="tk" x1="40" y1="${y}" x2="52" y2="${y}"/>`;
+        // no "0k" on the ground line: the hatching says it
+        if (k) h += `<text class="tl" x="36" y="${y + 5}">${(k * step / 1000).toLocaleString("en-US")}k</text>`;
       }
       h += `<line class="ax" x1="46" y1="${GY}" x2="46" y2="${TY - 10}"/><text class="tl" x="36" y="${TY - 16}">${unit}</text>`;
       A.STAGES.forEach((v, i) => {
@@ -450,6 +452,7 @@
   };
   const GL = {};
   for (const [k, rows] of Object.entries(GLYPHS)) GL[k] = rows.split(" ").map((r) => parseInt(r, 2));
+  GL["−"] = GL["-"]; // the minus sign that numbers are printed with
   const LED = { amber: "255,176,0", red: "255,60,40", green: "60,255,110", white: "255,244,225", blue: "80,170,255" };
   function sprite(rgb, p, lit) {
     const c = document.createElement("canvas");
@@ -556,9 +559,13 @@
       }
       B.text(tl, Math.round((B.cols - B.width(tl, 2)) / 2), 19, "white", 2);
       B.render(c);
-      const Sm = this.small, site = (A.S && A.S.site) || {};
-      Sm.clear();
+      const site = (A.S && A.S.site) || {};
       const name = (site.mission_name || "HELIOS").toUpperCase().slice(0, 16);
+      // the board is as wide as its longest line (the name, or a phase like "POWERED")
+      const cols = Math.max(name.length, 7) * 6 + 1;
+      if (this.small.cols !== cols) this.small = new Board(46, 40, cols, 17, 6);
+      const Sm = this.small;
+      Sm.clear();
       Sm.text(name, 1, 0, "white");
       Sm.text((A.PHASES[H.phase(A, v)] || "").toUpperCase(), 1, 10, "red");
       Sm.render(c);

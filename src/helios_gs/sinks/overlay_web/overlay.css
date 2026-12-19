@@ -268,8 +268,12 @@ body.solid { background: #000; }
 }
 .min-stages:empty { display: none; }
 .min-clock { padding: 8px 18px; border-radius: 2px; background: rgba(4, 7, 11, .55); }
-.min-stages div { display: flex; gap: 18px; align-items: baseline; padding: 3px 0; }
-.min-stages .tag { font: 800 15px var(--sans); letter-spacing: 1.5px; width: 140px; }
+/* columns: name | altitude, right-aligned | unit | speed, right-aligned | unit */
+.min-stages div { display: grid; grid-template-columns: 128px 7.2ch 40px 5.2ch 52px;
+  column-gap: 8px; align-items: baseline; padding: 3px 0; }
+.min-stages .num { text-align: right; font-variant-numeric: tabular-nums; }
+.min-stages .u { font: 600 14px var(--sans); letter-spacing: 1px; color: var(--dim); }
+.min-stages .tag { font: 800 15px var(--sans); letter-spacing: 1.5px; }
 .min-stages .lost-on { opacity: .45; }
 
 /* Announcer captions: what the voice just said, above the lower third. */
