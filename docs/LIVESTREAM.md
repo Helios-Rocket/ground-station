@@ -55,11 +55,30 @@ its own setting, and the first value of each is the original look:
 |---|---|---|
 | `corners` | `square`, `soft`, `round`, `pill`, `cut` | Corner shape of panels, badges and the PiP (`cut` = chamfered) |
 | `panels` | `solid`, `glass`, `smoked`, `outline`, `none` | Panel material. `glass` is frosted (blurs the picture behind it), `smoked` darkens it without blur. |
-| `opacity` | `normal`, `sheer`, `dense`, `opaque` | How see-through panels are |
 | `palette` | `graphite`, `midnight`, `seventies`, `swiss`, `paper`, `neon`, `deep_blue` | Panel and text colours (stage colours stay the stage colours) |
 | `arrange` | `floating`, `widgets`, `scorebar` | Data over the picture; each block (stages, clock, ladder) on its own card; or one band across the bottom |
 | `entrance` | `slide`, `wipe`, `pop`, `fade` | How callouts, the lower third and the poll come in |
 | `trim` | `bar`, `top`, `brackets`, `stripes`, `none` | Decoration on callouts and the poll |
+| `card_stages`, `card_clock`, `card_ladder` | `auto`, `on`, `off` | Put that block on its own card ("widget"); `auto` follows `arrange` |
+| `card_callout`, `card_captions` | `auto`, `on`, `off` | `off`: the text sits straight on the picture, no panel |
+
+Sliders (Stream panel → LOOK → Glass; numbers in `look`, `set_look` and URL parameters):
+
+| Setting | Range | Default | |
+|---|---|---|---|
+| `opacity` | 0–100 % | 82 | How opaque panels and cards are |
+| `blur` | 0–40 px | 18 | How much glass blurs the picture behind it |
+| `refraction` | 0–100 | 0 | Glass bends the picture behind it |
+| `dispersion` | 0–100 | 0 | Colours split where the light bends, like a prism |
+| `sheen` | 0–100 | 35 | Light catching the edges of glass |
+
+### What the gauges show
+
+Stream panel → LOOK → Data: each stage's two gauges can show speed, altitude, vertical speed,
+acceleration, Mach, dynamic pressure, range from the station, downrange, the highest point so
+far, or nothing; tick what goes in the line under them, and hide the rocket icon if you like.
+Config: `data: {gauges: [speed, accel], extra: [mach, apogee], icon: false}`; bus command
+`set_data {gauges, extra, icon}`. Saved presets can hold this too (**Gauge data**).
 
 Presets set every aspect at once. Aspects a preset doesn't name go back to their original value.
 

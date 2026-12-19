@@ -229,7 +229,9 @@ def test_look_presets_keys_and_validation(overlay):
     assert d["looks"] == {k: list(v) for k, v in LOOKS.items()}
     assert set(d["look_presets"]) == set(LOOK_PRESETS)
     gs.send_command("overlay", "set_look", preset="original")
-    assert wait_for(lambda: ov.director_state()["look"] == {k: v[0] for k, v in LOOKS.items()})
+    from helios_gs.sinks.overlay import default_look
+
+    assert wait_for(lambda: ov.director_state()["look"] == default_look())
     gs.send_command("overlay", "set_look", key="readout", value="odometer")
     gs.send_command("overlay", "set_look", look={"gauge": "dial", "finish": "hardware"})
     assert wait_for(lambda: ov.director_state()["look"]["finish"] == "hardware")
@@ -261,7 +263,7 @@ def test_saved_presets_hold_chosen_parts(overlay, tmp_path):
     gs.send_command("overlay", "save_preset", name="Look only", parts=["look"])
     gs.send_command("overlay", "save_preset", name="Everything")
     assert wait_for(lambda: set(ov.director_state()["presets"]) == {"Look only", "Everything"})
-    want = {"Everything": ["look", "elements", "scene"], "Look only": ["look"]}
+    want = {"Everything": ["look", "elements", "scene", "data"], "Look only": ["look"]}
     assert ov.director_state()["presets"] == want
     saved = json.loads(path.read_text())
     assert saved["Look only"] == {"look": ov.director_state()["look"]}
@@ -303,3 +305,25 @@ def test_century_gothic_served_when_installed(overlay, tmp_path, monkeypatch):
     assert urllib.request.urlopen(base + "/fonts/system/century-gothic").read()[:4] == b"\0\1\0\0"
     with pytest.raises(urllib.error.HTTPError):
         urllib.request.urlopen(base + "/fonts/system/comic-sans")
+
+
+def test_numeric_look_and_gauge_data(overlay):
+    from helios_gs.sinks.overlay import LOOK_NUMBERS
+
+    gs, ov, base = overlay(look={"preset": "glass", "blur": 999}, data={"gauges": ["accel", "mach"]})
+    d = ov.director_state()
+    assert d["look"]["blur"] == LOOK_NUMBERS["blur"][1]  # clamped
+    assert d["look"]["refraction"] == 25 and d["data"]["gauges"] == ["accel", "mach"]
+    gs.send_command("overlay", "set_look", key="dispersion", value=80)
+    gs.send_command("overlay", "set_look", key="card_clock", value="off")
+    gs.send_command("overlay", "set_data", gauges=["vspeed", "none"], extra=["apogee"], icon=False)
+    assert wait_for(lambda: ov.director_state()["data"]["extra"] == ["apogee"])
+    d = ov.director_state()
+    assert d["look"]["dispersion"] == 80 and d["look"]["card_clock"] == "off"
+    assert d["data"] == {"gauges": ["vspeed", "none"], "extra": ["apogee"], "icon": False}
+    for bad in ({"cmd": "set_look", "key": "blur", "value": "lots"},
+                {"cmd": "set_data", "gauges": ["speed"]}, {"cmd": "set_data", "extra": ["none"]},
+                {"cmd": "set_data", "gauges": ["speed", "warp"]}):
+        gs.send_command("overlay", bad.pop("cmd"), **bad)
+    time.sleep(0.3)
+    assert ov.director_state()["data"]["gauges"] == ["vspeed", "none"]

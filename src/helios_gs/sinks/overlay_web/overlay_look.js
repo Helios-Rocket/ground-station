@@ -38,8 +38,12 @@
                     vignette: "normal", bounce: "medium",
                     // style: corners, panel material and opacity, colour palette, arrangement,
                     // how callouts come in, and their decoration (overlay.css STYLE section)
-                    corners: "square", panels: "solid", opacity: "normal", palette: "graphite",
-                    arrange: "floating", entrance: "slide", trim: "bar" };
+                    corners: "square", panels: "solid", palette: "graphite",
+                    arrange: "floating", entrance: "slide", trim: "bar",
+                    card_stages: "auto", card_clock: "auto", card_ladder: "auto", card_callout: "auto",
+                    card_captions: "auto" };
+  // Numeric settings (sliders): become CSS variables, and drive the glass filter.
+  const NUMBERS = { opacity: 82, blur: 18, refraction: 0, dispersion: 0, sheen: 35 };
   const LOOK_CLASS = new RegExp(`^(${Object.keys(DEFAULT).join("|")})-`);
   const LOOK = { ...DEFAULT };
   const stage = document.getElementById("stage");
@@ -50,6 +54,12 @@
       const v = (q && q.get(k)) || (look && look[k]) || DEFAULT[k];
       LOOK[k] = v;
     }
+    const num = {};
+    for (const [k, d] of Object.entries(NUMBERS)) {
+      const v = Number((q && q.get(k)) ?? (look && look[k]) ?? d);
+      num[k] = isFinite(v) ? v : d;
+    }
+    glass(num);
     const want = Object.entries(LOOK).map(([k, v]) => `${k}-${v}`);
     const have = stage.className.split(/\s+/).filter((c) => LOOK_CLASS.test(c));
     if (want.join(" ") !== have.join(" ")) {
@@ -57,6 +67,49 @@
         .filter((c) => !LOOK_CLASS.test(c)).concat(want).join(" ");
     }
     grain(LOOK.finish === "grain" || LOOK.finish === "crt");
+  }
+
+  // ------------------------------------------------------------------ glass
+  // Refraction bends what is behind a panel (smooth noise as the displacement map); dispersion
+  // displaces red, green and blue by different amounts, so the bends get prism-coloured edges.
+  let lastGlass = "";
+  function glass(n) {
+    const key = JSON.stringify(n);
+    if (key === lastGlass) return;
+    lastGlass = key;
+    const st = stage.style;
+    st.setProperty("--op", (n.opacity / 100).toFixed(3));
+    st.setProperty("--blur", `${n.blur}px`);
+    st.setProperty("--sheen", (n.sheen / 100).toFixed(3));
+    const scale = n.refraction * 0.9;          // px of displacement at 100 %
+    const split = n.dispersion / 100 * 0.45;   // fraction of extra displacement per colour
+    let f = document.getElementById("hg-glass");
+    if (!f) {
+      const holder = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      holder.setAttribute("width", "0"); holder.setAttribute("height", "0");
+      holder.style.position = "absolute";
+      holder.innerHTML = `<filter id="hg-glass" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.006 0.009" numOctaves="2" seed="7" result="noise"/>
+        <feGaussianBlur in="noise" stdDeviation="3" result="map"/>
+        ${["r", "g", "b"].map((c, i) => `
+        <feDisplacementMap in="SourceGraphic" in2="map" xChannelSelector="R" yChannelSelector="G" data-c="${i}" result="d${c}"/>
+        <feColorMatrix in="d${c}" type="matrix" result="${c}"
+          values="${i === 0 ? 1 : 0} 0 0 0 0  0 ${i === 1 ? 1 : 0} 0 0 0  0 0 ${i === 2 ? 1 : 0} 0 0  0 0 0 1 0"/>`).join("")}
+        <feBlend in="r" in2="g" mode="screen" result="rg"/>
+        <feBlend in="rg" in2="b" mode="screen"/>
+      </filter>`;
+      document.body.appendChild(holder);
+      f = document.getElementById("hg-glass");
+    }
+    f.querySelectorAll("feDisplacementMap").forEach((d) => {
+      const c = Number(d.dataset.c);
+      d.setAttribute("scale", (scale * (1 + (1 - c) * split)).toFixed(2));
+    });
+    st.setProperty("--refract", n.refraction > 0 || n.dispersion > 0 ? "url(#hg-glass)" : " ");
+    // dispersion alone (no bending) still needs a little displacement to show
+    if (n.refraction === 0 && n.dispersion > 0) {
+      f.querySelectorAll("feDisplacementMap").forEach((d) => d.setAttribute("scale", ((1 - Number(d.dataset.c)) * n.dispersion * 0.12).toFixed(2)));
+    }
   }
 
   // ------------------------------------------- stepped readouts (hardware refresh)
@@ -247,5 +300,5 @@
     grainTimer = setInterval(draw, 1000 / 14); // film runs at a lower rate than the UI
   }
 
-  window.HELIOS_LOOK = { LOOK, DEFAULT, apply, sampled, hold, physical, spring, jitter, setNum, segChar };
+  window.HELIOS_LOOK = { LOOK, DEFAULT, NUMBERS, apply, sampled, hold, physical, spring, jitter, setNum, segChar };
 })();

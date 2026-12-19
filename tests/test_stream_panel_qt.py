@@ -138,6 +138,14 @@ def test_look_controls(qtbot, window):  # noqa: F811
     box.activated.emit(box.currentIndex())
     qtbot.waitUntil(lambda: ov.director_state()["look"]["font"] == "typewriter", timeout=3000)
     qtbot.waitUntil(lambda: sp.look_preset.currentData() == "", timeout=3000)  # now "Custom"
+    sl = sp.look_sliders["blur"]
+    sl.setValue(7)
+    qtbot.waitUntil(lambda: ov.director_state()["look"]["blur"] == 7, timeout=3000)
+    sp.data_boxes[0].setCurrentIndex(sp.data_boxes[0].findData("mach"))
+    sp.data_boxes[0].activated.emit(sp.data_boxes[0].currentIndex())
+    qtbot.waitUntil(lambda: ov.director_state()["data"]["gauges"][0] == "mach", timeout=3000)
+    sp.data_extra["apogee"].click()
+    qtbot.waitUntil(lambda: "apogee" in ov.director_state()["data"]["extra"], timeout=3000)
 
 
 def test_my_presets_row(qtbot, window):  # noqa: F811

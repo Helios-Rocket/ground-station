@@ -214,7 +214,7 @@ def test_page_looks_switch_without_errors(page):
     gs, view, js, until, errors = page
     for name, look in LOOK_PRESETS.items():
         gs.send_command("overlay", "set_look", preset=name)
-        want = " ".join(f"{k}-{v}" for k, v in look.items())
+        want = " ".join(f"{k}-{v}" for k, v in look.items() if isinstance(v, str))
         until(f"'{want}'.split(' ').filter(Boolean).every(c => document.getElementById('stage')"
               ".classList.contains(c))")
     gs.send_command("overlay", "set_look", preset="mission_control")
@@ -280,4 +280,18 @@ def test_gauges_steady_near_zero(page, look):
     assert r["minus"] == 0 and r["negZero"] == 0 and r["vsMinusZero"] == 0, r
     assert r["arcFlips"] == 0, r
     assert r["rebuilds"] <= 1, r  # at most the first draw in a new style
+    assert not errors, errors
+
+
+def test_gauge_data_cards_and_glass(page):
+    gs, view, js, until, errors = page
+    gs.send_command("overlay", "set_data", gauges=["accel", "none"], extra=["apogee", "mach"], icon=False)
+    until("document.querySelector('#orbit-sustainer .g-label').textContent == 'ACCEL'")
+    until("getComputedStyle(document.querySelectorAll('#orbit-sustainer .gauge')[1]).display == 'none'")
+    gs.send_command("overlay", "set_look", look={"panels": "glass", "refraction": 50, "dispersion": 60,
+                                                 "card_stages": "on", "arrange": "floating"})
+    until("!!document.getElementById('hg-glass')")
+    until("document.getElementById('stage').style.getPropertyValue('--refract').includes('hg-glass')")
+    until("getComputedStyle(document.getElementById('orbit-sustainer')).backdropFilter.includes('blur')")
+    assert js("getComputedStyle(document.querySelector('.orbit-center')).backdropFilter") in ("none", "")
     assert not errors, errors

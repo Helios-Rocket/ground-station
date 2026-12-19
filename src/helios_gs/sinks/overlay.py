@@ -87,8 +87,6 @@ LOOKS: dict[str, tuple[str, ...]] = {
     "corners": ("square", "soft", "round", "pill", "cut"),
     #: Panel material: solid, frosted glass, smoked (a darkening filter), outline only, or none.
     "panels": ("solid", "glass", "smoked", "outline", "none"),
-    #: How see-through panels are.
-    "opacity": ("normal", "sheer", "dense", "opaque"),
     #: Colours of panels and their text (stage colours stay the stage colours).
     "palette": ("graphite", "midnight", "seventies", "swiss", "paper", "neon", "deep_blue"),
     #: Data floating over the picture, each block on its own card, or one band across the bottom.
@@ -97,7 +95,27 @@ LOOKS: dict[str, tuple[str, ...]] = {
     "entrance": ("slide", "wipe", "pop", "fade"),
     #: Decoration of callouts and the poll.
     "trim": ("bar", "top", "brackets", "stripes", "none"),
+    #: Which blocks sit on their own card ("widget"): auto follows ``arrange``.
+    "card_stages": ("auto", "on", "off"),
+    "card_clock": ("auto", "on", "off"),
+    "card_ladder": ("auto", "on", "off"),
+    "card_callout": ("auto", "on", "off"),
+    "card_captions": ("auto", "on", "off"),
 }
+#: Numeric look settings: (min, max, default). Panel opacity in %, blur in px, the glass
+#: effects (refraction: the picture bends behind the panel; dispersion: colours split at the
+#: bends, like a prism; sheen: light on the panel edges) in %.
+LOOK_NUMBERS: dict[str, tuple[float, float, float]] = {
+    "opacity": (0, 100, 82),
+    "blur": (0, 40, 18),
+    "refraction": (0, 100, 0),
+    "dispersion": (0, 100, 0),
+    "sheen": (0, 100, 35),
+}
+#: What a stage's gauges and the line under them can show.
+DATA_QTYS = ("speed", "altitude", "vspeed", "accel", "mach", "q", "range", "downrange", "apogee", "none")
+DEFAULT_DATA: dict[str, Any] = {"gauges": ["speed", "altitude"], "extra": ["mach", "vspeed", "accel"],
+                                "icon": True}
 #: Ready-made combinations of LOOKS (set_look preset=...). Keys left out keep their default.
 LOOK_PRESETS: dict[str, dict[str, str]] = {
     "original": {},
@@ -110,19 +128,23 @@ LOOK_PRESETS: dict[str, dict[str, str]] = {
                   "finish": "hardware", "tint": "amber"},
     "techno": {"font": "techno", "readout": "stepped", "motion": "physical", "finish": "grain"},
     "glass": {"font": "gothic", "panels": "glass", "corners": "round", "arrange": "widgets",
-              "entrance": "pop", "trim": "none", "vignette": "light", "motion": "physical", "bounce": "low"},
+              "entrance": "pop", "trim": "none", "vignette": "light", "motion": "physical", "bounce": "low",
+              "opacity": 26, "blur": 20, "refraction": 25, "dispersion": 30, "sheen": 55},
     "swiss": {"font": "din", "palette": "swiss", "arrange": "widgets", "entrance": "wipe",
-              "readout": "stepped", "vignette": "none"},
+              "readout": "stepped", "vignette": "none", "opacity": 96},
     "seventies": {"font": "geometric", "palette": "seventies", "corners": "soft", "finish": "grain",
                   "vignette": "heavy", "entrance": "fade", "trim": "top", "gauge": "dial",
                   "motion": "physical"},
     "neon": {"font": "orbitron", "palette": "neon", "panels": "glass", "corners": "cut",
-             "entrance": "pop", "trim": "brackets", "arrange": "widgets", "vignette": "heavy"},
+             "entrance": "pop", "trim": "brackets", "arrange": "widgets", "vignette": "heavy",
+             "opacity": 38, "blur": 14, "refraction": 40, "dispersion": 70, "sheen": 60},
     "scoreboard": {"font": "poster", "readout": "odometer", "arrange": "scorebar", "palette": "deep_blue",
+                   "opacity": 92,
                    "entrance": "wipe", "trim": "stripes", "motion": "physical"},
     "field_notes": {"font": "typewriter", "palette": "paper", "corners": "soft", "arrange": "widgets",
+                    "opacity": 94,
                     "finish": "grain", "entrance": "fade", "trim": "brackets", "readout": "stepped"},
-    "telemetry": {"font": "space", "corners": "cut", "panels": "smoked", "palette": "midnight",
+    "telemetry": {"font": "space", "corners": "cut", "panels": "smoked", "palette": "midnight", "opacity": 45,
                   "trim": "brackets", "readout": "stepped", "entrance": "wipe", "arrange": "widgets",
                   "gauge": "dial", "motion": "physical"},
 }
@@ -131,7 +153,51 @@ LOOK_PRESETS: dict[str, dict[str, str]] = {
 def _initial_look(cfg: dict[str, str]) -> dict[str, str]:
     """The configured look: a preset (if named) with explicit keys on top; bad values → default."""
     want = LOOK_PRESETS.get(cfg.get("preset", ""), {}) | cfg
-    return {k: (want.get(k) if want.get(k) in vals else vals[0]) for k, vals in LOOKS.items()}
+    look: dict[str, Any] = {k: (want.get(k) if want.get(k) in vals else vals[0]) for k, vals in LOOKS.items()}
+    for k, (lo, hi, default) in LOOK_NUMBERS.items():
+        try:
+            look[k] = min(hi, max(lo, float(want[k])))
+        except (KeyError, TypeError, ValueError):
+            look[k] = default
+    return look
+
+
+def default_look() -> dict[str, Any]:
+    return _initial_look({})
+
+
+def _check_look(changes: dict[str, Any]) -> dict[str, Any]:
+    """Validated look changes (numbers clamped to their range); ValueError on a bad key or value."""
+    out: dict[str, Any] = {}
+    for k, v in changes.items():
+        if k in LOOK_NUMBERS:
+            lo, hi, _ = LOOK_NUMBERS[k]
+            try:
+                out[k] = min(hi, max(lo, float(v)))
+            except (TypeError, ValueError):
+                raise ValueError(f"look {k!r} must be a number") from None
+        elif k in LOOKS and v in LOOKS[k]:
+            out[k] = v
+        else:
+            raise ValueError(f"look {k!r} must be one of {LOOKS.get(k, ())}")
+    return out
+
+
+def _check_data(cmd: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+    data = {**current}
+    if "gauges" in cmd:
+        g = list(cmd["gauges"] or [])
+        if len(g) != 2 or any(x not in DATA_QTYS for x in g):
+            raise ValueError(f"gauges must be two of {DATA_QTYS}")
+        data["gauges"] = g
+    if "extra" in cmd:
+        e = list(cmd["extra"] or [])
+        if any(x not in DATA_QTYS or x == "none" for x in e):
+            raise ValueError(f"extra must be among {DATA_QTYS[:-1]}")
+        data["extra"] = e
+    if "icon" in cmd:
+        data["icon"] = bool(cmd["icon"])
+    return data
 
 
 #: What a saved preset can hold, and the director keys of each part.
@@ -139,6 +205,7 @@ PRESET_PARTS: dict[str, tuple[str, ...]] = {
     "look": ("look",),              # font, readout, gauge, motion, finish, tint, vignette, bounce
     "elements": ("show",),          # which graphics are on
     "scene": ("theme", "layout", "units"),
+    "data": ("data",),                # what the gauges and the stat line show
 }
 
 
@@ -247,7 +314,9 @@ class OverlayOptions(BaseModel):
     show: dict[str, bool] = {}
     #: Look of the graphics (see LOOKS), e.g. {font: broadcast, readout: segment, finish: crt},
     #: or a preset from LOOK_PRESETS, e.g. {preset: mission_control} (other keys override it).
-    look: dict[str, str] = {}
+    look: dict[str, Any] = {}
+    #: What the stage gauges show, e.g. {gauges: [speed, accel], extra: [mach, apogee], icon: false}.
+    data: dict[str, Any] = {}
     #: Where your saved presets (save_preset) are kept; shared by every config on this computer.
     presets_file: str = Field(default_factory=lambda: os.environ.get(
         "HELIOS_PRESETS_FILE", "~/.helios_gs/stream_presets.json"))
@@ -306,6 +375,8 @@ class OverlayServer(Plugin):
             "auto": o.auto_director,
             "show": {e: bool(o.show.get(e, True)) for e in ELEMENTS},
             "look": _initial_look(o.look),
+            "data": _check_data({k: v for k, v in o.data.items() if k in ("gauges", "extra", "icon")},
+                                dict(DEFAULT_DATA)),
             "message": None,
             "last_cut": None,
             "replay": None,
@@ -371,7 +442,16 @@ class OverlayServer(Plugin):
             raise ValueError(f"no saved preset {name!r}")
         d = self.director
         if isinstance(p.get("look"), dict):
-            d["look"].update({k: v for k, v in p["look"].items() if k in LOOKS and v in LOOKS[k]})
+            for k, v in p["look"].items():
+                try:
+                    d["look"].update(_check_look({k: v}))
+                except ValueError:
+                    pass  # a setting this version doesn't have
+        if isinstance(p.get("data"), dict):
+            try:
+                d["data"] = _check_data(p["data"], d["data"])
+            except ValueError:
+                pass
         if isinstance(p.get("show"), dict):
             d["show"].update({k: bool(v) for k, v in p["show"].items() if k in ELEMENTS})
         if p.get("theme") in THEMES:
@@ -433,6 +513,7 @@ class OverlayServer(Plugin):
             d = dict(self.director)
             d["show"] = dict(d["show"])
             d["look"] = dict(d["look"])
+            d["data"] = {k: (list(v) if isinstance(v, list) else v) for k, v in d["data"].items()}
         cams = self.cameras()
         names = [c["name"] for c in cams]
         if d["program"] not in names:
@@ -446,6 +527,8 @@ class OverlayServer(Plugin):
         d["themes"], d["layouts"], d["elements"] = list(THEMES), list(LAYOUTS), list(ELEMENTS)
         d["looks"] = {k: list(v) for k, v in LOOKS.items()}
         d["look_presets"] = {k: dict(v) for k, v in LOOK_PRESETS.items()}
+        d["look_numbers"] = {k: list(v) for k, v in LOOK_NUMBERS.items()}
+        d["data_qtys"] = list(DATA_QTYS)
         d["presets"] = {name: [part for part, keys in PRESET_PARTS.items() if any(k in p for k in keys)]
                         for name, p in sorted(self.presets.items())}
         return d
@@ -540,14 +623,13 @@ class OverlayServer(Plugin):
                 if cmd.get("preset"):
                     if cmd["preset"] not in LOOK_PRESETS:
                         raise ValueError(f"preset must be one of {tuple(LOOK_PRESETS)}")
-                    changes = {k: v[0] for k, v in LOOKS.items()} | LOOK_PRESETS[cmd["preset"]]
+                    changes = default_look() | LOOK_PRESETS[cmd["preset"]]
                 changes |= dict(cmd.get("look") or {})
                 if cmd.get("key"):
                     changes[cmd["key"]] = cmd.get("value")
-                for k, v in changes.items():
-                    if k not in LOOKS or v not in LOOKS[k]:
-                        raise ValueError(f"look {k!r} must be one of {LOOKS.get(k, ())}")
-                d["look"].update(changes)
+                d["look"].update(_check_look(changes))
+            elif c == "set_data":  # gauges=[a, b], extra=[...], icon=bool
+                d["data"] = _check_data(cmd, d["data"])
             elif c == "set_units":
                 d["units"] = cmd.get("units") if cmd.get("units") in ("imperial", "metric") else None
             elif c == "show":

@@ -250,7 +250,8 @@
     svg("circle", { class: "g-hub", cx: 0, cy: 0, r: 8 }, needle);
     const peak = svg("line", { stroke: "#fff", "stroke-width": 3, opacity: 0 }, s);
     g.insertAdjacentHTML("beforeend", `<div class="g-val num">—</div><div class="g-unit"></div><div class="g-label">${label}</div>`);
-    return { el: g, val, peak, needle, key: "g" + (gaugeN++), num: g.querySelector(".g-val"), unit: g.querySelector(".g-unit"), last: "" };
+    return { el: g, val, peak, needle, key: "g" + (gaugeN++), num: g.querySelector(".g-val"), unit: g.querySelector(".g-unit"),
+             label: g.querySelector(".g-label"), last: "" };
   }
   function setGauge(g, frac, text, unit, peakFrac, shake = 0) {
     frac = Math.max(0, Math.min(1, frac || 0));
@@ -297,6 +298,35 @@
     orbit[v] = { root, speed, alt, icon: icon.querySelector("svg"), flame: icon.querySelector(".flame"),
                  phase: root.querySelector(".phase"), extra: root.querySelector(".os-extra") };
   }
+  // What a stage's gauges and stat line can show (director "data"; Stream panel → DATA).
+  // get: value; fmt: [text, unit]; max: full scale; peak: the flight's maximum so far.
+  const G0 = 9.80665;
+  const QTY = {
+    speed: { label: "SPEED", get: (st) => st.speed, fmt: (x) => U.speed(x),
+             max: (st, gm) => Math.max(gm.speed, (st.max_speed || 0) * 1.1), peak: (st) => st.max_speed,
+             line: (x) => U.speed(x).join(" ") },
+    altitude: { label: "ALTITUDE", get: (st) => st.alt_agl, fmt: (x) => U.alt(Math.max(0, x)),
+                max: (st, gm) => Math.max(gm.alt, (st.max_alt_agl || 0) * 1.1), peak: (st) => st.max_alt_agl,
+                line: (x) => "ALT " + U.alt(Math.max(0, x)).join(" ") },
+    vspeed: { label: "VERTICAL", get: (st) => st.vvel, fmt: (x) => U.vspeed(x), max: (st, gm) => gm.speed, abs: true,
+              line: (x) => "V/S " + U.vspeed(x).join(" ") },
+    accel: { label: "ACCEL", get: (st) => st.accel, fmt: (x) => [fx(x / G0, 1), "G"], max: () => 15 * G0, abs: true,
+             line: (x) => `${fx(x / G0, 1)} G` },
+    mach: { label: "MACH", get: (st) => st.mach, fmt: (x) => [fx(x, 2), ""], max: (st) => Math.max(3, (st.max_mach || 0) * 1.1),
+            peak: (st) => st.max_mach, line: (x) => `MACH ${fx(x, 2)}` },
+    q: { label: "DYN. PRESSURE", get: (st) => st.q_pa, fmt: (x) => [fx(x / 1000, 1), "KPA"], max: () => 120000,
+         line: (x) => `Q ${fx(x / 1000, 1)} KPA` },
+    range: { label: "RANGE", get: (st) => st.range_m, fmt: (x) => U.dist(x), max: () => 40000,
+             line: (x) => "RANGE " + U.dist(x).join(" ") },
+    downrange: { label: "DOWNRANGE", get: (st) => st.downrange_m, fmt: (x) => U.dist(x), max: () => 20000,
+                 line: (x) => "DOWNRANGE " + U.dist(x).join(" ") },
+    apogee: { label: "APOGEE", get: (st) => st.max_alt_agl, fmt: (x) => U.alt(Math.max(0, x)),
+              max: (st, gm) => Math.max(gm.alt, (st.max_alt_agl || 0) * 1.1),
+              line: (x) => "APOGEE " + U.alt(Math.max(0, x)).join(" ") },
+  };
+  const DATA_DEFAULT = { gauges: ["speed", "altitude"], extra: ["mach", "vspeed", "accel"], icon: true };
+  const dataCfg = () => (S && S.director && S.director.data) || D.data || DATA_DEFAULT;
+
   function drawOrbitStage(v, dt) {
     const o = orbit[v], st = veh(v);
     const lost = isLost(st);
@@ -304,18 +334,21 @@
     o.root.style.visibility = st ? "visible" : "hidden";
     if (!st) return;
     const gm = (S.site && S.site.gauge_max && S.site.gauge_max[v]) || { alt: 30000, speed: 1000 };
-    const spd = ease(v + ".speed", st.speed, dt), alt = ease(v + ".alt", st.alt_agl, dt);
-    const sMax = Math.max(gm.speed, (st.max_speed || 0) * 1.1), aMax = Math.max(gm.alt, (st.max_alt_agl || 0) * 1.1);
+    const data = dataCfg();
     const shake = st.phase === "boost" || (st.accel || 0) > 15 ? 1 : 0;
-    o.speed.dt = o.alt.dt = dt;
-    if (spd != null) {
-      const [t, u] = U.speed(rd(v + ".speed", spd));
-      setGauge(o.speed, spd / sMax, t, u, (st.max_speed || 0) / sMax, shake);
-    }
-    if (alt != null) {
-      const [t, u] = U.alt(rd(v + ".alt", alt));
-      setGauge(o.alt, alt / aMax, t, u, (st.max_alt_agl || 0) / aMax, shake);
-    }
+    [o.speed, o.alt].forEach((g, i) => {
+      const name = (data.gauges || [])[i] || "none", q = QTY[name];
+      g.el.style.display = q ? "" : "none";
+      if (!q) return;
+      if (g.label.textContent !== q.label) g.label.textContent = q.label;
+      g.dt = dt;
+      const raw = q.get(st);
+      const x = ease(`${v}.${name}.${i}`, raw, dt);
+      if (x == null) return;
+      const max = q.max(st, gm), mag = q.abs ? Math.abs(x) : x;
+      const [t, u] = q.fmt(rd(`${v}.${name}.${i}`, x));
+      setGauge(g, mag / max, t, u, q.peak ? (q.peak(st) || 0) / max : null, shake);
+    });
     const ph = PHASES[st.phase] || (st.phase || "").toUpperCase();
     if (o.phase.textContent !== ph) o.phase.textContent = ph;
     const att = st.attitude;
@@ -325,11 +358,11 @@
     const fitK = 1 - 0.55 * Math.abs(Math.sin(lean * Math.PI / 180));
     o.icon.style.transform = `rotate(${(v === "booster" ? -1 : 1) * lean}deg) scale(${fitK.toFixed(3)})`;
     o.flame.setAttribute("opacity", st.phase === "boost" || (st.accel || 0) > 15 ? 0.95 : 0);
-    const machV = rd(v + ".mach", st.mach, 200), vvV = rd(v + ".vs", st.vvel, 200), accV = rd(v + ".acc", st.accel, 200);
-    const mach = machV != null ? `MACH ${fx(machV, 2)}` : "";
-    const vs = vvV != null ? U.vspeed(vvV) : null;
-    const g = accV != null ? `${fx(accV / 9.80665, 1)} G` : "";
-    const extra = [mach, vs ? `V/S ${vs[0]} ${vs[1]}` : "", g].filter(Boolean).join("   /   ");
+    o.icon.parentElement.style.display = data.icon === false ? "none" : "";
+    const extra = (data.extra || []).map((name) => {
+      const q = QTY[name], x = q ? rd(`${v}.x.${name}`, q.get(st), 200) : null;
+      return x != null ? q.line(x) : "";
+    }).filter(Boolean).join("   /   ");
     if (o.extra.textContent !== extra) o.extra.textContent = extra;
   }
 

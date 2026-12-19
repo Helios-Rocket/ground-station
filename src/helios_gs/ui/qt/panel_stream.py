@@ -30,6 +30,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QSizePolicy,
+    QSlider,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -44,6 +46,18 @@ ELEMENT_LABELS = {"clock": "Clock", "timeline": "Timeline", "stages": "Stage dat
                   "brand": "Branding", "live": "LIVE badge", "lower_third": "Lower third",
                   "ladder": "Altitude ladder", "explainers": "Explainers",
                   "captions": "Announcer captions", "poll": "Go/No-Go board"}
+#: Tabs of the LOOK section and the settings on each (anything new lands on "Surface").
+LOOK_TABS: dict[str, tuple[str, ...]] = {
+    "Type": ("font", "readout", "gauge", "motion", "bounce"),
+    "Surface": ("panels", "corners", "palette", "trim", "entrance", "arrange", "finish", "tint", "vignette"),
+    "Cards": ("card_stages", "card_clock", "card_ladder", "card_callout", "card_captions"),
+}
+NUMBER_LABELS = {"opacity": "Opacity %", "blur": "Blur px", "refraction": "Refraction",
+                 "dispersion": "Dispersion", "sheen": "Edge light"}
+DATA_LABELS = {"speed": "Speed", "altitude": "Altitude", "vspeed": "Vertical speed",
+               "accel": "Acceleration (G)",
+               "mach": "Mach", "q": "Dynamic pressure", "range": "Range from station",
+               "downrange": "Downrange", "apogee": "Highest point", "none": "(nothing)"}
 LOOK_TIPS = {
     "font": "Typeface of the stream graphics",
     "readout": "How numbers change: smooth, stepped (hardware refresh), rolling odometer, or LED segments",
@@ -55,11 +69,20 @@ LOOK_TIPS = {
     "bounce": "How much odometer drums and physical needles overshoot before they settle",
     "corners": "Corner shape of panels, badges and the picture-in-picture",
     "panels": "Panel material: solid, frosted glass, smoked (darkening filter), outline or none",
-    "opacity": "How see-through the panels are",
     "palette": "Colours of the panels and their text",
     "arrange": "Data floating over the picture, each block on its own card, or one scoreboard band",
     "entrance": "How callouts, the lower third and the poll come in",
     "trim": "Decoration on callouts and the poll",
+    "card_stages": "Stage gauges on their own card (auto: when Arrange is widgets)",
+    "card_clock": "Clock and timeline on their own card (auto: when Arrange is widgets)",
+    "card_ladder": "Altitude ladder on its own card (auto: when Arrange is widgets)",
+    "card_callout": "Callouts on a panel, or text straight on the picture (auto: on)",
+    "card_captions": "Captions on a panel, or text straight on the picture (auto: on)",
+    "opacity": "How opaque panels and cards are",
+    "blur": "How much glass blurs the picture behind it",
+    "refraction": "Glass bends the picture behind it",
+    "dispersion": "Colours split where the glass bends the light, like a prism",
+    "sheen": "Light catching the edges of glass panels",
 }
 
 
@@ -238,10 +261,30 @@ class StreamPanel(Panel):
         self.look_preset.setToolTip("Ready-made looks for the stream graphics")
         self.look_preset.activated.connect(lambda _i: self._set_preset(self.look_preset.currentData()))
         self.look_boxes: dict[str, QComboBox] = {}
-        self.look_row = QGridLayout()
-        self.look_row.addWidget(self._caption("LOOK"), 0, 0)
-        self.look_row.addWidget(self.look_preset, 0, 1)
-        dl.addLayout(self.look_row, 8, 0, 1, 2)
+        self.look_sliders: dict[str, QSlider] = {}
+        self.data_boxes: list[QComboBox] = []
+        self.data_extra: dict[str, QCheckBox] = {}
+        self.data_icon = QCheckBox("Rocket icon")
+        self.data_icon.setChecked(True)
+        self.data_icon.clicked.connect(lambda on: self._send("set_data", icon=on))
+        look_box = QWidget()
+        lv = QVBoxLayout(look_box)
+        lv.setContentsMargins(0, 0, 0, 0)
+        top = QHBoxLayout()
+        top.addWidget(self._caption("LOOK"))
+        top.addWidget(self.look_preset)
+        top.addStretch()
+        lv.addLayout(top)
+        self.look_tabs = QTabWidget()
+        self.look_tabs.setDocumentMode(True)
+        self.look_grids: dict[str, QGridLayout] = {}
+        for tab in (*LOOK_TABS, "Glass", "Data"):
+            w = QWidget()
+            self.look_grids[tab] = QGridLayout(w)
+            self.look_grids[tab].setContentsMargins(4, 4, 4, 4)
+            self.look_tabs.addTab(w, tab)
+        lv.addWidget(self.look_tabs)
+        dl.addWidget(look_box, 8, 0, 1, 2)
         # your own presets: save any combination of look / elements / theme+layout, load it later
         self.preset_box = QComboBox()
         self.preset_box.setMinimumWidth(160)
@@ -255,7 +298,8 @@ class StreamPanel(Panel):
         self.preset_name.setPlaceholderText("Save current as… e.g. Launch day")
         self.preset_name.returnPressed.connect(self._save_preset)
         self.preset_parts: dict[str, QCheckBox] = {}
-        for part, label in (("look", "Look"), ("elements", "Elements"), ("scene", "Theme/layout")):
+        for part, label in (("look", "Look"), ("elements", "Elements"), ("scene", "Theme/layout"),
+                            ("data", "Gauge data")):
             cb = QCheckBox(label)
             cb.setChecked(True)
             cb.setToolTip(f"Include the {label.lower()} in the saved preset")
@@ -526,33 +570,90 @@ class StreamPanel(Panel):
             self._send("set_look", preset=name)
 
     def _apply_look(self, d: dict[str, Any]) -> None:
-        """Build the look combos once (from ``looks``), then keep them and the preset in step."""
+        """Build the look controls once (from the overlay's lists), then keep them in step."""
         looks, look = d.get("looks") or {}, d.get("look") or {}
         presets = d.get("look_presets") or {}
+        numbers = d.get("look_numbers") or {}
         if looks and not self.look_boxes:
-            self.look_preset.addItem("Custom", "")
-            for name in presets:
-                self.look_preset.addItem(name.replace("_", " ").capitalize(), name)
-            for i, (key, vals) in enumerate(looks.items()):
-                box = QComboBox()
-                box.setToolTip(LOOK_TIPS.get(key, key))
-                for v in vals:
-                    box.addItem(f"{key.capitalize()}: {v}", v)
-                box.activated.connect(
-                    lambda _i, k=key, b=box: self._send("set_look", key=k, value=b.currentData()))
-                self.look_boxes[key] = box
-                slot = i + 1  # three per row after the caption; slot 0 is the preset
-                self.look_row.addWidget(box, slot // 3, 1 + slot % 3)
+            self._build_look(looks, presets, numbers, d.get("data_qtys") or [])
         for key, box in self.look_boxes.items():
             i = box.findData(look.get(key))
             if i >= 0 and i != box.currentIndex():
                 box.setCurrentIndex(i)
+        for key, sl in self.look_sliders.items():
+            if not sl.isSliderDown() and look.get(key) is not None and sl.value() != round(look[key]):
+                sl.blockSignals(True)
+                sl.setValue(round(look[key]))
+                sl.blockSignals(False)
+                sl.property("label").setText(str(round(look[key])))
+        data = d.get("data") or {}
+        for i, box in enumerate(self.data_boxes):
+            j = box.findData((data.get("gauges") or ["", ""])[i])
+            if j >= 0 and j != box.currentIndex():
+                box.setCurrentIndex(j)
+        for k, cb in self.data_extra.items():
+            cb.setChecked(k in (data.get("extra") or []))
+        self.data_icon.setChecked(data.get("icon", True) is not False)
         # which preset is on air: the one whose full look matches (else Custom)
-        full = {name: {k: v[0] for k, v in looks.items()} | p for name, p in presets.items()}
+        base = {k: v[0] for k, v in looks.items()} | {k: v[2] for k, v in numbers.items()}
+        full = {name: base | p for name, p in presets.items()}
         name = next((n for n, p in full.items() if p == look), "")
         i = self.look_preset.findData(name)
         if i >= 0 and i != self.look_preset.currentIndex():
             self.look_preset.setCurrentIndex(i)
+
+    def _build_look(self, looks: dict[str, list[str]], presets: dict[str, Any],
+                    numbers: dict[str, list[float]], qtys: list[str]) -> None:
+        self.look_preset.addItem("Custom", "")
+        for name in presets:
+            self.look_preset.addItem(name.replace("_", " ").capitalize(), name)
+        placed: dict[str, int] = {}
+        for key, vals in looks.items():
+            tab = next((t for t, keys in LOOK_TABS.items() if key in keys), "Surface")
+            box = QComboBox()
+            box.setToolTip(LOOK_TIPS.get(key, key))
+            label = key.removeprefix("card_").replace("_", " ").capitalize()
+            for v in vals:
+                box.addItem(f"{label}: {v.replace('_', ' ')}", v)
+            box.activated.connect(
+                lambda _i, k=key, b=box: self._send("set_look", key=k, value=b.currentData()))
+            self.look_boxes[key] = box
+            n = placed.get(tab, 0)
+            placed[tab] = n + 1
+            self.look_grids[tab].addWidget(box, n // 3, n % 3)
+        grid = self.look_grids["Glass"]
+        for row, (key, (lo, hi, default)) in enumerate(numbers.items()):
+            sl = QSlider(Qt.Orientation.Horizontal)
+            sl.setRange(int(lo), int(hi))
+            sl.setValue(int(default))
+            sl.setToolTip(LOOK_TIPS.get(key, key))
+            val = QLabel(str(int(default)))
+            val.setMinimumWidth(28)
+            sl.setProperty("label", val)
+            sl.valueChanged.connect(lambda v, k=key, lab=val: (lab.setText(str(v)),
+                                                                self._send("set_look", key=k, value=v)))
+            self.look_sliders[key] = sl
+            grid.addWidget(QLabel(NUMBER_LABELS.get(key, key)), row, 0)
+            grid.addWidget(sl, row, 1)
+            grid.addWidget(val, row, 2)
+        grid = self.look_grids["Data"]
+        for i in range(2):
+            box = QComboBox()
+            box.setToolTip(f"What gauge {i + 1} of each stage shows")
+            for q in qtys:
+                box.addItem(f"Gauge {i + 1}: {DATA_LABELS.get(q, q)}", q)
+            box.activated.connect(lambda _i: self._send(
+                "set_data", gauges=[b.currentData() for b in self.data_boxes]))
+            self.data_boxes.append(box)
+            grid.addWidget(box, 0, i)
+        grid.addWidget(self.data_icon, 0, 2)
+        grid.addWidget(QLabel("Under the gauges:"), 1, 0)
+        for n, q in enumerate(q for q in qtys if q != "none"):
+            cb = QCheckBox(DATA_LABELS.get(q, q))
+            cb.clicked.connect(lambda _on: self._send(
+                "set_data", extra=[k for k, c in self.data_extra.items() if c.isChecked()]))
+            self.data_extra[q] = cb
+            grid.addWidget(cb, 2 + n // 3, n % 3)
 
     def tick(self, visible: bool) -> None:
         msgs = self.sub.drain()
