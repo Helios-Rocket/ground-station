@@ -109,6 +109,7 @@ def test_tracker_sliders_drive_sky_and_axes(qtbot, window):
     gs.send_command("tracker_booster", "enable")
     qtbot.waitUntil(lambda: p.state["device_state"] not in ("disabled", "unknown"), timeout=3000)
     az, el = w.sliders
+    assert (az.minimum(), az.maximum()) == (0, 1800)  # 0..180: no seam to swing across
     for v in range(0, 900, 100):  # a drag: many changes, few commands
         az.setValue(v)
     el.setValue(300)

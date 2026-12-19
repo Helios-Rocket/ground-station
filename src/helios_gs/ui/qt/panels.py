@@ -765,7 +765,9 @@ class TrackerWidget(QGroupBox):
             self.info.setText(f"error: {e}")
 
     #: Slider ranges in degrees: (name, min, max, start) per axis, per mode.
-    SLIDES = {"sky": (("Az", 0, 360, 0), ("El", -180, 180, 0)),
+    #: Sky az is 0..180 (elevation -180..180 covers the rest): one continuous sweep of the pan
+    #: servo, so dragging never crosses a seam where it would swing the long way round.
+    SLIDES = {"sky": (("Az", 0, 180, 0), ("El", -180, 180, 0)),
               "axes": (("Pan", -180, 180, 0), ("Tilt", -180, 180, 0))}
 
     def _slide_ranges(self) -> None:
