@@ -158,7 +158,7 @@ def test_devices_panel_choose_again_after_unplug(qtbot, make_station, monkeypatc
     qtbot.waitUntil(lambda: gs.plugin("rx").opts.port == b["device"], timeout=3000)
     listed[:] = [a, c]  # b unplugged, c plugged in
     p.rescan(force=True, user=True)
-    assert "not plugged in" in combo.itemText(0)
+    assert combo.itemText(0).startswith("(none") and "not plugged in" in combo.itemText(1)
     choose(c["device"])
     qtbot.waitUntil(lambda: gs.plugin("rx").opts.port == c["device"], timeout=3000)
     # Rescan pressed with nothing changed still refreshes; a half-typed entry survives a timed scan.
@@ -167,6 +167,12 @@ def test_devices_panel_choose_again_after_unplug(qtbot, make_station, monkeypatc
     listed.append(b)
     p.rescan(force=True)
     assert combo.currentText() == "sim://"
+    # "(none)" unassigns: the input holds no device and says so.
+    p.rescan(force=True, user=True)
+    choose("none")
+    qtbot.waitUntil(lambda: gs.plugin("rx").status.detail == "no port chosen", timeout=3000)
+    p.rescan(force=True, user=True)
+    assert combo.currentIndex() == 0
     p.rescan(force=True)  # still held, and still pending
     p.rescan(force=True, user=True)
     assert combo.findData(b["device"]) >= 0
@@ -217,6 +223,14 @@ def test_one_input_per_device(make_station, monkeypatch):
         # A fixed path someone else holds is refused outright.
         with pytest.raises(Exception, match="in use by third"):
             transport.open_transport(paths[0], owner="intruder")
+        # Unassigning "third" frees its device, and the pattern left without one takes it.
+        c.set_port("none")
+        deadline = time.monotonic() + 3
+        while not (loser.connected.is_set() and c.status.detail == "no port chosen") \
+                and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not c.connected.is_set() and c.status.detail == "no port chosen"
+        assert loser.connected.is_set() and transport.claimed_by(paths[0]) == loser.name
     finally:
         gs.stop()
         for master, _, slave in ptys:

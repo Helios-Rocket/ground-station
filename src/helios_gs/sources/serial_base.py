@@ -25,6 +25,13 @@ from pydantic import BaseModel, ConfigDict
 from ..core.plugin import Plugin, State, register_plugin
 from ..core.transport import Transport, open_transport, release, reserve
 
+#: The port setting of an input that should hold no device (Devices panel "(none)").
+NO_PORT = "none"
+
+
+def no_port(port: str | None) -> bool:
+    return (port or "").strip().lower() in ("", NO_PORT)
+
 
 class SerialOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -129,13 +136,15 @@ class SerialSource(Plugin):
     def set_port(self, port: str) -> None:
         """Switch to another port now (the Devices panel); the config file is not changed."""
         port = port.strip()
+        if no_port(port):
+            port = NO_PORT
         if not port or port == self.opts.port:
             return
         self.log.info("port changed: %s -> %s", self.opts.port, port)
         self.opts.port = port
         reserve(self.name, port)
         self._reopen.set()
-        self.set_state(State.WAITING, f"switching to {port}")
+        self.set_state(State.WAITING, "no port chosen" if no_port(port) else f"switching to {port}")
 
     # -------------------------------------------------------------- main loop
     def on_start(self) -> None:
@@ -146,6 +155,13 @@ class SerialSource(Plugin):
         o = self.opts
         while not self.stopping:
             self._reopen.clear()
+            if no_port(o.port):  # unassigned in the Devices panel: hold nothing until a port is chosen
+                release(self.name)
+                self.set_state(State.WAITING, "no port chosen")
+                while not self._reopen.is_set():
+                    if self.sleep(0.1):
+                        return
+                continue
             try:
                 ser = open_transport(o.port, o.baudrate, timeout=0.1, owner=self.name,
                                      on_yield=self._reopen.set)

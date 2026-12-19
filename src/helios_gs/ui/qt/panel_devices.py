@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...core import ports as P
+from ...sources.serial_base import NO_PORT, no_port
 from .options import Opt
 from .panels import STATE_COLORS, VEHICLE_COLORS, Panel
 
@@ -52,6 +53,7 @@ class DevicesPanel(Panel):
         self.ports: list[dict[str, Any]] = []
         self._ports_key = ""
         self._last_scan = 0.0
+        self._dev_sized = -1
         self._last_state = 0.0
         self.combos: dict[str, QComboBox] = {}
 
@@ -89,9 +91,17 @@ class DevicesPanel(Panel):
         self.inputs = QTableWidget(0, len(self.IN_COLS))
         self.inputs.setHorizontalHeaderLabels(self.IN_COLS)
         self.inputs.verticalHeader().setVisible(False)
+        # Fixed-content columns fit their text; the port column keeps the combo's width and the
+        # status column takes the rest. (A stretched port column was squeezed to nothing when a
+        # long status message widened its own column.) Too narrow = a scroll bar, never collapse.
         hh = self.inputs.horizontalHeader()
+        hh.setMinimumSectionSize(48)
         hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        hh.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
+        hh.setStretchLastSection(True)
+        self.inputs.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.inputs.setWordWrap(False)
         self.inputs.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         lay.addWidget(self.inputs, 1)
 
@@ -101,8 +111,12 @@ class DevicesPanel(Panel):
         self.devices = QTableWidget(0, len(self.DEV_COLS))
         self.devices.setHorizontalHeaderLabels(self.DEV_COLS)
         self.devices.verticalHeader().setVisible(False)
-        self.devices.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.devices.horizontalHeader().setStretchLastSection(True)
+        dh = self.devices.horizontalHeader()
+        dh.setMinimumSectionSize(48)
+        dh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)  # sized after each fill; draggable
+        dh.setStretchLastSection(True)
+        self.devices.setWordWrap(False)
+        self.devices.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.devices.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         lay.addWidget(self.devices, 1)
         self.status = QLabel()
@@ -275,6 +289,7 @@ class DevicesPanel(Panel):
             combo.lineEdit().returnPressed.connect(lambda n=inp["name"], cb=combo: self._chosen(n, cb))
             self.combos[inp["name"]] = combo
             self.inputs.setCellWidget(r, 3, combo)
+            self.inputs.setColumnWidth(3, max(self.inputs.columnWidth(3), combo.sizeHint().width() + 8))
             st = QTableWidgetItem()
             st.setFlags(st.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.inputs.setItem(r, 4, st)
@@ -289,7 +304,8 @@ class DevicesPanel(Panel):
         combo.lineEdit().clearFocus()
         if port:
             self.api.set_port(name, port)
-            self._say(f"{name} → {port} (until restart; save a preset or write to config to keep it)")
+            what = "no port (disconnected)" if no_port(port) else port
+            self._say(f"{name} → {what} (until restart; save a preset or write to config to keep it)")
             self._ports_key = ""
 
     def _fill_combo(self, combo: QComboBox, current: str, used: dict[str, list[str]], me: str,
@@ -304,7 +320,9 @@ class DevicesPanel(Panel):
             return False
         combo.blockSignals(True)
         combo.clear()
-        here = P.find(current, self.ports)
+        here = None if no_port(current) else P.find(current, self.ports)
+        combo.addItem(NONE_LABEL, NO_PORT)
+        combo.setItemData(0, "Hold no device: close the port and stop retrying", Qt.ItemDataRole.ToolTipRole)
         for p in self.ports:
             others = [u for u in used.get(p["device"], []) if u != me]
             label = P.summary(p) + (f"   [used by {', '.join(others)}]" if others else "")
@@ -312,10 +330,12 @@ class DevicesPanel(Panel):
             combo.setItemData(combo.count() - 1, _details(p), Qt.ItemDataRole.ToolTipRole)
         if here is not None:
             combo.setCurrentIndex(combo.findData(here["device"]))
+        elif no_port(current):
+            combo.setCurrentIndex(0)
         else:
             missing = "" if "://" in current else "   (not plugged in)"
-            combo.insertItem(0, current + missing, current)
-            combo.setCurrentIndex(0)
+            combo.insertItem(1, current + missing, current)
+            combo.setCurrentIndex(1)
         combo.setToolTip(_details(here) if here else current)
         combo.lineEdit().setModified(False)
         combo.blockSignals(False)
@@ -365,6 +385,11 @@ class DevicesPanel(Panel):
                     self.devices.setItem(r, c, it)
                 it.setText(text)
                 it.setToolTip(_details(p))
+        if ports and (self._dev_sized != len(ports)):  # fit once per change in the list, then the
+            self._dev_sized = len(ports)                # operator's drags stay (capped: long names elide)
+            self.devices.resizeColumnsToContents()
+            for c in range(self.devices.columnCount()):
+                self.devices.setColumnWidth(c, min(self.devices.columnWidth(c), 260))
 
     def tick(self, visible: bool) -> None:
         if not visible:
@@ -382,7 +407,11 @@ class DevicesPanel(Panel):
             if s is None or it is None:
                 continue
             it.setText(f"{s['state'].upper()}  {s['detail']}")
+            it.setToolTip(it.text())
             it.setBackground(QColor(STATE_COLORS.get(s["state"], "#555")))
+
+
+NONE_LABEL = "(none: no port)"
 
 
 def _details(p: dict[str, Any] | None) -> str:
