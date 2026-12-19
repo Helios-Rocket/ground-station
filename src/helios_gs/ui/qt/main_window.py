@@ -43,6 +43,7 @@ from . import setups, theme
 from .gc_guard import MainThreadGC
 from .header import HeaderBar
 from .options import OptionsDialog
+from .panel_devices import DevicesPanel
 from .panel_poll import PollPanel
 from .panel_recovery import RecoveryPanel
 from .panel_sim import SimPanel
@@ -63,7 +64,7 @@ from .panels_flight import AttitudePanel, GaugesPanel, MapPanel, TimelinePanel
 #: Panels available in the window, in menu order. Add your own Panel subclass here.
 PANELS: list[type[Panel]] = [TelemetryPanel, TrackerPanel, RadiosPanel, VideoPanel, StreamPanel,
                              HealthPanel, DebugPanel, MapPanel, AttitudePanel, GaugesPanel,
-                             TimelinePanel, SkyPanel, RecoveryPanel, PollPanel, SimPanel]
+                             TimelinePanel, SkyPanel, RecoveryPanel, PollPanel, SimPanel, DevicesPanel]
 
 #: Bump when the set/meaning of panels changes so stale saved layouts are ignored.
 LAYOUT_VERSION = 7
@@ -103,6 +104,9 @@ class MainWindow(QMainWindow):
 
         self.panels = [cls(api) for cls in PANELS]
         self.health = next(p for p in self.panels if isinstance(p, HealthPanel))
+        for p in self.panels:
+            if isinstance(p, DevicesPanel):
+                p.attach_settings(self.settings)  # device presets live with the window settings
         self.docks: dict[type[Panel], QDockWidget] = {}
         for p in self.panels:
             d = QDockWidget(p.title, self)
@@ -311,6 +315,7 @@ class MainWindow(QMainWindow):
         self._tab(TelemetryPanel, RecoveryPanel)
         self._tab(TrackerPanel, PollPanel)
         self._tab(TelemetryPanel, SimPanel)
+        self._tab(TrackerPanel, DevicesPanel)
         d = self.docks
         for cls in (TrackerPanel, VideoPanel, TelemetryPanel):
             d[cls].raise_()
@@ -343,6 +348,7 @@ class MainWindow(QMainWindow):
         self._tab(TimelinePanel, RecoveryPanel)
         self._tab(TimelinePanel, PollPanel)
         self._tab(TimelinePanel, SimPanel)
+        self._tab(TimelinePanel, DevicesPanel)
         d = self.docks
         for cls in (MapPanel, AttitudePanel, GaugesPanel, TimelinePanel):
             d[cls].raise_()
@@ -359,7 +365,7 @@ class MainWindow(QMainWindow):
         self._split(AttitudePanel, VideoPanel, H)
         self._split(MapPanel, TimelinePanel, V)
         for other in (TelemetryPanel, TrackerPanel, SkyPanel, RecoveryPanel, PollPanel, HealthPanel,
-                      DebugPanel, RadiosPanel, StreamPanel, SimPanel):
+                      DebugPanel, RadiosPanel, StreamPanel, SimPanel, DevicesPanel):
             self._tab(TimelinePanel, other)
         d = self.docks
         for cls in (GaugesPanel, MapPanel, AttitudePanel, VideoPanel, TimelinePanel):
@@ -376,6 +382,7 @@ class MainWindow(QMainWindow):
         self._split(TrackerPanel, DebugPanel, H)
         self._tab(TrackerPanel, SkyPanel)
         self._tab(HealthPanel, PollPanel)
+        self._tab(HealthPanel, DevicesPanel)
         self._tab(HealthPanel, TelemetryPanel)
         self._tab(DebugPanel, VideoPanel)
         self._tab(DebugPanel, StreamPanel)

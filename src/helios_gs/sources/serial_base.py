@@ -87,6 +87,7 @@ class SerialSource(Plugin):
         self._ser: Transport | None = None
         self._wlock = threading.Lock()
         self.connected = threading.Event()
+        self._reopen = threading.Event()  # set_port(): leave the current port, open the new one
 
     # ------------------------------------------------------------- overridables
     def make_framer(self) -> Any:
@@ -120,8 +121,20 @@ class SerialSource(Plugin):
         if cmd.get("cmd") == "raw":
             text = cmd["text"]
             self.write(text.encode() if isinstance(text, str) else text)
+        elif cmd.get("cmd") == "set_port":
+            self.set_port(str(cmd["port"]))
         else:
             super().handle_command(cmd)
+
+    def set_port(self, port: str) -> None:
+        """Switch to another port now (the Devices panel); the config file is not changed."""
+        port = port.strip()
+        if not port or port == self.opts.port:
+            return
+        self.log.info("port changed: %s -> %s", self.opts.port, port)
+        self.opts.port = port
+        self._reopen.set()
+        self.set_state(State.WAITING, f"switching to {port}")
 
     # -------------------------------------------------------------- main loop
     def on_start(self) -> None:
@@ -130,11 +143,12 @@ class SerialSource(Plugin):
     def run(self) -> None:
         o = self.opts
         while not self.stopping:
+            self._reopen.clear()
             try:
                 ser = open_transport(o.port, o.baudrate, timeout=0.1)
             except Exception as e:  # noqa: BLE001 - any open failure = retry later
                 self.set_state(State.WAITING, f"cannot open {o.port}: {e}")
-                if self.sleep(o.reconnect_s):
+                if self._pause(o.reconnect_s):
                     break
                 continue
             self._ser = ser
@@ -156,8 +170,16 @@ class SerialSource(Plugin):
                     ser.close()
                 except Exception:  # noqa: BLE001
                     pass
-            if self.sleep(o.reconnect_s):
+            if self._pause(o.reconnect_s):
                 break
+
+    def _pause(self, seconds: float) -> bool:
+        """Wait before reconnecting; cut short by a port change. True = stop requested."""
+        end = time.monotonic() + seconds
+        while (left := end - time.monotonic()) > 0 and not self._reopen.is_set():
+            if self.sleep(min(0.1, left)):
+                return True
+        return self.stopping
 
     def _read_loop(self, ser: Transport) -> None:
         framer = self.make_framer()
@@ -165,7 +187,7 @@ class SerialSource(Plugin):
         publish = self.bus.publish
         raw_topic, frame_topic = f"raw.{self.name}", f"frame.{self.name}"
         last_state_check = 0.0
-        while not self.stopping:
+        while not self.stopping and not self._reopen.is_set():
             waiting = ser.in_waiting
             data = ser.read(min(max(1, waiting), 1 << 16))
             if data:

@@ -46,6 +46,8 @@ class GroundStation:
 
     def __init__(self, config: AppConfig, session_name: str | None = None):
         self.config = config
+        #: The YAML file this station was loaded from (set by the CLI; None when embedded).
+        self.config_path: str | None = None
         self.bus = MessageBus()
         stamp = session_name or datetime.now().strftime("%Y%m%d-%H%M%S")
         self.session_dir = Path(config.station.recording_dir) / stamp

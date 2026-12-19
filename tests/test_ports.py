@@ -1,0 +1,126 @@
+"""Serial devices: identity matching for presets, live port switching, writing the config."""
+
+import os
+import time
+
+import pytest
+
+from helios_gs.core import ports as P
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+TEENSY = dict(vid=0x16C0, pid=0x0483, serial_number="8232730", manufacturer="Teensyduino",
+              product="Dual Serial", description="Dual Serial", hwid="USB VID:PID=16C0:0483")
+
+
+def port(device, **kw):
+    return {"device": device, "name": device.rsplit("/", 1)[-1], **kw}
+
+
+def test_resolve_follows_the_device_not_the_path():
+    fw = port("/dev/cu.usbserial-0001", vid=0x10C4, pid=0xEA60, serial_number="0001",
+              manufacturer="Silicon Labs", product="CP2102 USB to UART")
+    entry = P.identity(fw)
+    # Replugged into another socket: new path, same serial number.
+    moved = {**fw, "device": "/dev/cu.usbserial-0042"}
+    assert P.resolve(entry, [moved]) == ("/dev/cu.usbserial-0042", "serial number")
+    assert P.resolve(entry, []) == (None, "not plugged in")
+    # URLs are used as written.
+    assert P.resolve("sim://featherweight", []) == ("sim://featherweight", "as written")
+
+
+def test_resolve_tells_the_two_ports_of_one_device_apart():
+    a = port("/dev/cu.usbmodem82327301", location="1-1:1.0", interface="if0", **TEENSY)
+    b = port("/dev/cu.usbmodem82327303", location="1-1:1.2", interface="if2", **TEENSY)
+    ea, eb = P.identity(a, [a, b]), P.identity(b, [a, b])
+    assert P.resolve(eb, [a, b])[0] == b["device"]
+    assert P.resolve(ea, [b, a])[0] == a["device"]
+    # macOS gives no USB location: the port order within the device decides.
+    na, nb = ({k: v for k, v in x.items() if k not in ("location", "interface")} for x in (a, b))
+    ea, eb = P.identity(na, [na, nb]), P.identity(nb, [na, nb])
+    a2, b2 = {**na, "device": "/dev/cu.usbmodem901"}, {**nb, "device": "/dev/cu.usbmodem903"}
+    assert P.resolve(eb, [a2, b2])[0] == b2["device"] and P.resolve(ea, [a2, b2])[0] == a2["device"]
+    assert P.resolve(eb, [a2]) == (None, "only 1 of the device's 2 ports are present")
+
+
+def test_same_path_and_summary():
+    assert P.same_path("/dev/tty.usbmodem1", "/dev/cu.usbmodem1")
+    assert P.find("/dev/tty.usbmodem1", [port("/dev/cu.usbmodem1")])["device"] == "/dev/cu.usbmodem1"
+    s = P.summary(port("/dev/cu.usbmodem82327301", **TEENSY))
+    assert "Dual Serial (Teensyduino)" in s and "SN 8232730" in s and "16C0:0483" in s
+
+
+def test_write_port_keeps_comments(tmp_path):
+    cfg = tmp_path / "launch.yaml"
+    cfg.write_text(
+        "plugins:\n"
+        "  - name: sustainer_fw               # tracker\n"
+        "    vehicle: sustainer\n"
+        "    port: COM_TBD                    # TODO\n"
+        "  - name: sustainer_winter\n"
+        "    type: apro\n"
+        "    port: COM_TBD\n"
+        "  - {name: inline, type: serial_lines, port: x}\n")
+    assert P.write_port_to_config(cfg, "sustainer_winter", "/dev/cu.usbmodem1")
+    assert P.write_port_to_config(cfg, "sustainer_fw", "hwgrep://CP210|FT232")
+    assert not P.write_port_to_config(cfg, "missing", "x")
+    assert not P.write_port_to_config(cfg, "inline", "y")  # flow style: left alone
+    text = cfg.read_text()
+    assert "    port: /dev/cu.usbmodem1\n" in text
+    assert '    port: "hwgrep://CP210|FT232"                    # TODO\n' in text
+    assert "# tracker" in text and text.count("COM_TBD") == 0
+
+
+def test_set_port_switches_a_running_source(make_station):
+    gs = make_station([{"name": "s", "type": "serial_lines", "vehicle": "ground",
+                        "port": "/dev/does-not-exist", "reconnect_s": 30}])
+    gs.start()
+    src = gs.plugin("s")
+    time.sleep(0.3)
+    assert not src.connected.is_set()
+    from helios_gs.ui.api import StationAPI
+
+    api = StationAPI(gs)
+    assert api.serial_inputs() == [{"name": "s", "vehicle": "ground", "type": "serial_lines",
+                                    "port": "/dev/does-not-exist"}]
+    api.set_port("s", "loop://")  # no 30 s wait: switches at once
+    deadline = time.monotonic() + 3
+    while not src.connected.is_set() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert src.connected.is_set() and src.opts.port == "loop://"
+
+
+def test_devices_panel_presets(qtbot, make_station, tmp_path, monkeypatch):
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QSettings
+
+    from helios_gs.ui.api import StationAPI
+    from helios_gs.ui.qt.panel_devices import DevicesPanel
+
+    a = port("/dev/cu.usbmodem82327301", location="1-1:1.0", **TEENSY)
+    b = port("/dev/cu.usbmodem82327303", location="1-1:1.2", **TEENSY)
+    listed = [a, b]
+    monkeypatch.setattr(StationAPI, "serial_ports", staticmethod(lambda: list(listed)))
+    gs = make_station([{"name": "pkt", "type": "serial_lines", "vehicle": "sustainer", "port": a["device"]},
+                       {"name": "ctl", "type": "serial_lines", "vehicle": "sustainer", "port": b["device"]}])
+    gs.start()
+    api = StationAPI(gs)
+    settings = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
+    p = DevicesPanel(api)
+    qtbot.addWidget(p)
+    p.attach_settings(settings)
+    assert p.devices.rowCount() == 2 and p.devices.item(0, 7).text() == "pkt"
+    assert "Dual Serial" in p.combos["pkt"].currentText()
+    p.save_preset("Launch")
+    p.autoload.setChecked(True)
+
+    # Next boot: the OS numbered the ports differently and the config is stale.
+    a2, b2 = {**a, "device": "/dev/cu.usbmodem9"}, {**b, "device": "/dev/cu.usbmodem11"}
+    listed[:] = [a2, b2]
+    p2 = DevicesPanel(api)
+    qtbot.addWidget(p2)
+    p2.attach_settings(settings)  # applies "Launch" at startup
+    qtbot.waitUntil(lambda: gs.plugin("pkt").opts.port == a2["device"]
+                    and gs.plugin("ctl").opts.port == b2["device"], timeout=3000)
+    listed[:] = [a2]
+    assert p2.apply_preset("Launch") and "ports are present" in p2.status.text()

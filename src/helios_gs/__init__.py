@@ -39,8 +39,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{name:16s} {doc[0] if doc else ''}")
         return 0
     if args.list_ports:
+        from .core.ports import summary
+
         for p in describe_ports():
-            print(f"{p['device']:28s} {p['description']}  [{p['hwid']}]")
+            print(f"{p['device']:28s} {summary(p)}" + (f"  @ {p['location']}" if p.get("location") else ""))
         return 0
 
     from .core.app import GroundStation
@@ -54,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.DEBUG if args.verbose else getattr(logging, cfg.station.log_level.upper()),
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
     station = GroundStation(cfg, session_name=args.session)
+    station.config_path = args.config  # the Devices panel can write chosen ports back
     # Also keep a log file inside the session for post-flight analysis.
     station.session_dir.mkdir(parents=True, exist_ok=True)
     fh = logging.FileHandler(station.session_dir / "groundstation.log", encoding="utf-8")

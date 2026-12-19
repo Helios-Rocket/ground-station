@@ -172,6 +172,29 @@ class StationAPI:
     def serial_ports() -> list[dict[str, Any]]:
         return describe_ports()
 
+    def serial_inputs(self) -> list[dict[str, Any]]:
+        """Every plugin that reads a serial port: name, vehicle, type and the port it uses now."""
+        from ..sources.serial_base import SerialSource
+
+        return [{"name": n, "vehicle": p.vehicle, "type": p.type_name, "port": p.opts.port}
+                for n, p in self._gs.plugins.items() if isinstance(p, SerialSource)]
+
+    def set_port(self, name: str, port: str) -> None:
+        """Point serial input ``name`` at ``port`` now (until restart; see :meth:`save_port`)."""
+        self.send(name, "set_port", port=port)
+
+    @property
+    def config_path(self) -> str | None:
+        """The YAML file the station was started from (``None`` in tests/embedding)."""
+        return getattr(self._gs, "config_path", None)
+
+    def save_port(self, name: str, port: str) -> bool:
+        """Write ``port`` for plugin ``name`` into the config file (comments are kept)."""
+        from ..core.ports import write_port_to_config
+
+        path = self.config_path
+        return bool(path) and write_port_to_config(path, name, port)
+
 
 #: name -> "module:function" taking a StationAPI and returning an exit code.
 UI_BACKENDS: dict[str, str] = {

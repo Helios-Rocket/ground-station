@@ -156,10 +156,7 @@ class ReplayTransport(FakeSerial):
 
 
 def describe_ports() -> list[dict[str, Any]]:
-    """List serial ports on this machine (for the UI's port picker)."""
-    from serial.tools import list_ports
+    """List serial ports on this machine (see :mod:`helios_gs.core.ports`)."""
+    from .ports import describe_ports as _describe
 
-    return [
-        {"device": p.device, "description": p.description, "hwid": p.hwid}
-        for p in sorted(list_ports.comports(), key=lambda p: p.device)
-    ]
+    return _describe()
