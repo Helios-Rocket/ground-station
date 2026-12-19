@@ -401,3 +401,9 @@
 #stage.theme-jumbotron .l3-bar { background: #ff3c28; border-radius: 0; }
 #stage.theme-jumbotron #caption { bottom: 300px; }
 #stage.theme-jumbotron #caption span { font-family: "VT323", monospace; font-size: 34px; color: #ffb000; background: #070708; }
+
+/* Documentary: while a chapter card fills the screen, an event callout drops below it; the
+   picture-in-picture sits under the letterbox bars. */
+#stage.theme-documentary .dz-documentary.doc-hush ~ #callout { top: 690px; }
+#stage.theme-documentary.layout-pip #cams > .pip { top: 152px; }
+#stage.theme-documentary #pip-label { top: 166px; }

@@ -56,6 +56,10 @@ element switches (Stages, Clock, Timeline, Map...), the units and the dropout hi
 
 Aurora draws what it has seen since the page opened, so load the overlay in OBS before liftoff.
 
+The **Look** settings below (fonts, readouts, panels, palettes, cards) style the original three
+themes; a designed theme brings its own type and materials. The finishes (grain, CRT) and the
+vignette apply to every theme.
+
 ## Layouts
 
 | Layout | Screen |
