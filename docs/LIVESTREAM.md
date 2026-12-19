@@ -100,6 +100,10 @@ its own setting, and the first value of each is the original look:
 | `font` | `clean`, `broadcast`, `mission`, `techno`, `stencil`, `typewriter`, `terminal`, `gothic`, `geometric`, `din`, `space`, `orbitron`, `poster`, `rajdhani`, `grotesk`, `exo` | Typeface. Bundled, so it works offline. `gothic` is Century Gothic if the computer has it (it comes with Microsoft Office), else the look-alike Jost. |
 | `readout` | `smooth`, `stepped`, `odometer`, `segment` | How numbers change: eased; refreshed a few times a second like real hardware (each display on its own clock); rolling drums; seven-segment LEDs with the unlit segments faintly visible |
 | `gauge` | `arc`, `dial` | Progress arc, or a dial with ticks and a needle |
+| `alt_gauge` | `gauge`, `altimeter` | The altitude gauge like the others, or a barometric altimeter. It has a 0–9 dial and three hands: the long hand turns once per 1,000 ft, the short once per 10,000 ft, and the thin needle once per 100,000 ft. The number shows in a counter window. In metric, read metres for feet. |
+| `side` | `ladder`, `altimeter` | At the side: the altitude ladder, or one altimeter for both stages. Each stage gets a hand (one turn per 10,000 ft, so the numerals are thousands), a marker on the rim (one turn per 100,000 ft) and a counter window, all in its colour. The ladder's on/off, card and font settings apply to it. |
+| `font_stages`, `font_clock`, `font_timeline`, `font_ladder`, `font_callout`, `font_captions` | `auto`, or any `font` | That block's own typeface (Stream panel → LOOK → Blocks). `auto` uses `font`. |
+| `readout_stages`, `readout_clock` | `auto`, or any `readout` | That block's own number style, e.g. odometer gauges with an LED clock |
 | `motion` | `smooth`, `physical` | Physical needles have mass and a spring: they overshoot, settle, and shake under thrust |
 | `finish` | `clean`, `grain`, `crt`, `hardware` | Film grain and vignette; CRT scanlines, glow and flicker; instrument plates with bezels, screws, glass glare and recessed displays |
 | `tint` | `color`, `green`, `amber` | Monochrome phosphor. It tints the graphics only, not the cameras. |
@@ -129,6 +133,8 @@ Sliders (Stream panel → LOOK → Glass; numbers in `look`, `set_look` and URL 
 | `refraction` | 0–100 | 0 | Glass bends the picture behind it |
 | `dispersion` | 0–100 | 0 | Colours split where the light bends, like a prism |
 | `sheen` | 0–100 | 35 | Light catching the edges of glass |
+| `pad` | 0–250 % | 100 | Padding inside cards and panels |
+| `odo_pad` | 0–100 | 0 | Room round each odometer digit; more shows a sliver of the digits above and below, like a real counter |
 
 ### What the gauges show
 
