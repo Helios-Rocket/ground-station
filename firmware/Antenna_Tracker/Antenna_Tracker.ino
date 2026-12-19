@@ -27,7 +27,7 @@ const float NORTH_DEFAULT = 0;    // azimuth the pan servo's centre (0) faces
 const int US_MIN = 540;           // servo pulse at -180 degrees
 const int US_MAX = 2300;          // servo pulse at +180 degrees
 const float PAN_MIN = -180, PAN_MAX = 180;
-const float TILT_MIN = 0, TILT_MAX = 90;
+const float TILT_MIN = -180, TILT_MAX = 180;
 
 NoU_Servo panServo(1);
 NoU_Servo tiltServo(2);

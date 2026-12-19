@@ -136,5 +136,5 @@ def normalize_az(az: float) -> float:
     return 0.0 if az == 360.0 else az
 
 
-def clamp_el(el: float, lo: float = 0.0, hi: float = 90.0) -> float:
+def clamp_el(el: float, lo: float = -180.0, hi: float = 180.0) -> float:
     return max(lo, min(hi, el))

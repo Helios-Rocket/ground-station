@@ -240,7 +240,8 @@ def test_normalize_az(az, exp):
 
 
 def test_clamp_el():
-    assert clamp_el(-5) == 0 and clamp_el(95) == 90 and clamp_el(45) == 45
+    assert clamp_el(-5) == -5 and clamp_el(95) == 95 and clamp_el(200) == 180 and clamp_el(-190) == -180
+    assert clamp_el(-5, 0, 90) == 0 and clamp_el(95, 0, 90) == 90
 
 
 def test_altos_builders_saturate_out_of_range_values():

@@ -239,7 +239,7 @@ class TrackerSim(_PeriodicSim):
         self.limited = False
         self.settings: dict[str, str] = {
             "name": "sim", "north": "0", "rate": params.get("rate", "10"),
-            "link_timeout": str(self.link), "el.min": "0", "el.max": "90"}
+            "link_timeout": str(self.link), "el.min": "-180", "el.max": "180"}
         self._last = self._last_rx = time.monotonic()
         self._lock = threading.Lock()
         self._rx = b""

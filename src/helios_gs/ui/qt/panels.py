@@ -683,7 +683,7 @@ class TrackerWidget(QGroupBox):
             btns.addWidget(b)
 
         self.az_in = QDoubleSpinBox(minimum=-360, maximum=720, decimals=2, singleStep=1.0)
-        self.el_in = QDoubleSpinBox(minimum=-10, maximum=90, decimals=2, singleStep=1.0)
+        self.el_in = QDoubleSpinBox(minimum=-180, maximum=180, decimals=2, singleStep=1.0)
         point = QPushButton("Point")
         point.clicked.connect(lambda: self._send("point", az=self.az_in.value(),
                                                  el=self.el_in.value()))
@@ -765,7 +765,7 @@ class TrackerWidget(QGroupBox):
             self.info.setText(f"error: {e}")
 
     #: Slider ranges in degrees: (name, min, max, start) per axis, per mode.
-    SLIDES = {"sky": (("Az", 0, 360, 0), ("El", -10, 90, 0)),
+    SLIDES = {"sky": (("Az", 0, 360, 0), ("El", -180, 180, 0)),
               "axes": (("Pan", -180, 180, 0), ("Tilt", -180, 180, 0))}
 
     def _slide_ranges(self) -> None:

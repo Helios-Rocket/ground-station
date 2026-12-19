@@ -121,16 +121,16 @@ plugins:
     codec: default                   # placeholder protocol; see docs/PROTOCOLS.md
     # location_topic: position.sustainer_fw.gs   # use the Featherweight GS GPS as location
     az_offset: 0.0                   # mechanical alignment correction (deg)
-    el_min: 0
-    el_max: 90
+    el_min: -180
+    el_max: 180
   - name: tracker_booster
     vehicle: booster
     type: tracker
     port: COM_TBD                    # TODO
     codec: default
     az_offset: 0.0
-    el_min: 0
-    el_max: 90
+    el_min: -180
+    el_max: 180
 
   - name: aim_sustainer
     vehicle: sustainer

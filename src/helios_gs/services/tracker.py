@@ -55,8 +55,9 @@ class TrackerOptions(SerialOptions):
     location_topic: str | None = None
     #: Added to computed azimuth (mechanical alignment correction), degrees.
     az_offset: float = 0.0
-    el_min: float = 0.0
-    el_max: float = 90.0
+    #: Every command's elevation is clamped to these (the servos turn -180..180).
+    el_min: float = -180.0
+    el_max: float = 180.0
     start_mode: str = "manual"
     stale_after_s: float = 2.0
     #: Send STATUS this often (s) so the tracker's link watchdog knows we are
