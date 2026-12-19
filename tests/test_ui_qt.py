@@ -102,25 +102,19 @@ def test_tracker_buttons_send_commands(qtbot, window):
     qtbot.waitUntil(lambda: p.state["mode"] == "auto", timeout=3000)
 
 
-def test_tracker_sliders_drive_sky_and_axes(qtbot, window):
+def test_tracker_sliders_move_from_the_trackers_zero(qtbot, window):
     win, gs = window
     w = panel(win, "Trackers").widgets["tracker_booster"]
     p = gs.plugin("tracker_booster")
     gs.send_command("tracker_booster", "enable")
     qtbot.waitUntil(lambda: p.state["device_state"] not in ("disabled", "unknown"), timeout=3000)
     az, el = w.sliders
-    assert (az.minimum(), az.maximum()) == (-1800, 1800)  # -180..180: no seam to swing across
-    for v in range(0, -900, -100):  # a drag west of north: many changes, few commands
+    assert (az.minimum(), az.maximum()) == (-1800, 1800)  # from the tracker's zero: no seam
+    for v in range(0, -500, -50):  # a drag: many changes, few commands
         az.setValue(v)
-    el.setValue(300)
-    qtbot.waitUntil(lambda: p.state["target"] in ([-80.0, 30.0], [280.0, 30.0]), timeout=3000)
-    assert p.status.counters.get("points_sent", 0) <= 3
-    assert p.state["mode"] == "manual"
-    w.slide_mode.setCurrentIndex(1)  # axes: pan/tilt straight to the motors
-    assert w.slide_labels[0].text().startswith("Pan")
-    w.sliders[0].setValue(-450)
-    w.sliders[1].setValue(1200)
+    el.setValue(1200)
     qtbot.waitUntil(lambda: b"AXES -45.00 120.00" in bytes(p._ser.written), timeout=3000)
+    assert bytes(p._ser.written).count(b"AXES") <= 3 and p.state["mode"] == "manual"
 
 
 def test_tracker_widget_size_does_not_follow_its_values(qtbot):
@@ -145,7 +139,6 @@ def test_tracker_widget_size_does_not_follow_its_values(qtbot):
                     "target": [359.999, 89.999], "device_target": [359.99, 89.99],
                     "last_error": "x" * 200, "last_ack": "ENABLE"})
     w.update_solution({"az": 359.99, "el": 89.99, "range_m": 123456.0}, "position.some_long_source")
-    w.slide_mode.setCurrentIndex(1)
     w.sliders[1].setValue(-1800)
     assert w.sizeHint().toTuple() == size  # neither wider nor taller
     assert not w.info.wordWrap()  # a wrapped label under-reports its height: it got cut off

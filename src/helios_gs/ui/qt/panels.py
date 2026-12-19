@@ -696,26 +696,24 @@ class TrackerWidget(QGroupBox):
         prow.addWidget(self.mode)
 
         # Sliders (bench testing): drag and the tracker follows, at most 10 commands a second.
-        # Sky = azimuth/elevation (POINT); Axes = pan/tilt straight to the motors (AXES), without
-        # north or the flip over the zenith: for checking directions and limits.
-        self.slide_mode = QComboBox()
-        self.slide_mode.addItem("Sky az/el", "sky")
-        self.slide_mode.addItem("Axes pan/tilt", "axes")
-        self.slide_mode.setToolTip("What the sliders move: the pointing direction, or each axis itself")
-        self.slide_mode.currentIndexChanged.connect(self._slide_ranges)
+        # Both are relative to the tracker's own zero (AXES), never to north: az 0 = where the
+        # pan servo was zeroed, -180..180 its whole sweep, so a drag has no seam to swing across.
         self.sliders: list[QSlider] = []
         self.slide_labels: list[QLabel] = []
-        srow = QHBoxLayout()  # one row: mode, then each axis's label and slider side by side
-        srow.addWidget(self.slide_mode)
-        for _ in range(2):
+        srow = QHBoxLayout()  # one row: each axis's label and slider side by side
+        for name in ("Az", "El"):
             sl = QSlider(Qt.Orientation.Horizontal)
             sl.setMinimumWidth(60)
+            sl.setRange(-1800, 1800)  # tenths of a degree
+            sl.setProperty("name", name)
+            sl.setToolTip(f"{name} from the tracker's zero (not from north)")
             sl.valueChanged.connect(self._slide_moved)
             lab = QLabel()
-            lab.setFixedWidth(QFontMetrics(lab.font()).horizontalAdvance("Tilt −180.0°") + 8)
+            lab.setFixedWidth(QFontMetrics(lab.font()).horizontalAdvance("Az −180.0°") + 8)
             lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.sliders.append(sl)
             self.slide_labels.append(lab)
+            lab.setText(f"{name} 0.0°")
             srow.addWidget(lab)
             srow.addWidget(sl, 1)
         self._slide_timer = QTimer(self)
@@ -723,7 +721,6 @@ class TrackerWidget(QGroupBox):
         self._slide_timer.setInterval(100)
         self._slide_timer.timeout.connect(self._slide_send)
         self._slide_quiet = False
-        self._slide_ranges()
 
         top = QHBoxLayout()
         top.addWidget(self.az)
@@ -764,23 +761,6 @@ class TrackerWidget(QGroupBox):
         except Exception as e:  # noqa: BLE001
             self.info.setText(f"error: {e}")
 
-    #: Slider ranges in degrees: (name, min, max, start) per axis, per mode.
-    #: Sky az is -180..180, the pan servo's own continuous sweep (with north at 0), so a drag
-    #: never crosses a seam where it would swing the long way round.
-    SLIDES = {"sky": (("Az", -180, 180, 0), ("El", -180, 180, 0)),
-              "axes": (("Pan", -180, 180, 0), ("Tilt", -180, 180, 0))}
-
-    def _slide_ranges(self) -> None:
-        self._slide_quiet = True  # new ranges are not a request to move
-        for sl, lab, (name, lo, hi, start) in zip(self.sliders, self.slide_labels,
-                                                  self.SLIDES[self.slide_mode.currentData()],
-                                                  strict=True):
-            sl.setRange(lo * 10, hi * 10)  # tenths of a degree
-            sl.setValue(start * 10)
-            sl.setProperty("name", name)
-            lab.setText(f"{name} {start:.1f}°")
-        self._slide_quiet = False
-
     def _slide_moved(self) -> None:
         for sl, lab in zip(self.sliders, self.slide_labels, strict=True):
             lab.setText(f"{sl.property('name')} {sl.value() / 10:.1f}°")
@@ -789,10 +769,7 @@ class TrackerWidget(QGroupBox):
 
     def _slide_send(self) -> None:
         a, b = (sl.value() / 10 for sl in self.sliders)
-        if self.slide_mode.currentData() == "axes":
-            self._send("axes", pan=a, tilt=b)
-        else:
-            self._send("point", az=a, el=b)
+        self._send("axes", pan=a, tilt=b)
 
     def _toggle_mode(self) -> None:
         self._send("set_mode", mode="auto" if self.mode.isChecked() else "manual")
