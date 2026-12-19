@@ -431,6 +431,156 @@ body.solid { background: #000; }
 #stage.gauge-dial .gauge .g-val.ro-seg { top: 122px; font-size: 26px; }
 #stage.gauge-dial .gauge .g-val.ro-odo { top: 120px; font-size: 24px; }
 
+/* ----------------------------------------------------------------- STYLE
+   corners-*, panels-*, opacity-*, palette-*, arrange-*, entrance-*, trim-* (overlay_look.js).
+   Every boxed element ("panel") takes its shape, material and colours from these variables. */
+#stage {
+  --pr: 10, 12, 15;            /* panel colour (r, g, b) */
+  --pab: .82;                  /* panel alpha for the material */
+  --pf: 1;                     /* opacity setting multiplies it */
+  --pt: #fff;                  /* text on panels */
+  --pd: rgba(255, 255, 255, .66);
+  --pline: rgba(255, 255, 255, .55);
+  --rad: 0px; --rad-s: 0px;
+  --clip: none; --clip-s: none;
+  --pfilter: none;
+  --pshadow: 0 2px 0 rgba(0, 0, 0, .35);
+  --ptshadow: none;
+}
+#stage :is(#callout, #live, .rp-bug, #pip-label, .sl, .l3-text, .l3-sub, #caption span, #poll, .min-stages,
+           .min-clock, #conn) {
+  background-color: rgba(var(--pr), calc(var(--pab) * var(--pf)));
+  color: var(--pt);
+  backdrop-filter: var(--pfilter); -webkit-backdrop-filter: var(--pfilter);
+  box-shadow: var(--pshadow);
+  text-shadow: var(--ptshadow);
+}
+#stage :is(#callout, #poll, .l3-text, .min-stages, .min-clock, #caption span) { border-radius: var(--rad); clip-path: var(--clip); }
+#stage :is(#live, .rp-bug, #pip-label, .sl, #conn) { border-radius: var(--rad-s); clip-path: var(--clip-s); }
+#stage .l3-text { border-radius: var(--rad) var(--rad) 0 0; }
+#stage .l3-sub { border-radius: 0 0 var(--rad) var(--rad); }
+#stage :is(.co-sub, .l3-sub, #rp-speed, .poll-h) { color: var(--pd); }
+#stage .co-note { color: var(--pt); opacity: .86; border-top-color: var(--pline); }
+#stage #cams > .pip { border-radius: var(--rad); clip-path: var(--clip); }
+#stage.layout-split #cams > .pip { border-radius: 0; clip-path: none; }
+
+/* corners */
+#stage.corners-soft { --rad: 8px; --rad-s: 5px; }
+#stage.corners-round { --rad: 18px; --rad-s: 12px; }
+#stage.corners-pill { --rad: 28px; --rad-s: 999px; }
+#stage.corners-cut {
+  --clip: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
+  --clip-s: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+}
+#stage.corners-pill #callout { padding-left: 36px; padding-right: 40px; }
+
+/* panel material */
+#stage.panels-glass {
+  --pab: .3;
+  --pfilter: blur(18px) saturate(1.6) brightness(1.08);
+  --pshadow: inset 0 1px 0 rgba(255, 255, 255, .28), inset 0 0 0 1px rgba(255, 255, 255, .14), 0 14px 34px rgba(0, 0, 0, .28);
+  --ptshadow: 0 1px 2px rgba(0, 0, 0, .35);
+}
+#stage.panels-smoked {
+  --pab: .35;
+  --pfilter: brightness(.55) saturate(.7) contrast(1.1);
+  --pshadow: none;
+}
+#stage.panels-outline { --pab: 0; --pshadow: inset 0 0 0 1.5px var(--pline); --ptshadow: 0 1px 3px rgba(0, 0, 0, .9); }
+#stage.panels-none { --pab: 0; --pshadow: none; --ptshadow: 0 1px 3px rgba(0, 0, 0, .95), 0 0 12px rgba(0, 0, 0, .5); }
+
+/* opacity */
+#stage.opacity-sheer { --pf: .55; }
+#stage.opacity-dense { --pf: 1.12; }
+#stage.opacity-opaque { --pf: 9; }
+
+/* palettes: panel colour and the text on it */
+#stage.palette-midnight { --pr: 10, 18, 40; --pt: #eaf0ff; --pd: rgba(200, 215, 255, .72); --pline: rgba(170, 195, 255, .5); }
+#stage.palette-seventies { --pr: 40, 30, 21; --pt: #f4e7cc; --pd: #cdb894; --pline: rgba(244, 231, 204, .45); }
+#stage.palette-seventies #callout .co-kicker { color: #ef8a3c; }
+#stage.palette-swiss { --pr: 247, 246, 242; --pab: .96; --pt: #111; --pd: rgba(0, 0, 0, .58); --pline: rgba(0, 0, 0, .25); }
+#stage.palette-paper { --pr: 236, 228, 208; --pab: .94; --pt: #2b2318; --pd: rgba(43, 35, 24, .62); --pline: rgba(43, 35, 24, .3); }
+#stage.palette-neon { --pr: 16, 4, 34; --pt: #fff; --pd: rgba(255, 196, 250, .78); --pline: rgba(255, 60, 220, .7); }
+#stage.palette-neon :is(.co-title, .orbit-clock, .g-val, #mission-name) {
+  text-shadow: 0 0 14px var(--accent, #ff3cdc), 0 0 2px rgba(255, 255, 255, .8);
+}
+#stage.palette-neon #callout { --accent: #ff3cdc; }
+#stage.palette-deep_blue { --pr: 8, 50, 124; --pab: .9; --pt: #fff; --pd: rgba(255, 255, 255, .74); --pline: rgba(255, 255, 255, .4); }
+/* light palettes: no dark halo behind dark text */
+#stage:is(.palette-swiss, .palette-paper) { --ptshadow: none; }
+#stage:is(.palette-swiss, .palette-paper) .live-dot { box-shadow: none; }
+
+/* arrange: widgets put each data block on its own card */
+#stage.arrange-widgets .orbit-band { display: none; }
+#stage.arrange-widgets :is(.orbit-stage, .orbit-center, .ladder) {
+  background-color: rgba(var(--pr), calc(var(--pab) * var(--pf)));
+  backdrop-filter: var(--pfilter); -webkit-backdrop-filter: var(--pfilter);
+  box-shadow: var(--pshadow); border-radius: var(--rad); clip-path: var(--clip);
+  color: var(--pt); text-shadow: var(--ptshadow);
+}
+/* three cards across the bottom: 28 | 520 | 36 | 720 | 36 | 520 | 28 */
+#stage.arrange-widgets .orbit-stage { padding: 14px 18px 16px; bottom: 28px; width: 484px; }
+#stage.arrange-widgets .orbit-stage:not(.right) { left: 28px; }
+#stage.arrange-widgets .orbit-stage.right { right: 28px; }
+#stage.arrange-widgets .orbit-center { bottom: 28px; padding: 12px 0 0; width: 720px; margin-left: -360px; }
+/* the ladder card sits between the PiP and the booster card */
+#stage.arrange-widgets .ladder { right: 28px; top: 316px; width: 260px; height: 380px; padding: 10px 0; }
+#stage.arrange-widgets:is(.palette-swiss, .palette-paper) .orbit-timeline text { stroke: none; }
+#stage.arrange-widgets:is(.palette-swiss, .palette-paper) .orbit-timeline :is(path, .lead, .now) { stroke: var(--pt); }
+#stage:is(.arrange-widgets, .arrange-scorebar) .os-title .phase { color: var(--pd); border-color: var(--pline); }
+#stage.arrange-widgets :is(.os-extra, .gauge .g-unit, .gauge .g-label, .orbit-mission) { color: var(--pd); }
+#stage.arrange-widgets:is(.palette-swiss, .palette-paper) .gauge path:first-of-type { stroke: rgba(0, 0, 0, .14); }
+#stage.arrange-widgets:is(.palette-swiss, .palette-paper) .orbit-timeline text { fill: var(--pt); }
+#stage.arrange-widgets:is(.palette-swiss, .palette-paper) .ladder text { fill: var(--pd); text-shadow: none; }
+/* arrange: scorebar, one solid band across the bottom like a sports scorebug */
+#stage.arrange-scorebar .orbit-band {
+  display: block; top: auto; bottom: 0; height: 320px;
+  background: rgba(var(--pr), calc(var(--pab) * var(--pf)));
+  backdrop-filter: var(--pfilter); -webkit-backdrop-filter: var(--pfilter);
+  box-shadow: 0 -4px 0 var(--sus), 0 -8px 0 var(--boo);
+}
+#stage.arrange-scorebar .orbit { text-shadow: var(--ptshadow); }
+#stage.arrange-scorebar .orbit-stage, #stage.arrange-scorebar .orbit-center { color: var(--pt); }
+#stage.arrange-scorebar :is(.os-extra, .gauge .g-unit, .gauge .g-label, .orbit-mission) { color: var(--pd); }
+
+/* entrance */
+#stage.entrance-wipe #callout { clip-path: inset(0 100% 0 0); transform: translate(-50%, 0);
+  transition: clip-path .55s cubic-bezier(.75, 0, .2, 1), opacity .15s; }
+#stage.entrance-wipe #callout.on { clip-path: inset(0 0 0 0); }
+#stage.entrance-wipe #lower3 { clip-path: inset(0 100% 0 0); transform: none; transition: clip-path .55s cubic-bezier(.75, 0, .2, 1), opacity .15s; }
+#stage.entrance-wipe #lower3.on { clip-path: inset(0 0 0 0); }
+#stage.entrance-pop #callout { transform: translate(-50%, 0) scale(.82);
+  transition: opacity .2s, transform .5s cubic-bezier(.3, 1.6, .5, 1); }
+#stage.entrance-pop #callout.on { transform: translate(-50%, 0) scale(1); }
+#stage.entrance-pop :is(#lower3, #poll) { transform: scale(.85); transform-origin: left center;
+  transition: opacity .2s, transform .5s cubic-bezier(.3, 1.6, .5, 1); }
+#stage.entrance-pop :is(#lower3, #poll).on { transform: none; }
+#stage.entrance-fade #callout { transform: translate(-50%, 0); transition: opacity .7s ease; }
+#stage.entrance-fade :is(#lower3, #poll) { transform: none; transition: opacity .7s ease; }
+
+/* trim: decoration of callouts and the poll */
+#stage.trim-top #callout { border-left: 0; border-top: 5px solid var(--accent, #fff); padding-left: 30px; }
+#stage.trim-none #callout { border-left: 0; padding-left: 30px; }
+#stage:is(.trim-top, .trim-none, .trim-brackets, .trim-stripes) #poll { border-top: 0; }
+#stage.trim-brackets :is(#callout, #poll) {
+  border-left: 0; padding-left: 30px;
+  --b: var(--accent, var(--pt)); --bl: 26px; --bw: 3px;
+  background-image:
+    linear-gradient(var(--b), var(--b)), linear-gradient(var(--b), var(--b)),
+    linear-gradient(var(--b), var(--b)), linear-gradient(var(--b), var(--b)),
+    linear-gradient(var(--b), var(--b)), linear-gradient(var(--b), var(--b)),
+    linear-gradient(var(--b), var(--b)), linear-gradient(var(--b), var(--b));
+  background-size: var(--bl) var(--bw), var(--bw) var(--bl), var(--bl) var(--bw), var(--bw) var(--bl),
+    var(--bl) var(--bw), var(--bw) var(--bl), var(--bl) var(--bw), var(--bw) var(--bl);
+  background-position: 0 0, 0 0, 100% 0, 100% 0, 0 100%, 0 100%, 100% 100%, 100% 100%;
+  background-repeat: no-repeat;
+}
+#stage.trim-stripes :is(#callout, #poll) {
+  border-left: 0; padding-left: 46px;
+  background-image: repeating-linear-gradient(-45deg, var(--accent, #ffc400) 0 7px, transparent 7px 14px);
+  background-size: 18px 100%; background-repeat: no-repeat; background-position: 0 0;
+}
+
 /* -------------------------------------------------------------- finishes */
 #grain {
   position: absolute; inset: 0; width: 1920px; height: 1080px; z-index: 90; pointer-events: none;
@@ -509,3 +659,5 @@ body.solid { background: #000; }
 #stage.gauge-dial .gauge .g-label { bottom: auto; top: 50px; font-size: 11px; letter-spacing: 3px; z-index: 2; }
 #stage.finish-hardware .orbit-stage { width: 520px; z-index: 3; }
 #stage.finish-hardware .os-gauges { gap: 12px; }
+/* Wide faces on small dials: keep the digits clear of the needle hub. */
+#stage.gauge-dial:is(.font-space, .font-orbitron) .gauge .g-val { font-size: 22px; top: 126px; }

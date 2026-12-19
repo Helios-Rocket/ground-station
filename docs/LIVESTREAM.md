@@ -49,6 +49,18 @@ its own setting, and the first value of each is the original look:
 | `vignette` | `normal`, `none`, `light`, `heavy`, `extreme` | Darkening toward the corners of the picture |
 | `bounce` | `medium`, `none`, `low`, `high` | How far odometer drums and physical needles overshoot before settling |
 
+**Style** settings shape the boxes the graphics sit in:
+
+| Aspect | Values | |
+|---|---|---|
+| `corners` | `square`, `soft`, `round`, `pill`, `cut` | Corner shape of panels, badges and the PiP (`cut` = chamfered) |
+| `panels` | `solid`, `glass`, `smoked`, `outline`, `none` | Panel material. `glass` is frosted (blurs the picture behind it), `smoked` darkens it without blur. |
+| `opacity` | `normal`, `sheer`, `dense`, `opaque` | How see-through panels are |
+| `palette` | `graphite`, `midnight`, `seventies`, `swiss`, `paper`, `neon`, `deep_blue` | Panel and text colours (stage colours stay the stage colours) |
+| `arrange` | `floating`, `widgets`, `scorebar` | Data over the picture; each block (stages, clock, ladder) on its own card; or one band across the bottom |
+| `entrance` | `slide`, `wipe`, `pop`, `fade` | How callouts, the lower third and the poll come in |
+| `trim` | `bar`, `top`, `brackets`, `stripes`, `none` | Decoration on callouts and the poll |
+
 Presets set every aspect at once. Aspects a preset doesn't name go back to their original value.
 
 | Preset | |
@@ -59,6 +71,13 @@ Presets set every aspect at once. Aspects a preset doesn't name go back to their
 | `retro_crt` | Green phosphor terminal, stepped readouts |
 | `field_kit` | Stencil type, amber, hardware plates |
 | `techno` | Squared-off type, stepped readouts, grain |
+| `glass` | Century Gothic on frosted, rounded cards; things pop in |
+| `swiss` | White cards, black DIN-style type, wipes |
+| `seventies` | Futura-style type, warm brown and cream, dials, film grain |
+| `neon` | Orbitron on violet glass, chamfered corners, glow |
+| `scoreboard` | Deep blue scorebar band, poster type, rolling odometers, hazard stripes |
+| `field_notes` | Typewriter on paper cards, corner brackets, grain |
+| `telemetry` | Wide technical type, smoked chamfered cards, dials, stepped readouts |
 
 ![Mission control look](images/overlay_look_mission_control.jpg)
 
@@ -67,6 +86,18 @@ Presets set every aspect at once. Aspects a preset doesn't name go back to their
 ![Retro CRT look](images/overlay_look_retro_crt.jpg)
 
 ![Field kit look](images/overlay_look_field_kit.jpg)
+
+![Glass look](images/overlay_look_glass.jpg)
+
+![Swiss look](images/overlay_look_swiss.jpg)
+
+![Scoreboard look](images/overlay_look_scoreboard.jpg)
+
+![Telemetry look](images/overlay_look_telemetry.jpg)
+
+![Field notes look](images/overlay_look_field_notes.jpg)
+
+![Neon look](images/overlay_look_neon.jpg)
 
 Change the look live from the Stream panel's **LOOK** row, from config
 (`look: {preset: mission_control}` or `look: {font: broadcast, finish: grain}`, with explicit keys

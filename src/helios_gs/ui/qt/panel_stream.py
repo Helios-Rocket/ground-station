@@ -53,6 +53,13 @@ LOOK_TIPS = {
     "tint": "Full colour, or a monochrome phosphor (graphics only, not the cameras)",
     "vignette": "Darkening toward the corners of the picture",
     "bounce": "How much odometer drums and physical needles overshoot before they settle",
+    "corners": "Corner shape of panels, badges and the picture-in-picture",
+    "panels": "Panel material: solid, frosted glass, smoked (darkening filter), outline or none",
+    "opacity": "How see-through the panels are",
+    "palette": "Colours of the panels and their text",
+    "arrange": "Data floating over the picture, each block on its own card, or one scoreboard band",
+    "entrance": "How callouts, the lower third and the poll come in",
+    "trim": "Decoration on callouts and the poll",
 }
 
 

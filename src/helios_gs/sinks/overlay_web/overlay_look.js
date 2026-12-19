@@ -18,6 +18,16 @@
  *   vignette normal | none | light | heavy | extreme (darkening toward the corners)
  *   bounce   medium | none | low | high: overshoot of odometer drums and physical needles
  *
+ * Style (CSS only):
+ *   corners  square | soft | round | pill | cut (chamfered)
+ *   panels   solid | glass (frosted) | smoked (darkening filter, no blur) | outline | none
+ *   opacity  normal | sheer | dense | opaque
+ *   palette  graphite | midnight | seventies | swiss | paper | neon | deep_blue
+ *   arrange  floating (data over the picture) | widgets (each block on its own card)
+ *            | scorebar (one band across the bottom)
+ *   entrance slide | wipe | pop | fade (callouts, lower third, poll)
+ *   trim     bar | top | brackets | stripes | none (callout / poll decoration)
+ *
  * The director sends the look (Stream panel → LOOK); URL parameters (?font=…&finish=…)
  * override it for one page. overlay.js calls: apply(), sampled(), hold(), spring(),
  * jitter(), setNum().
@@ -25,7 +35,12 @@
 (() => {
   "use strict";
   const DEFAULT = { font: "clean", readout: "smooth", gauge: "arc", motion: "smooth", finish: "clean", tint: "color",
-                    vignette: "normal", bounce: "medium" };
+                    vignette: "normal", bounce: "medium",
+                    // style: corners, panel material and opacity, colour palette, arrangement,
+                    // how callouts come in, and their decoration (overlay.css STYLE section)
+                    corners: "square", panels: "solid", opacity: "normal", palette: "graphite",
+                    arrange: "floating", entrance: "slide", trim: "bar" };
+  const LOOK_CLASS = new RegExp(`^(${Object.keys(DEFAULT).join("|")})-`);
   const LOOK = { ...DEFAULT };
   const stage = document.getElementById("stage");
 
@@ -36,10 +51,10 @@
       LOOK[k] = v;
     }
     const want = Object.entries(LOOK).map(([k, v]) => `${k}-${v}`);
-    const have = stage.className.split(/\s+/).filter((c) => /^(font|readout|gauge|motion|finish|tint|vignette|bounce)-/.test(c));
+    const have = stage.className.split(/\s+/).filter((c) => LOOK_CLASS.test(c));
     if (want.join(" ") !== have.join(" ")) {
       stage.className = stage.className.split(/\s+/)
-        .filter((c) => !/^(font|readout|gauge|motion|finish|tint|vignette|bounce)-/.test(c)).concat(want).join(" ");
+        .filter((c) => !LOOK_CLASS.test(c)).concat(want).join(" ");
     }
     grain(LOOK.finish === "grain" || LOOK.finish === "crt");
   }

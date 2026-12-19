@@ -82,6 +82,21 @@ LOOKS: dict[str, tuple[str, ...]] = {
     "vignette": ("normal", "none", "light", "heavy", "extreme"),
     #: Overshoot of odometer drums and physical needles.
     "bounce": ("medium", "none", "low", "high"),
+    # ---- style
+    #: Corner shape of panels, badges and the PiP.
+    "corners": ("square", "soft", "round", "pill", "cut"),
+    #: Panel material: solid, frosted glass, smoked (a darkening filter), outline only, or none.
+    "panels": ("solid", "glass", "smoked", "outline", "none"),
+    #: How see-through panels are.
+    "opacity": ("normal", "sheer", "dense", "opaque"),
+    #: Colours of panels and their text (stage colours stay the stage colours).
+    "palette": ("graphite", "midnight", "seventies", "swiss", "paper", "neon", "deep_blue"),
+    #: Data floating over the picture, each block on its own card, or one band across the bottom.
+    "arrange": ("floating", "widgets", "scorebar"),
+    #: How callouts, the lower third and the poll come in.
+    "entrance": ("slide", "wipe", "pop", "fade"),
+    #: Decoration of callouts and the poll.
+    "trim": ("bar", "top", "brackets", "stripes", "none"),
 }
 #: Ready-made combinations of LOOKS (set_look preset=...). Keys left out keep their default.
 LOOK_PRESETS: dict[str, dict[str, str]] = {
@@ -94,6 +109,22 @@ LOOK_PRESETS: dict[str, dict[str, str]] = {
     "field_kit": {"font": "stencil", "readout": "segment", "gauge": "dial", "motion": "physical",
                   "finish": "hardware", "tint": "amber"},
     "techno": {"font": "techno", "readout": "stepped", "motion": "physical", "finish": "grain"},
+    "glass": {"font": "gothic", "panels": "glass", "corners": "round", "arrange": "widgets",
+              "entrance": "pop", "trim": "none", "vignette": "light", "motion": "physical", "bounce": "low"},
+    "swiss": {"font": "din", "palette": "swiss", "arrange": "widgets", "entrance": "wipe",
+              "readout": "stepped", "vignette": "none"},
+    "seventies": {"font": "geometric", "palette": "seventies", "corners": "soft", "finish": "grain",
+                  "vignette": "heavy", "entrance": "fade", "trim": "top", "gauge": "dial",
+                  "motion": "physical"},
+    "neon": {"font": "orbitron", "palette": "neon", "panels": "glass", "corners": "cut",
+             "entrance": "pop", "trim": "brackets", "arrange": "widgets", "vignette": "heavy"},
+    "scoreboard": {"font": "poster", "readout": "odometer", "arrange": "scorebar", "palette": "deep_blue",
+                   "entrance": "wipe", "trim": "stripes", "motion": "physical"},
+    "field_notes": {"font": "typewriter", "palette": "paper", "corners": "soft", "arrange": "widgets",
+                    "finish": "grain", "entrance": "fade", "trim": "brackets", "readout": "stepped"},
+    "telemetry": {"font": "space", "corners": "cut", "panels": "smoked", "palette": "midnight",
+                  "trim": "brackets", "readout": "stepped", "entrance": "wipe", "arrange": "widgets",
+                  "gauge": "dial", "motion": "physical"},
 }
 
 

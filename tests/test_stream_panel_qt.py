@@ -125,7 +125,9 @@ def test_look_controls(qtbot, window):  # noqa: F811
     win.show_panel(sp)
     ov = gs.plugin("overlay")
     assert ov.wait_ready()
-    keys = {"font", "readout", "gauge", "motion", "finish", "tint", "vignette", "bounce"}
+    from helios_gs.sinks.overlay import LOOKS
+
+    keys = set(LOOKS)
     qtbot.waitUntil(lambda: set(sp.look_boxes) == keys, timeout=5000)
     sp.look_preset.setCurrentIndex(sp.look_preset.findData("mission_control"))
     sp.look_preset.activated.emit(sp.look_preset.currentIndex())
