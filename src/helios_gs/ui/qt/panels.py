@@ -920,7 +920,10 @@ class VideoPanel(Panel):
             self.labels[n] = lbl
         self.empty = QLabel("No video plugins configured (or all hidden in Options).")
         self._last = 0.0
-        self._ids: dict[str, int] = {}
+        # The last frame drawn per camera. Held (not its id()): once a frame is freed,
+        # CPython may give the next one the same id, and comparing ids then skipped
+        # every new frame for good: the "camera froze" bug.
+        self._shown: dict[str, Any] = {}
         self.apply_options()
 
     def options(self) -> list[Opt]:
@@ -941,7 +944,7 @@ class VideoPanel(Panel):
         for n, box in self.boxes.items():
             box.setTitle(self.api.label(n) if o["show_titles"] else "")
             self.labels[n].setMinimumSize(o["min_width"], o["min_width"] * 9 // 16)
-        self._ids.clear()  # redraw with the new scaling
+        self._shown.clear()  # redraw with the new scaling
 
     def tick(self, visible: bool) -> None:
         now = time.monotonic()
@@ -956,9 +959,9 @@ class VideoPanel(Panel):
             if n in self.opts["hidden"]:
                 continue
             f = self.api.latest_frame(n)
-            if f is None or id(f) == self._ids.get(n):
+            if f is None or f is self._shown.get(n):
                 continue
-            self._ids[n] = id(f)
+            self._shown[n] = f
             h, w = f.shape[:2]
             img = QImage(f.data, w, h, f.strides[0], QImage.Format.Format_BGR888)
             lbl.setPixmap(QPixmap.fromImage(img).scaled(lbl.size(), aspect, mode))
