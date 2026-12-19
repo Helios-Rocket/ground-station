@@ -43,6 +43,14 @@ ELEMENT_LABELS = {"clock": "Clock", "timeline": "Timeline", "stages": "Stage dat
                   "brand": "Branding", "live": "LIVE badge", "lower_third": "Lower third",
                   "ladder": "Altitude ladder", "explainers": "Explainers",
                   "captions": "Announcer captions", "poll": "Go/No-Go board"}
+LOOK_TIPS = {
+    "font": "Typeface of the stream graphics",
+    "readout": "How numbers change: smooth, stepped (hardware refresh), rolling odometer, or LED segments",
+    "gauge": "Progress arc, or a dial with ticks and a needle",
+    "motion": "Smooth easing, or physical needles with mass and spring",
+    "finish": "Surface: clean, film grain, CRT monitor, or hardware panels",
+    "tint": "Full colour, or a monochrome phosphor (graphics only, not the cameras)",
+}
 
 
 def webengine_available() -> bool:
@@ -214,10 +222,20 @@ class StreamPanel(Panel):
         al.setContentsMargins(0, 0, 0, 0)
         self.announce_row.setVisible(self.announcer is not None)
         dl.addWidget(self.announce_row, 7, 0, 1, 2)
+        # look: a preset, then one combo per aspect (font, readout, gauge, ...). Filled from the
+        # overlay's director state, so new options there show up here without a change.
+        self.look_preset = QComboBox()
+        self.look_preset.setToolTip("Ready-made looks for the stream graphics")
+        self.look_preset.activated.connect(lambda _i: self._set_preset(self.look_preset.currentData()))
+        self.look_boxes: dict[str, QComboBox] = {}
+        self.look_row = QGridLayout()
+        self.look_row.addWidget(self._caption("LOOK"), 0, 0)
+        self.look_row.addWidget(self.look_preset, 0, 1)
+        dl.addLayout(self.look_row, 8, 0, 1, 2)
         self.last_cut = QLabel("")
         self.last_cut.setStyleSheet("color: gray")
         self.last_cut.setWordWrap(True)
-        dl.addWidget(self.last_cut, 8, 0, 1, 2)
+        dl.addWidget(self.last_cut, 9, 0, 1, 2)
         dl.setColumnStretch(1, 1)
         self.director_box.setEnabled(self.overlay is not None)
         lay.addWidget(self.director_box)
@@ -418,6 +436,7 @@ class StreamPanel(Panel):
                 box.setCurrentIndex(i)
         for k, cb in self.element_boxes.items():
             cb.setChecked(bool((d.get("show") or {}).get(k, True)))
+        self._apply_look(d)
         cut = d.get("last_cut")
         msg = d.get("message")
         bits = []
@@ -430,6 +449,39 @@ class StreamPanel(Panel):
             bits.append(f"REPLAY on air: {rp.get('camera')} ({rp.get('label') or 'manual'})")
         self.replay_stop.setEnabled(bool(rp))
         self.last_cut.setText("   ·   ".join(bits))
+
+    def _set_preset(self, name: str | None) -> None:
+        if name:  # "Custom" is just the label for a hand-made combination
+            self._send("set_look", preset=name)
+
+    def _apply_look(self, d: dict[str, Any]) -> None:
+        """Build the look combos once (from ``looks``), then keep them and the preset in step."""
+        looks, look = d.get("looks") or {}, d.get("look") or {}
+        presets = d.get("look_presets") or {}
+        if looks and not self.look_boxes:
+            self.look_preset.addItem("Custom", "")
+            for name in presets:
+                self.look_preset.addItem(name.replace("_", " ").capitalize(), name)
+            for i, (key, vals) in enumerate(looks.items()):
+                box = QComboBox()
+                box.setToolTip(LOOK_TIPS.get(key, key))
+                for v in vals:
+                    box.addItem(f"{key.capitalize()}: {v}", v)
+                box.activated.connect(
+                    lambda _i, k=key, b=box: self._send("set_look", key=k, value=b.currentData()))
+                self.look_boxes[key] = box
+                slot = i + 1  # three per row after the caption; slot 0 is the preset
+                self.look_row.addWidget(box, slot // 3, 1 + slot % 3)
+        for key, box in self.look_boxes.items():
+            i = box.findData(look.get(key))
+            if i >= 0 and i != box.currentIndex():
+                box.setCurrentIndex(i)
+        # which preset is on air: the one whose full look matches (else Custom)
+        full = {name: {k: v[0] for k, v in looks.items()} | p for name, p in presets.items()}
+        name = next((n for n, p in full.items() if p == look), "")
+        i = self.look_preset.findData(name)
+        if i >= 0 and i != self.look_preset.currentIndex():
+            self.look_preset.setCurrentIndex(i)
 
     def tick(self, visible: bool) -> None:
         msgs = self.sub.drain()

@@ -58,6 +58,41 @@ THEMES = ("orbit", "hud", "minimal")
 LAYOUTS = ("full", "pip", "split")
 ELEMENTS = ("clock", "timeline", "stages", "map", "attitude", "callouts", "countdown", "brand",
             "live", "lower_third", "ladder", "explainers", "captions", "poll")
+#: The "look" of the graphics, independent of theme and layout. First value = default
+#: (the original look). See overlay_look.js.
+LOOKS: dict[str, tuple[str, ...]] = {
+    #: Typeface (bundled in overlay_web/fonts, so it works offline).
+    "font": ("clean", "broadcast", "mission", "techno", "stencil", "typewriter", "terminal"),
+    #: How numbers change: eased, hardware refresh (a few times a second), rolling
+    #: odometer drums, or seven-segment LED digits.
+    "readout": ("smooth", "stepped", "odometer", "segment"),
+    #: Gauge face: progress arc, or a dial with ticks and a needle.
+    "gauge": ("arc", "dial"),
+    #: Smooth easing, or physical: needles with mass and spring (overshoot, settle, jitter).
+    "motion": ("smooth", "physical"),
+    #: Surface: clean, film grain, CRT monitor, or hardware panels (bezels, screws, glass).
+    "finish": ("clean", "grain", "crt", "hardware"),
+    #: Colour, or a monochrome phosphor.
+    "tint": ("color", "green", "amber"),
+}
+#: Ready-made combinations of LOOKS (set_look preset=...). Keys left out keep their default.
+LOOK_PRESETS: dict[str, dict[str, str]] = {
+    "original": {},
+    "mission_control": {"font": "mission", "readout": "segment", "gauge": "dial", "motion": "physical",
+                        "finish": "hardware"},
+    "sports_tv": {"font": "broadcast", "readout": "odometer", "motion": "physical", "finish": "grain"},
+    "retro_crt": {"font": "terminal", "readout": "stepped", "gauge": "dial", "motion": "physical",
+                  "finish": "crt", "tint": "green"},
+    "field_kit": {"font": "stencil", "readout": "segment", "gauge": "dial", "motion": "physical",
+                  "finish": "hardware", "tint": "amber"},
+    "techno": {"font": "techno", "readout": "stepped", "motion": "physical", "finish": "grain"},
+}
+
+
+def _initial_look(cfg: dict[str, str]) -> dict[str, str]:
+    """The configured look: a preset (if named) with explicit keys on top; bad values → default."""
+    want = LOOK_PRESETS.get(cfg.get("preset", ""), {}) | cfg
+    return {k: (want.get(k) if want.get(k) in vals else vals[0]) for k, vals in LOOKS.items()}
 
 
 class DirectorRule(BaseModel):
@@ -129,6 +164,9 @@ class OverlayOptions(BaseModel):
     auto_director: bool = True
     director_rules: list[DirectorRule] = DEFAULT_RULES
     show: dict[str, bool] = {}
+    #: Look of the graphics (see LOOKS), e.g. {font: broadcast, readout: segment, finish: crt},
+    #: or a preset from LOOK_PRESETS, e.g. {preset: mission_control} (other keys override it).
+    look: dict[str, str] = {}
     #: Gauge full-scale values (SI: m, m/s) per stage for the broadcast gauges.
     gauge_max: dict[str, dict[str, float]] = {
         "sustainer": {"alt": 27_500.0, "speed": 900.0},
@@ -169,6 +207,7 @@ class OverlayServer(Plugin):
             "program": o.program, "pip": o.pip,
             "auto": o.auto_director,
             "show": {e: bool(o.show.get(e, True)) for e in ELEMENTS},
+            "look": _initial_look(o.look),
             "message": None,
             "last_cut": None,
             "replay": None,
@@ -232,6 +271,7 @@ class OverlayServer(Plugin):
         with self._lock:
             d = dict(self.director)
             d["show"] = dict(d["show"])
+            d["look"] = dict(d["look"])
         cams = self.cameras()
         names = [c["name"] for c in cams]
         if d["program"] not in names:
@@ -243,6 +283,8 @@ class OverlayServer(Plugin):
             d["message"] = None
         d["cameras"] = cams
         d["themes"], d["layouts"], d["elements"] = list(THEMES), list(LAYOUTS), list(ELEMENTS)
+        d["looks"] = {k: list(v) for k, v in LOOKS.items()}
+        d["look_presets"] = {k: dict(v) for k, v in LOOK_PRESETS.items()}
         return d
 
     def _cut(self, program: str | None, pip: str | None, why: str) -> None:
@@ -330,6 +372,19 @@ class OverlayServer(Plugin):
                 if cmd.get("theme") not in THEMES:
                     raise ValueError(f"theme must be one of {THEMES}")
                 d["theme"] = cmd["theme"]
+            elif c == "set_look":  # preset=name; key, value; or look={key: value, ...}
+                changes: dict[str, Any] = {}
+                if cmd.get("preset"):
+                    if cmd["preset"] not in LOOK_PRESETS:
+                        raise ValueError(f"preset must be one of {tuple(LOOK_PRESETS)}")
+                    changes = {k: v[0] for k, v in LOOKS.items()} | LOOK_PRESETS[cmd["preset"]]
+                changes |= dict(cmd.get("look") or {})
+                if cmd.get("key"):
+                    changes[cmd["key"]] = cmd.get("value")
+                for k, v in changes.items():
+                    if k not in LOOKS or v not in LOOKS[k]:
+                        raise ValueError(f"look {k!r} must be one of {LOOKS.get(k, ())}")
+                d["look"].update(changes)
             elif c == "set_units":
                 d["units"] = cmd.get("units") if cmd.get("units") in ("imperial", "metric") else None
             elif c == "show":
@@ -556,6 +611,7 @@ class OverlayServer(Plugin):
         app.add_routes([
             web.get("/", self._index),
             web.get("/static/{file}", self._static),
+            web.get("/static/fonts/{file}", self._font),
             web.get("/ws", self._ws),
             web.get("/api/state", self._api_state),
             web.get("/api/director", self._api_director),
@@ -618,6 +674,16 @@ class OverlayServer(Plugin):
                  ".png": "image/png", ".woff2": "font/woff2", ".html": "text/html"}
         return web.Response(body=f.read_bytes(), content_type=types.get(f.suffix, "application/octet-stream"),
                             headers={"Cache-Control": "no-cache"})
+
+    async def _font(self, request: web.Request) -> web.Response:
+        name = request.match_info["file"]
+        d = (WEB_DIR / "fonts").resolve()
+        f = (d / name).resolve()
+        if f.parent != d or f.suffix not in (".ttf", ".woff2") or not f.is_file():
+            raise web.HTTPNotFound()
+        ctype = "font/ttf" if f.suffix == ".ttf" else "font/woff2"
+        return web.Response(body=f.read_bytes(), content_type=ctype,
+                            headers={"Cache-Control": "max-age=86400"})
 
     async def _api_tracks(self, request: web.Request) -> web.Response:
         with self._lock:

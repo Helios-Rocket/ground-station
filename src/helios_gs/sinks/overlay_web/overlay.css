@@ -202,7 +202,7 @@ body.solid { background: #000; }
 .os-gauges { display: flex; gap: 20px; align-items: flex-end; transition: opacity .4s; }
 .right .os-gauges { flex-direction: row-reverse; }
 .gauge { position: relative; width: 208px; height: 208px; }
-.gauge svg { position: absolute; inset: 0; overflow: visible; }
+.gauge > svg { position: absolute; inset: 0; overflow: visible; }
 .gauge .g-val { position: absolute; left: 0; right: 0; top: 64px; text-align: center; font: 700 44px var(--mono); letter-spacing: -1px; }
 .gauge .g-unit { position: absolute; left: 0; right: 0; top: 118px; text-align: center; font: 600 15px var(--sans); letter-spacing: 3px; color: var(--dim); }
 .gauge .g-label { position: absolute; left: 0; right: 0; bottom: 2px; text-align: center; font: 700 14px var(--sans); letter-spacing: 4px; color: var(--dim); }
@@ -300,3 +300,161 @@ body.solid { background: #000; }
   letter-spacing: 5px; }
 #poll .pres.go { background: rgba(76, 175, 80, .25); color: #81c784; }
 #poll .pres.nogo { background: rgba(239, 83, 80, .25); color: #ef9a9a; }
+
+/* =====================================================================
+   LOOK (overlay_look.js): font-*, readout-*, gauge-*, motion-*, finish-*, tint-*
+   classes on #stage. The first value of each is the original look.
+   ===================================================================== */
+@font-face { font-family: "Barlow Condensed"; font-weight: 600; src: url(/static/fonts/BarlowCondensed-SemiBold.ttf); }
+@font-face { font-family: "Barlow Condensed"; font-weight: 700 900; src: url(/static/fonts/BarlowCondensed-ExtraBold.ttf); }
+@font-face { font-family: "Chakra Petch"; font-weight: 400 600; src: url(/static/fonts/ChakraPetch-SemiBold.ttf); }
+@font-face { font-family: "Chakra Petch"; font-weight: 700 900; src: url(/static/fonts/ChakraPetch-Bold.ttf); }
+@font-face { font-family: "VT323"; src: url(/static/fonts/VT323-Regular.ttf); }
+@font-face { font-family: "Share Tech Mono"; src: url(/static/fonts/ShareTechMono-Regular.ttf); }
+@font-face { font-family: "Big Shoulders Stencil"; font-weight: 100 900; src: url(/static/fonts/BigShouldersStencil.ttf); }
+@font-face { font-family: "Special Elite"; src: url(/static/fonts/SpecialElite-Regular.ttf); }
+@font-face { font-family: "Oxanium"; font-weight: 200 800; src: url(/static/fonts/Oxanium.ttf); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 600; src: url(/static/fonts/IBMPlexMono-SemiBold.ttf); }
+
+/* ---------------------------------------------------------------- fonts */
+#stage.font-broadcast { --sans: "Barlow Condensed", "Arial Narrow", sans-serif; --mono: "Barlow Condensed", "Arial Narrow", sans-serif; }
+#stage.font-broadcast .gauge .g-val { font-size: 54px; letter-spacing: 0; }
+#stage.font-broadcast .orbit-clock { font-size: 80px; letter-spacing: 3px; }
+#stage.font-mission { --sans: "Chakra Petch", sans-serif; --mono: "Share Tech Mono", monospace; }
+#stage.font-techno { --sans: "Oxanium", sans-serif; --mono: "Oxanium", sans-serif; }
+#stage.font-stencil { --sans: "Big Shoulders Stencil", "Impact", sans-serif; --mono: "IBM Plex Mono", monospace; }
+#stage.font-stencil .os-title, #stage.font-stencil .co-title, #stage.font-stencil #mission-name { letter-spacing: 9px; }
+#stage.font-typewriter { --sans: "Special Elite", "American Typewriter", "Courier New", serif; --mono: "Special Elite", "Courier New", monospace; }
+#stage.font-typewriter .gauge .g-val { font-size: 40px; }
+#stage.font-terminal { --sans: "VT323", "Share Tech Mono", monospace; --mono: "VT323", "Share Tech Mono", monospace; }
+/* VT323 is drawn small for its size: scale the main readouts up. */
+#stage.font-terminal .gauge .g-val { font-size: 62px; letter-spacing: 0; }
+#stage.font-terminal .orbit-clock { font-size: 92px; }
+#stage.font-terminal .os-title { font-size: 26px; }
+#stage.font-terminal .gauge .g-unit, #stage.font-terminal .gauge .g-label { font-size: 21px; }
+#stage.font-terminal .os-extra { font-size: 22px; }
+#stage.font-terminal .orbit-timeline text { font-size: 20px; }
+
+/* ------------------------------------------------------------- readouts */
+/* Seven-segment: lit segments glow, unlit ones stay faintly visible like a real LED. */
+.ro-seg { display: inline-flex; align-items: flex-end; justify-content: center; gap: .04em; line-height: 1; }
+.ro-seg .seg { height: .92em; width: .57em; overflow: visible; }
+.ro-seg .seg-colon { width: .22em; }
+.ro-seg .seg-dot { width: .18em; margin-left: -.06em; }
+.ro-seg .on { fill: currentColor; filter: drop-shadow(0 0 3px currentColor); }
+.ro-seg .off { fill: currentColor; opacity: .07; }
+.ro-seg .seg-txt { font-size: .8em; margin: 0 .12em; }
+#stage .gauge .g-val.ro-seg { top: 70px; font-size: 40px; letter-spacing: 0; }
+#stage.readout-segment .orbit-clock { color: #ff5a3c; }
+#stage.readout-segment .orbit-clock.hold { color: #ff2020; }
+#stage.readout-segment.tint-color .gauge .g-val { color: #ffd9a0; }
+/* Odometer: each digit is a drum that rolls (with a little mechanical overshoot). */
+.ro-odo { display: inline-flex; justify-content: center; line-height: 1; }
+.odo-cell {
+  display: inline-block; height: 1em; overflow: hidden; position: relative; width: .62em;
+  background: linear-gradient(180deg, rgba(0, 0, 0, .55), rgba(30, 30, 30, .25) 30%, rgba(30, 30, 30, .25) 70%, rgba(0, 0, 0, .55));
+  margin: 0 1px; border-radius: 2px;
+}
+.odo-cell::after { /* drum curvature: dark top and bottom */
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, .65), transparent 28%, transparent 72%, rgba(0, 0, 0, .65));
+}
+.odo-drum { display: flex; flex-direction: column; transition: transform .38s cubic-bezier(.34, 1.45, .55, 1); }
+.odo-drum span { height: 1em; line-height: 1em; text-align: center; }
+.odo-sep { display: inline-block; padding: 0 .04em; }
+#stage .gauge .g-val.ro-odo { font-size: 34px; top: 72px; letter-spacing: 0; }
+.orbit-clock.ro-odo { font-size: 58px; }
+
+/* --------------------------------------------------------------- gauges */
+.gauge .g-face, .gauge .g-ticks, .gauge .g-needle { display: none; }
+#stage.gauge-dial .gauge .g-face { display: inline; fill: rgba(4, 6, 9, .55); stroke: rgba(255, 255, 255, .25); stroke-width: 2; }
+#stage.gauge-dial .gauge .g-ticks { display: inline; }
+#stage.gauge-dial .gauge .g-ticks line { stroke: rgba(255, 255, 255, .85); stroke-width: 2.5; stroke-linecap: butt; }
+#stage.gauge-dial .gauge .g-ticks line.minor { stroke: rgba(255, 255, 255, .45); stroke-width: 1.5; }
+#stage.gauge-dial .gauge .g-needle { display: inline; filter: drop-shadow(1px 3px 2px rgba(0, 0, 0, .7)); }
+#stage.gauge-dial .gauge .g-hub { fill: #1b1f24; stroke: rgba(255, 255, 255, .55); stroke-width: 2; }
+#stage.gauge-dial .gauge .g-track { stroke-width: 3; }
+#stage.gauge-dial .gauge .g-arc { stroke-width: 3; opacity: .9; }
+#stage.gauge-dial .gauge .g-val { top: 120px; font-size: 28px; }
+#stage.gauge-dial .gauge .g-unit { top: 152px; font-size: 12px; }
+#stage.gauge-dial .gauge .g-val.ro-seg { top: 122px; font-size: 26px; }
+#stage.gauge-dial .gauge .g-val.ro-odo { top: 120px; font-size: 24px; }
+
+/* -------------------------------------------------------------- finishes */
+#grain {
+  position: absolute; inset: 0; width: 1920px; height: 1080px; z-index: 90; pointer-events: none;
+  mix-blend-mode: overlay; opacity: .07; display: none;
+}
+#stage.finish-grain::after { /* vignette: lenses darken toward the corners */
+  content: ""; position: absolute; inset: 0; z-index: 89; pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, .45) 100%);
+}
+/* CRT: scanlines, phosphor glow, a slow roll bar and a faint flicker. */
+#stage.finish-crt #grain { opacity: .05; }
+#stage.finish-crt::before {
+  content: ""; position: absolute; inset: 0; z-index: 91; pointer-events: none;
+  background: repeating-linear-gradient(180deg, rgba(0, 0, 0, .28) 0 1px, transparent 1px 3px);
+}
+#stage.finish-crt::after {
+  content: ""; position: absolute; left: 0; right: 0; height: 220px; z-index: 92; pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgba(255, 255, 255, .035), transparent);
+  animation: crt-roll 7s linear infinite;
+}
+@keyframes crt-roll { from { top: -220px; } to { top: 1080px; } }
+#stage.finish-crt .theme-layer, #stage.finish-crt #callout, #stage.finish-crt #countdown, #stage.finish-crt #caption {
+  text-shadow: 0 0 6px currentColor, 0 0 1px currentColor; animation: crt-flicker .12s infinite alternate;
+}
+@keyframes crt-flicker { from { opacity: 1; } to { opacity: .965; } }
+#stage.finish-crt #cams { filter: contrast(1.08) saturate(.85) blur(.35px); }
+/* Hardware: instruments on matte plates with screws, bezels, glass and recessed displays. */
+#stage.finish-hardware .orbit-band { background: linear-gradient(180deg, transparent, rgba(0, 0, 0, .35) 45%, rgba(0, 0, 0, .6)); }
+#stage.finish-hardware .orbit-stage {
+  padding: 16px 22px 18px; border-radius: 10px; width: 600px;
+  background:
+    radial-gradient(circle at 12px 12px, #9aa3ad 0 3px, #2b3036 3.5px 5px, transparent 5.5px),
+    radial-gradient(circle at calc(100% - 12px) 12px, #9aa3ad 0 3px, #2b3036 3.5px 5px, transparent 5.5px),
+    radial-gradient(circle at 12px calc(100% - 12px), #9aa3ad 0 3px, #2b3036 3.5px 5px, transparent 5.5px),
+    radial-gradient(circle at calc(100% - 12px) calc(100% - 12px), #9aa3ad 0 3px, #2b3036 3.5px 5px, transparent 5.5px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, .018) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, #2a2f35, #16191d);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .12), inset 0 -2px 0 rgba(0, 0, 0, .5);
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, .8), 0 1px 0 rgba(255, 255, 255, .06);
+}
+#stage.finish-hardware .orbit-stage:not(.right) { left: 36px; }
+#stage.finish-hardware .orbit-stage.right { right: 40px; }
+#stage.finish-hardware .gauge::before { /* bezel ring */
+  content: ""; position: absolute; left: 6px; top: 6px; width: 196px; height: 196px; border-radius: 50%;
+  background: radial-gradient(circle, #0a0c0f 62%, #3a4048 64%, #11151a 67%, #4d5560 69%, #1a1e23 72%);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, .7), inset 0 2px 3px rgba(255, 255, 255, .12);
+}
+#stage.finish-hardware .gauge::after { /* glass glare */
+  content: ""; position: absolute; left: 22px; top: 20px; width: 164px; height: 164px; border-radius: 50%; pointer-events: none;
+  background: linear-gradient(150deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .03) 38%, transparent 52%);
+}
+#stage.finish-hardware .gauge > svg { z-index: 1; }
+#stage.finish-hardware .gauge .g-val, #stage.finish-hardware .gauge .g-unit { z-index: 2; }
+#stage.finish-hardware .os-title { font-size: 15px; }
+#stage.finish-hardware .os-title > span:first-child { /* engraved label plate */
+  background: linear-gradient(180deg, #c9cdd2, #8c939b); color: #15181c; padding: 2px 10px; border-radius: 3px;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, .5); box-shadow: inset 0 -1px 0 rgba(0, 0, 0, .35);
+}
+#stage.finish-hardware .os-extra { background: #07090b; border-radius: 4px; padding: 6px 10px; display: inline-block;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, .9), 0 1px 0 rgba(255, 255, 255, .08); color: #ffcf7a; }
+#stage.finish-hardware .orbit-clock {
+  display: inline-block; padding: 8px 22px 6px; border-radius: 8px; background: #050607;
+  box-shadow: inset 0 3px 8px rgba(0, 0, 0, .95), 0 0 0 3px #2b3036, 0 0 0 5px #4b535c, 0 8px 18px rgba(0, 0, 0, .6);
+}
+#stage.finish-hardware .hud-col, #stage.finish-hardware .min-stages > div {
+  background: linear-gradient(180deg, #23282d, #121518); border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .1);
+}
+
+/* ------------------------------------------------------------------ tint */
+#stage.tint-green > :not(#cams):not(#grain):not(#replay):not(#slate):not(#vignette),
+#stage.tint-amber > :not(#cams):not(#grain):not(#replay):not(#slate):not(#vignette) { filter: var(--tint-filter); }
+#stage.tint-green { --tint-filter: grayscale(1) sepia(1) hue-rotate(70deg) saturate(3.2) brightness(1.05); }
+#stage.tint-amber { --tint-filter: grayscale(1) sepia(1) hue-rotate(-12deg) saturate(3.6) brightness(1.08); }
+/* Dial gauges carry their name on the face, like a real instrument. */
+#stage.gauge-dial .gauge .g-label { bottom: auto; top: 50px; font-size: 11px; letter-spacing: 3px; z-index: 2; }
+#stage.finish-hardware .orbit-stage { width: 520px; z-index: 3; }
+#stage.finish-hardware .os-gauges { gap: 12px; }

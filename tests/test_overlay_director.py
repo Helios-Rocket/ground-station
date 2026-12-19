@@ -217,3 +217,36 @@ def test_tracks_api_keeps_the_flight_path(overlay):
     assert get_json(base + "/api/tracks")["sustainer"][-1] == [-117.0, 35.004, 400.0]
     gs.bus.publish("mission.flight", {"mode": "idle", "events": []}, source="flight")
     assert wait_for(lambda: get_json(base + "/api/tracks") == {})
+
+
+def test_look_presets_keys_and_validation(overlay):
+    from helios_gs.sinks.overlay import LOOK_PRESETS, LOOKS
+
+    gs, ov, base = overlay(look={"preset": "retro_crt", "tint": "amber", "font": "comic"})
+    d = ov.director_state()
+    # Preset from config, explicit key on top, bad value falls back to the default.
+    assert d["look"]["finish"] == "crt" and d["look"]["tint"] == "amber" and d["look"]["font"] == "clean"
+    assert d["looks"] == {k: list(v) for k, v in LOOKS.items()}
+    assert set(d["look_presets"]) == set(LOOK_PRESETS)
+    gs.send_command("overlay", "set_look", preset="original")
+    assert wait_for(lambda: ov.director_state()["look"] == {k: v[0] for k, v in LOOKS.items()})
+    gs.send_command("overlay", "set_look", key="readout", value="odometer")
+    gs.send_command("overlay", "set_look", look={"gauge": "dial", "finish": "hardware"})
+    assert wait_for(lambda: ov.director_state()["look"]["finish"] == "hardware")
+    look = ov.director_state()["look"]
+    assert look["readout"] == "odometer" and look["gauge"] == "dial"
+    for bad in ({"key": "font", "value": "papyrus"}, {"key": "nope", "value": "x"}, {"preset": "vaporwave"},
+                {"look": {"finish": "hardware", "tint": "pink"}}):  # all-or-nothing
+        gs.send_command("overlay", "set_look", **bad)
+    time.sleep(0.3)
+    assert ov.director_state()["look"] == look
+    assert get_json(base + "/api/director")["look"] == look
+
+
+def test_bundled_fonts_are_served(overlay):
+    gs, ov, base = overlay()
+    r = urllib.request.urlopen(base + "/static/fonts/VT323-Regular.ttf")
+    assert r.status == 200 and len(r.read()) > 10_000
+    for bad in ("..%2Foverlay.css", "OFL-vt323.txt", "nope.ttf"):
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(base + "/static/fonts/" + bad)

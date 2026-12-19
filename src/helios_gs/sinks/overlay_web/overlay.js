@@ -58,8 +58,11 @@
   let recvAt = 0;          // performance.now() of the last message
   let serverSkew = 0;      // server time - local time (s)
   const smooth = {};       // eased display values
+  const LK = window.HELIOS_LOOK; // overlay_look.js: font, readout, gauge, motion, finish, tint
   function ease(key, target, dt, rate = 8) {
     if (target == null || !isFinite(target)) { delete smooth[key]; return null; }
+    // Hardware readouts show sampled values (a few refreshes a second), not eased ones.
+    if (LK && LK.sampled() && !/lean|^hz\./.test(key)) return LK.hold(key, target, performance.now());
     const cur = smooth[key];
     if (cur == null || Math.abs(target - cur) > Math.abs(target) * 0.6 + 500) { smooth[key] = target; return target; }
     const k = 1 - Math.exp(-rate * dt);
@@ -128,6 +131,7 @@
     }
     stage.className = stage.className.replace(/\b(theme|layout)-\S+/g, "").trim()
       + ` theme-${D.theme} layout-${D.layout}`;
+    if (LK) LK.apply((S && S.director && S.director.look) || D.look, Q);
     if (!LOCK && D.units) UNITS = D.units;
     else if (!Q.get("units") && S && S.site && S.site.units) UNITS = S.site.units;
     for (const el of ["clock", "timeline", "stages", "map", "attitude", "callouts", "countdown", "brand", "live",
@@ -194,21 +198,41 @@
   }
   const FULL_ARC = arcPath(1);
   const ARC_LEN = GA.r * Math.PI * 2 * GA.span / 360;
+  let gaugeN = 0;
   function makeGauge(label, color) {
     const g = document.createElement("div");
     g.className = "gauge";
     const s = svg("svg", { viewBox: "0 0 168 168" }, g);
-    svg("path", { d: FULL_ARC, fill: "none", stroke: "rgba(255,255,255,.18)", "stroke-width": 7, "stroke-linecap": "round" }, s);
-    const val = svg("path", { d: FULL_ARC, fill: "none", stroke: color, "stroke-width": 7, "stroke-linecap": "round",
+    svg("circle", { class: "g-face", cx: GA.cx, cy: GA.cy, r: GA.r + 10 }, s); // dial face (dial look)
+    svg("path", { class: "g-track", d: FULL_ARC, fill: "none", stroke: "rgba(255,255,255,.18)", "stroke-width": 7, "stroke-linecap": "round" }, s);
+    const val = svg("path", { class: "g-arc", d: FULL_ARC, fill: "none", stroke: color, "stroke-width": 7, "stroke-linecap": "round",
                               "stroke-dasharray": `${ARC_LEN} ${ARC_LEN}`, "stroke-dashoffset": ARC_LEN }, s);
+    // Dial look: ticks every 5 % (long every 10 %, longest every 50 %), a needle and a hub.
+    const ticks = svg("g", { class: "g-ticks" }, s);
+    for (let i = 0; i <= 20; i++) {
+      const a = (GA.start + GA.span * i / 20) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
+      const len = i % 10 === 0 ? 15 : i % 2 === 0 ? 11 : 6, r0 = GA.r + 3;
+      svg("line", { x1: GA.cx + r0 * c, y1: GA.cy + r0 * sn, x2: GA.cx + (r0 - len) * c, y2: GA.cy + (r0 - len) * sn,
+                    class: i % 2 === 0 ? "major" : "minor" }, ticks);
+    }
+    const needle = svg("g", { class: "g-needle" }, s);
+    svg("polygon", { points: "-14,-3.5 66,-1.2 69,0 66,1.2 -14,3.5", fill: color }, needle);
+    svg("circle", { class: "g-hub", cx: 0, cy: 0, r: 8 }, needle);
     const peak = svg("line", { stroke: "#fff", "stroke-width": 3, opacity: 0 }, s);
     g.insertAdjacentHTML("beforeend", `<div class="g-val num">—</div><div class="g-unit"></div><div class="g-label">${label}</div>`);
-    return { el: g, val, peak, num: g.querySelector(".g-val"), unit: g.querySelector(".g-unit"), last: "" };
+    return { el: g, val, peak, needle, key: "g" + (gaugeN++), num: g.querySelector(".g-val"), unit: g.querySelector(".g-unit"), last: "" };
   }
-  function setGauge(g, frac, text, unit, peakFrac) {
+  function setGauge(g, frac, text, unit, peakFrac, shake = 0) {
     frac = Math.max(0, Math.min(1, frac || 0));
-    g.val.setAttribute("stroke-dashoffset", ARC_LEN * (1 - frac));
-    if (text !== g.last) { g.num.textContent = text; g.last = text; }
+    if (LK && LK.physical()) { // a needle has mass: it overshoots, settles and shivers under thrust
+      const now = performance.now();
+      frac = LK.spring(g.key, frac, g.dt || 1 / 60) + LK.jitter(g.key, 0.002 + 0.006 * shake, now);
+      frac = Math.max(-0.01, Math.min(1.02, frac));
+    }
+    g.val.setAttribute("stroke-dashoffset", ARC_LEN * (1 - Math.max(0, Math.min(1, frac))));
+    g.needle.setAttribute("transform", `translate(${GA.cx} ${GA.cy}) rotate(${(GA.start + GA.span * frac).toFixed(2)})`);
+    if (text !== g.last) { g.last = text; }
+    if (LK) LK.setNum(g.num, text); else g.num.textContent = text;
     if (g.unit.textContent !== unit) g.unit.textContent = unit;
     if (peakFrac != null && peakFrac > 0.01) {
       const a = (GA.start + GA.span * Math.min(1, peakFrac)) * Math.PI / 180;
@@ -246,8 +270,10 @@
     const gm = (S.site && S.site.gauge_max && S.site.gauge_max[v]) || { alt: 30000, speed: 1000 };
     const spd = ease(v + ".speed", st.speed, dt), alt = ease(v + ".alt", st.alt_agl, dt);
     const sMax = Math.max(gm.speed, (st.max_speed || 0) * 1.1), aMax = Math.max(gm.alt, (st.max_alt_agl || 0) * 1.1);
-    if (spd != null) { const [t, u] = U.speed(spd); setGauge(o.speed, spd / sMax, t, u, (st.max_speed || 0) / sMax); }
-    if (alt != null) { const [t, u] = U.alt(alt); setGauge(o.alt, alt / aMax, t, u, (st.max_alt_agl || 0) / aMax); }
+    const shake = st.phase === "boost" || (st.accel || 0) > 15 ? 1 : 0;
+    o.speed.dt = o.alt.dt = dt;
+    if (spd != null) { const [t, u] = U.speed(spd); setGauge(o.speed, spd / sMax, t, u, (st.max_speed || 0) / sMax, shake); }
+    if (alt != null) { const [t, u] = U.alt(alt); setGauge(o.alt, alt / aMax, t, u, (st.max_alt_agl || 0) / aMax, shake); }
     const ph = PHASES[st.phase] || (st.phase || "").toUpperCase();
     if (o.phase.textContent !== ph) o.phase.textContent = ph;
     const att = st.attitude;
@@ -465,7 +491,10 @@
     h.root.style.visibility = st ? "visible" : "hidden";
     if (!st) return;
     h.root.classList.toggle("lost-on", isLost(st));
-    const set = (id, pair) => { setTxt(h.v[id], pair ? pair[0] : "—"); setTxt(h.u[id], pair ? pair[1] : ""); };
+    const set = (id, pair) => {
+      if (LK) LK.setNum(h.v[id], pair ? pair[0] : "—"); else setTxt(h.v[id], pair ? pair[0] : "—");
+      setTxt(h.u[id], pair ? pair[1] : "");
+    };
     const alt = ease("h" + v + ".alt", st.alt_agl, dt), spd = ease("h" + v + ".spd", st.speed, dt);
     set("alt", alt != null ? U.alt(alt) : null);
     set("speed", spd != null ? U.speed(spd) : null);
@@ -851,7 +880,7 @@
       const hold = m && m.mode === "hold";
       for (const id of ["orbit-clock", "hud-clock", "min-clock"]) {
         const el = $(id);
-        setTxt(el, clock);
+        if (LK) LK.setNum(el, clock); else setTxt(el, clock);
         el.classList.toggle("hold", !!hold);
       }
       setTxt($("hud-mode"), m ? ({ idle: "STANDBY", countdown: "COUNTDOWN", hold: "HOLD", flight: "FLIGHT" }[m.mode] || "") : "");

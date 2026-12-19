@@ -33,6 +33,44 @@ stream doesn't drop.
 
 ![Orbit theme, split screen](images/overlay_orbit_split.jpg)
 
+## Look: fonts, readouts and finishes
+
+Separately from the theme and layout, the **look** sets how the graphics feel. Each aspect has
+its own setting, and the first value of each is the original look:
+
+| Aspect | Values | |
+|---|---|---|
+| `font` | `clean`, `broadcast`, `mission`, `techno`, `stencil`, `typewriter`, `terminal` | Typeface (bundled, works offline) |
+| `readout` | `smooth`, `stepped`, `odometer`, `segment` | How numbers change: eased; refreshed a few times a second like real hardware (each display on its own clock); rolling drums; seven-segment LEDs with the unlit segments faintly visible |
+| `gauge` | `arc`, `dial` | Progress arc, or a dial with ticks and a needle |
+| `motion` | `smooth`, `physical` | Physical needles have mass and a spring: they overshoot, settle, and shake under thrust |
+| `finish` | `clean`, `grain`, `crt`, `hardware` | Film grain and vignette; CRT scanlines, glow and flicker; instrument plates with bezels, screws, glass glare and recessed displays |
+| `tint` | `color`, `green`, `amber` | Monochrome phosphor. It tints the graphics only, not the cameras. |
+
+Presets set every aspect at once. Aspects a preset doesn't name go back to their original value.
+
+| Preset | |
+|---|---|
+| `original` | The clean look above |
+| `mission_control` | Instrument plates, dials with needles, red LED clock |
+| `sports_tv` | Condensed broadcast type, rolling odometers, film grain |
+| `retro_crt` | Green phosphor terminal, stepped readouts |
+| `field_kit` | Stencil type, amber, hardware plates |
+| `techno` | Squared-off type, stepped readouts, grain |
+
+![Mission control look](images/overlay_look_mission_control.jpg)
+
+![Sports TV look](images/overlay_look_sports_tv.jpg)
+
+![Retro CRT look](images/overlay_look_retro_crt.jpg)
+
+![Field kit look](images/overlay_look_field_kit.jpg)
+
+Change the look live from the Stream panel's **LOOK** row, from config
+(`look: {preset: mission_control}` or `look: {font: broadcast, finish: grain}`, with explicit keys
+applied on top of a preset), with the bus command `set_look`, or for one page with URL parameters
+(`?font=terminal&finish=crt`).
+
 ## The director console (Stream panel)
 
 The Stream panel (Ctrl+5, or tabbed at the bottom of the Flight layout) has:
@@ -52,6 +90,8 @@ The Stream panel (Ctrl+5, or tabbed at the bottom of the Flight layout) has:
   Rocketry · Mojave Desert"), shown for *N* seconds (0 = until **Clear**).
 - **REPLAY**: replay the last *N* seconds of the program camera at ¼, ½ or full speed, with a
   stinger wipe in and out. **End replay** cuts back early. See *Instant replay*.
+- **LOOK**: a preset, plus one menu per aspect (font, readout, gauge, motion, finish, tint). See
+  *Look*. The preset menu shows **Custom** once you change an aspect by hand.
 - **VOICE** (only with an `announcer` plugin): type a line and press Enter to have the announcer
   say it and caption it. **Mute voice** silences the speakers; captions keep showing.
 - **Last cut**: what the director did last and why (`manual`, `auto: liftoff`, …).
@@ -116,6 +156,7 @@ Events (as published by `flight_state` on `event.flight`): `liftoff`, `mach1`, `
 | `auto_director` | true | Start with the auto-director on |
 | `director_rules` | see above | Auto-director rules |
 | `show` | all on | Startup element visibility, e.g. `{map: false, attitude: false}` |
+| `look` | original | Startup look, e.g. `{preset: sports_tv}` or `{font: mission, readout: segment}` (see *Look*) |
 | `gauge_max` | sustainer 27.5 km / 900 m/s, booster 4.6 km / 450 m/s | Full scale of the orbit gauges (SI) |
 | `timeline_s` | 120 | Half-width of the orbit timeline (s) |
 | `maps_dir` | `ui_settings.maps_dir` | Offline maps for the HUD mini-map and the scenes |
@@ -168,6 +209,7 @@ page follows the director.
 |---|---|
 | `?theme=hud`, `?layout=split`, `?units=metric` | Startup look |
 | `?program=<camera>&pip=<camera>` | Startup cameras |
+| `?font=…&readout=…&gauge=…&motion=…&finish=…&tint=…` | Look for this page only, over the director's look |
 | `?lock=1` | Ignore the director and keep the URL's theme, layout and cameras (e.g. a fixed second output) |
 | `?bg=transparent` | No camera or background: graphics only, to put over your own OBS sources |
 | `?fit=transform` | Scale the 1920×1080 page with a CSS transform instead of `zoom`. The default keeps text sharp at any output size; use this only if a browser mis-handles `zoom`. |
@@ -181,7 +223,7 @@ Example: `http://127.0.0.1:8765/?theme=minimal&bg=transparent&lock=1`.
 | `/` | The broadcast page |
 | `/ws` | WebSocket with the live state (JSON, `push_hz`) |
 | `/api/state` | The same state, once |
-| `/api/director` | Director state: cameras, program, PiP, theme, layout, auto, last cut |
+| `/api/director` | Director state: cameras, program, PiP, theme, layout, look, auto, last cut |
 | `/video/<camera>.mjpg`, `.jpg` | Live camera stream / latest frame |
 | `/tiles/{z}/{x}/{y}` | Offline map tiles |
 | `/api/tracks` | Flight path so far per stage (`[lon, lat, alt]`), so a page opened mid-flight draws the whole track |
@@ -191,6 +233,7 @@ Example: `http://127.0.0.1:8765/?theme=minimal&bg=transparent&lock=1`.
 Anything else can drive the director through bus commands to the overlay plugin
 (`cmd.overlay`): `set_program {camera, manual}`, `set_pip {camera}`, `swap`,
 `set_layout {layout}`, `set_theme {theme}`, `set_units {units}`, `show {element, on}`,
+`set_look {preset}` / `{key, value}` / `{look: {key: value}}`,
 `message {text, sub, seconds}`, `clear_message`, `auto {on}`,
 `replay {camera, seconds | start, end, speed, label}` and `stop_replay`. A plugin could, for example,
 put up a lower third when a tracker reports lock.

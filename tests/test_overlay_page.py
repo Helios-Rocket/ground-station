@@ -105,7 +105,7 @@ def test_page_clock_formatting(page):
 def test_page_uses_configured_stage_colors(page):
     gs, view, js, until, errors = page
     until("document.querySelector('#orbit-booster .os-title').style.color == 'rgb(0, 255, 136)'")
-    assert js("document.querySelector('#orbit-booster .gauge path:nth-child(2)')"
+    assert js("document.querySelector('#orbit-booster .gauge .g-arc')"
               ".getAttribute('stroke')") == "#00ff88"
     assert js("getComputedStyle(document.documentElement).getPropertyValue('--boo').trim()") == "#00ff88"
     assert js("document.querySelector('#hud-booster h3').style.color") == "rgb(0, 255, 136)"
@@ -202,4 +202,28 @@ def test_scenes_go_on_air_like_cameras(page, scene):
     gs.send_command("overlay", "set_pip", camera=scene)  # a scene can also be the PiP
     gs.send_command("overlay", "set_program", camera="sus_cam")
     until(f"HELIOS.scenes['{scene}'].el.classList.contains('pip')")
+    assert not errors, errors
+
+
+def test_page_looks_switch_without_errors(page):
+    """Every look (presets, plus each readout under each theme) renders without page errors."""
+    from helios_gs.sinks.overlay import LOOK_PRESETS
+
+    gs, view, js, until, errors = page
+    for name, look in LOOK_PRESETS.items():
+        gs.send_command("overlay", "set_look", preset=name)
+        want = " ".join(f"{k}-{v}" for k, v in look.items())
+        until(f"'{want}'.split(' ').filter(Boolean).every(c => document.getElementById('stage')"
+              ".classList.contains(c))")
+    gs.send_command("overlay", "set_look", preset="mission_control")
+    until("!!document.querySelector('#orbit-sustainer .g-val svg.seg')")  # seven-segment digits
+    until("!!document.querySelector('#orbit-sustainer .g-needle')")
+    gs.send_command("overlay", "set_look", key="readout", value="odometer")
+    until("!!document.querySelector('#orbit-clock .odo-drum')")
+    for theme in ("hud", "minimal", "orbit"):
+        gs.send_command("overlay", "set_theme", theme=theme)
+        until(f"document.getElementById('stage').classList.contains('theme-{theme}')")
+        js("new Promise(r => setTimeout(r, 300))")
+    gs.send_command("overlay", "set_look", preset="original")
+    until("!document.querySelector('#orbit-clock .odo-drum')")
     assert not errors, errors
