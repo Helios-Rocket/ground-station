@@ -261,3 +261,23 @@ def test_odometer_rolls_the_short_way(page):
     pos = json.loads(pos)
     assert pos == [18, 19, 20, 21, 20, 19]  # 9 → 0 rolls forward one place; 0 → 9 back one
     assert not errors, errors
+
+
+NEAR_ZERO = (Path(__file__).parent / "overlay_nearzero.js").read_text()
+
+
+@pytest.mark.parametrize("look", [{"readout": "smooth", "motion": "smooth"},
+                                  {"readout": "odometer", "motion": "physical"},
+                                  {"readout": "segment", "motion": "physical", "gauge": "dial"}])
+def test_gauges_steady_near_zero(page, look):
+    """Noise around zero (pad, apogee) must not blink: no minus signs flipping, no arc tip
+    popping in and out, no digits torn down and rebuilt."""
+    gs, view, js, until, errors = page
+    js("window.__r = null; window.__look = " + json.dumps(look) + "; "
+       + NEAR_ZERO.split("\n", 3)[3].strip().rstrip(";") + ".then((r) => { window.__r = r; })")
+    until("window.__r != null", timeout=10000)
+    r = json.loads(js("window.__r"))
+    assert r["minus"] == 0 and r["negZero"] == 0 and r["vsMinusZero"] == 0, r
+    assert r["arcFlips"] == 0, r
+    assert r["rebuilds"] <= 1, r  # at most the first draw in a new style
+    assert not errors, errors

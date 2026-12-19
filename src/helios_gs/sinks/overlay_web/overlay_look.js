@@ -161,15 +161,44 @@
   function odometer(el, text, rebuild) {
     const shape = text.replace(/\d/g, "9");
     if (rebuild || el._odoShape !== shape) {
+      // remember each place's digit (from the right) so the new drums start where the old ones were
+      const prev = (!rebuild && el._cells) ? el._cells.map((c) => c.firstChild && c.firstChild._st ? c.firstChild._st : null) : [];
       el.innerHTML = [...text].map((ch) => /\d/.test(ch)
         ? `<span class="odo-cell"><span class="odo-drum">${DRUM}</span></span>`
         : `<span class="odo-sep">${ch === " " ? "&nbsp;" : ch}</span>`).join("");
       el._odoShape = shape;
       el._cells = [...el.children];
+      const now0 = performance.now();
+      for (let k = 1; k <= Math.min(prev.length, el._cells.length); k++) {
+        const old = prev[prev.length - k], drum = el._cells[el._cells.length - k].firstChild;
+        if (old && drum && drum.classList && drum.classList.contains("odo-drum")) {
+          roll(drum, ((old.pos % 10) + 10) % 10, now0); // place the drum, no animation
+          drum._st.at = old.at;
+        }
+      }
     }
     const now = performance.now();
     [...text].forEach((ch, i) => {
       if (/\d/.test(ch)) roll(el._cells[i].firstChild, Number(ch), now);
+    });
+  }
+
+  /** LED digits: only the characters that changed are redrawn (aligned from the right, so a
+   *  value gaining a digit doesn't redraw the rest). */
+  function segments(el, text, rebuild) {
+    const chars = [...text];
+    if (rebuild) { el.innerHTML = ""; el._chars = []; }
+    const have = el._chars || (el._chars = []);
+    while (have.length < chars.length) { // grow on the left
+      const span = document.createElement("span");
+      span.className = "seg-cell";
+      el.insertBefore(span, el.firstChild);
+      have.unshift({ span, ch: null });
+    }
+    while (have.length > chars.length) { el.removeChild(have[0].span); have.shift(); }
+    chars.forEach((ch, i) => {
+      const c = have[i];
+      if (c.ch !== ch) { c.ch = ch; c.span.innerHTML = segChar(ch); }
     });
   }
 
@@ -179,7 +208,7 @@
     const mode = LOOK.readout === "odometer" ? "odo" : LOOK.readout === "segment" ? "seg" : "txt";
     if (el._mode === mode && el._text === text) return;
     if (mode === "txt") el.textContent = text;
-    else if (mode === "seg") el.innerHTML = [...text].map(segChar).join("");
+    else if (mode === "seg") segments(el, text, el._mode !== "seg");
     else odometer(el, text, el._mode !== "odo");
     el.classList.toggle("ro-seg", mode === "seg");
     el.classList.toggle("ro-odo", mode === "odo");

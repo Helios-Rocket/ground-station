@@ -44,9 +44,11 @@
   // --------------------------------------------------------------- units
   let UNITS = Q.get("units") || "imperial";
   const FT = 0.3048, MPH = 0.44704;
-  const fmtInt = (v) => Math.round(v).toLocaleString("en-US");
+  // Never "-0" / "-0.0": noise around zero must not flip a minus sign on and off.
+  const fmtInt = (v) => (Math.round(v) || 0).toLocaleString("en-US");
+  const fx = (v, n) => { const s = v.toFixed(n); return /^-0\.?0*$/.test(s) ? s.slice(1) : s; };
   const U = {
-    alt(m) { return UNITS === "metric" ? (Math.abs(m) >= 10000 ? [(m / 1000).toFixed(1), "KM"] : [fmtInt(m), "M"])
+    alt(m) { return UNITS === "metric" ? (Math.abs(m) >= 10000 ? [fx(m / 1000, 1), "KM"] : [fmtInt(m), "M"])
                                         : [fmtInt(m / FT), "FT"]; },
     speed(v) { return UNITS === "metric" ? [fmtInt(v * 3.6), "KM/H"] : [fmtInt(v / MPH), "MPH"]; },
     vspeed(v) { return UNITS === "metric" ? [fmtInt(v), "M/S"] : [fmtInt(v / FT), "FT/S"]; },
@@ -254,10 +256,16 @@
     frac = Math.max(0, Math.min(1, frac || 0));
     if (LK && LK.physical()) { // a needle has mass: it overshoots, settles and shivers under thrust
       const now = performance.now();
-      frac = LK.spring(g.key, frac, g.dt || 1 / 60) + LK.jitter(g.key, 0.0008 + 0.0025 * shake, now);
+      // vibration scales in from zero, so a needle resting on its stop stays put
+      const rest = Math.min(1, frac / 0.02);
+      frac = LK.spring(g.key, frac, g.dt || 1 / 60) + rest * LK.jitter(g.key, 0.0008 + 0.0025 * shake, now);
       frac = Math.max(-0.01, Math.min(1.02, frac));
     }
-    g.val.setAttribute("stroke-dashoffset", ARC_LEN * (1 - Math.max(0, Math.min(1, frac))));
+    const shownFrac = Math.max(0, Math.min(1, frac));
+    g.val.setAttribute("stroke-dashoffset", ARC_LEN * (1 - shownFrac));
+    // a zero-length dash still draws its round cap: hide the arc below a hair, with hysteresis
+    const arcOn = g.arcOn ? shownFrac > 0.002 : shownFrac > 0.006;
+    if (arcOn !== g.arcOn) { g.arcOn = arcOn; g.val.style.visibility = arcOn ? "" : "hidden"; }
     g.needle.setAttribute("transform", `translate(${GA.cx} ${GA.cy}) rotate(${(GA.start + GA.span * frac).toFixed(2)})`);
     if (text !== g.last) { g.last = text; }
     if (LK) LK.setNum(g.num, text); else g.num.textContent = text;
@@ -318,9 +326,9 @@
     o.icon.style.transform = `rotate(${(v === "booster" ? -1 : 1) * lean}deg) scale(${fitK.toFixed(3)})`;
     o.flame.setAttribute("opacity", st.phase === "boost" || (st.accel || 0) > 15 ? 0.95 : 0);
     const machV = rd(v + ".mach", st.mach, 200), vvV = rd(v + ".vs", st.vvel, 200), accV = rd(v + ".acc", st.accel, 200);
-    const mach = machV != null ? `MACH ${machV.toFixed(2)}` : "";
+    const mach = machV != null ? `MACH ${fx(machV, 2)}` : "";
     const vs = vvV != null ? U.vspeed(vvV) : null;
-    const g = accV != null ? `${(accV / 9.80665).toFixed(1)} G` : "";
+    const g = accV != null ? `${fx(accV / 9.80665, 1)} G` : "";
     const extra = [mach, vs ? `V/S ${vs[0]} ${vs[1]}` : "", g].filter(Boolean).join("   /   ");
     if (o.extra.textContent !== extra) o.extra.textContent = extra;
   }
@@ -538,9 +546,9 @@
     set("alt", alt != null ? U.alt(alt) : null);
     set("speed", spd != null ? U.speed(spd) : null);
     set("vs", vs != null ? U.vspeed(vs) : null);
-    set("acc", acc != null ? [(acc / 9.80665).toFixed(1), "G"] : null);
-    set("mach", mach != null ? [mach.toFixed(2), ""] : null);
-    set("q", q != null ? [(q / 1000).toFixed(1), "KPA"] : null);
+    set("acc", acc != null ? [fx(acc / 9.80665, 1), "G"] : null);
+    set("mach", mach != null ? [fx(mach, 2), ""] : null);
+    set("q", q != null ? [fx(q / 1000, 1), "KPA"] : null);
     set("rng", rng != null ? U.dist(rng) : null);
     setTxt(h.phase, PHASES[st.phase] || "");
   }
@@ -974,12 +982,14 @@
     }
   }
 
+  let fedByTest = false; // tests: HELIOS.feed(state) replaces the live feed
   function connect() {
     const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
-    ws.onmessage = (e) => onState(JSON.parse(e.data));
+    ws.onmessage = (e) => { if (!fedByTest) onState(JSON.parse(e.data)); };
     ws.onclose = () => setTimeout(connect, 1000);
   }
   connect();
-  window.HELIOS = { get state() { return S; }, get director() { return D; }, veh, rawVeh, fmtClock, U, renderTimeline, scenes,
+  window.HELIOS = { get state() { return S; }, get director() { return D; }, veh, rawVeh, fmtClock,
+    feed(st) { fedByTest = true; onState(st); }, U, renderTimeline, scenes,
                     get audioSeen() { return audioSeen; }, AUDIO_ON };
 })();

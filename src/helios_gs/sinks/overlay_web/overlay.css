@@ -661,3 +661,4 @@ body.solid { background: #000; }
 #stage.finish-hardware .os-gauges { gap: 12px; }
 /* Wide faces on small dials: keep the digits clear of the needle hub. */
 #stage.gauge-dial:is(.font-space, .font-orbitron) .gauge .g-val { font-size: 22px; top: 126px; }
+.ro-seg .seg-cell { display: contents; }
