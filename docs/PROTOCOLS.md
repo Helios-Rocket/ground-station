@@ -136,14 +136,35 @@ The firmware also accepts `1`/`2`/`0` and `STATUS`, is case-insensitive, and end
   each module's channel from `FREQ_BASE_MHZ`; verify against the datasheets), address, air data
   rate and FEC setting.
 
-**WINTER's radio settings** (from its working C driver): **915 MHz, SF7, 250 kHz bandwidth,
-CR 4/5, preamble 12, explicit (variable-length) header, CRC off.** An E32 can't be set to these:
-it only offers six "air data rate" presets (0.3k–19.2k), and Ebyte doesn't publish the spreading
-factor, bandwidth or sync word behind each one. It also adds its own framing. So unless one
-preset happens to match (test all six against the real transmitter), the E32s won't hear WINTER.
-To receive it for sure, the receiver needs radios whose SX1276 is reachable directly over SPI
-(e.g. RFM95W or Ebyte E19-915M20S), set to exactly these values. That would also give real RSSI
-and SNR per packet instead of the link-quality estimate.
+**WINTER's radio settings** (from its working C driver): 915 MHz, SF7, 250 kHz bandwidth,
+CR 4/5, preamble 12, explicit header, CRC off. The receiver's E32s can't be set to these: an
+E32 only offers six "air data rate" presets.
+- The default 2.4k preset was measured as **500 kHz, SF11, CR 4/5**
+  ([IOSR-JVSP paper](https://www.iosrjournals.org/iosr-jvlsi/papers/vol10-issue2/Series-1/D10022534.pdf)).
+  If the other presets also use 500 kHz (an inference from their speeds), the faster ones are
+  SF10 (4.8k), SF9 (9.6k) and SF7 (19.2k).
+- Ebyte documents neither the sync word nor the packet format. E32s also apply "a fixed
+  encryption setting"
+  ([Wolles Elektronikkiste](https://wolles-elektronikkiste.de/en/using-lora-with-the-ebyte-e220-e22-and-e32-series)).
+
+So WINTER has to imitate an E32 exactly. Nobody has published how to, so measure it with
+[firmware/E32_Beacon](../firmware/E32_Beacon/E32_Beacon.ino). It runs on the Teensy with radio
+A, and sends three known packets (all 0x00, all 0xFF, 0x00…0x1F) once a second:
+
+1. Beacon on 2.4k (type `2`). Set WINTER's SX1276 to **receive** at 915 MHz, 500 kHz, SF11,
+   CR 4/5, explicit header, CRC check off, and try sync word 0x12, then 0x34. Print every
+   packet: length, bytes, RSSI.
+2. Nothing heard? Try implicit header with lengths 16 and 32, then the other SFs and
+   bandwidths. FEC (`F` on the beacon) may change the coding rate.
+3. Once packets arrive, compare them with what was sent. The all-0x00 packet *is* the
+   scrambling pattern, if it's a fixed XOR. The other two confirm it, and show any added
+   header or length byte.
+4. Make WINTER send that way: the same SF, bandwidth, CR, sync word and header, and its
+   payload XORed with the pattern. The receiver's E32s then hear it like another E32. Then set
+   `OTA_AIR_RATE` in the receiver to match.
+
+19.2k (about SF7) is closest to WINTER's present speed. 2.4k reaches further but carries about
+5 packets/s.
 
 ## Antenna tracker: ✅
 
@@ -188,9 +209,8 @@ command before it is sent.
 
 1. Tracker mechanics: servo or DC motor + encoder/pot per axis, gear ratios, travel, home switches.
 2. APro framing and message set (WINTER and Eos), plus the Eos OTA telemetry/control protocol.
-   WINTER's radio settings (SF7 / 250 kHz / CR 4/5 / preamble 12 / CRC off) don't map onto an E32 air-rate
-   preset: test the E32s against the real transmitter, or move the receiver to SPI SX1276 modules. Also
-   needed: WINTER's sync word.
+   WINTER has to imitate an E32 (the radios stay): measure the E32's settings and scrambling
+   with firmware/E32_Beacon (see the WINTER link section).
    Diversity receiver: confirm the `FREQ_BASE_MHZ` channel bases (862 / 900 MHz) against the E32 datasheets.
 3. Which USB-serial chip each device uses (for stable `hwgrep://` names), and which TeleBT
    listens to which vehicle.
