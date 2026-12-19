@@ -18,6 +18,20 @@ exact path or a **cross-platform pattern**: `port: hwgrep://TeleBT` opens the fi
 description or hardware ID matches. With two identical devices (two TeleBTs), use exact paths or
 match on the serial number in the hwid.
 
+Or do it from the station: the **Devices** panel (View menu) lists every serial input next to a
+menu of the ports plugged in, each described by product, manufacturer, serial number, VID:PID and
+USB socket (hover for everything the OS reports). Pick one and that input switches over at once.
+
+- **Save as…** keeps the whole assignment as a preset. Presets match devices by serial number,
+  and for a device with two ports (the dual-serial Teensy) by which of its ports it was. So a preset
+  still finds the right radio after a replug, a reboot or a new COM number. **Apply at startup**
+  applies the chosen preset every time the station starts.
+- **Write to config** puts the chosen ports into the YAML file the station was started from.
+  Comments are kept.
+
+Changes made here last until the station restarts, unless you save a preset or write them to
+the config.
+
 Cameras are numbered from 0 in the order the OS lists them. To check which index is which,
 temporarily set a camera plugin's `device:` to 0, 1, 2… and look at the Video tab.
 High-resolution UVC cameras usually need `fourcc: MJPG` to reach 30 fps.
