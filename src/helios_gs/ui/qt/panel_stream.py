@@ -62,11 +62,17 @@ LOOK_TABS: dict[str, tuple[str, ...]] = {
     "Surface": ("panels", "corners", "palette", "trim", "entrance", "arrange", "finish", "tint", "vignette"),
     "Cards": ("card_stages", "card_clock", "card_timeline", "card_ladder", "card_callout", "card_captions"),
     "Frame": ("camera", "trace", "plan"),
+    "Blocks": ("font_stages", "font_clock", "font_timeline", "font_ladder", "font_callout",
+               "font_captions", "readout_stages", "readout_clock"),
 }
 #: Menu names for look keys whose key alone would be unclear.
-LOOK_NAMES = {"plan": "Timeline plan"}
+LOOK_NAMES = {"plan": "Timeline plan",
+              **{f"font_{b}": f"{b.capitalize()} font" for b in
+                 ("stages", "clock", "timeline", "ladder", "callout", "captions")},
+              "readout_stages": "Stages numbers", "readout_clock": "Clock numbers"}
 NUMBER_LABELS = {"opacity": "Opacity %", "blur": "Blur px", "refraction": "Refraction",
-                 "dispersion": "Dispersion", "sheen": "Edge light"}
+                 "dispersion": "Dispersion", "sheen": "Edge light", "pad": "Card padding %",
+                 "odo_pad": "Odometer room %"}
 DATA_LABELS = {"speed": "Speed", "altitude": "Altitude", "vspeed": "Vertical speed",
                "accel": "Acceleration (G)",
                "mach": "Mach", "q": "Dynamic pressure", "range": "Range from station",
@@ -107,6 +113,13 @@ LOOK_TIPS = {
     "refraction": "Glass bends the picture behind it",
     "dispersion": "Colours split where the glass bends the light, like a prism",
     "sheen": "Light catching the edges of glass panels",
+    "pad": "Padding inside cards and panels, % of the normal (more room round the contents)",
+    "odo_pad": "Room round each odometer digit: 0 = tight drums; more shows a sliver of the "
+               "digits above and below, like a real counter",
+    **{f"font_{b}": f"Typeface of the {b} alone (auto: the Font setting)"
+       for b in ("stages", "clock", "timeline", "ladder", "callout", "captions")},
+    "readout_stages": "How the stage gauges' numbers change (auto: the Readout setting)",
+    "readout_clock": "How the clock's digits change (auto: the Readout setting)",
 }
 
 

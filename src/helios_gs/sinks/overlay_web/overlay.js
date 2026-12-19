@@ -73,10 +73,10 @@
   // every frame would shimmer, so it refreshes at a steady rate: the hardware rate for stepped
   // looks (LK.hold, 4-7 Hz), else ``period`` ms (0 = every frame, for the big rolling numbers).
   const shown = {};
-  function rd(key, x, period = 0) {
+  function rd(key, x, period = 0, el = null) { // el: whose block's readout style applies
     if (x == null || !isFinite(x)) { delete shown[key]; return null; }
     const now = performance.now();
-    if (LK && LK.sampled()) return LK.hold(key, x, now);
+    if (LK && LK.sampled(el)) return LK.hold(key, x, now);
     if (!period) return x;
     const h = shown[key];
     if (!h || now >= h.next) { shown[key] = { v: x, next: now + period }; return x; }
@@ -259,7 +259,8 @@
   let fitGen = 0;
   if (document.fonts) document.fonts.addEventListener("loadingdone", () => { fitGen++; });
   function fitGauge(g, text) {
-    const key = `${text.length}|${stage.className.match(/\b(font|readout|gauge)-\S+/g)}|${fitGen}`;
+    const own = g.el.closest(".fown");
+    const key = `${text.length}|${stage.className.match(/\b(font|readout|gauge)-\S+/g)}|${own ? own.className : ""}|${g.num._mode}|${fitGen}`;
     if (key === g.fitKey) return;
     const now = performance.now();
     if (g.fitRetry && now < g.fitRetry) return;
@@ -311,7 +312,7 @@
     const root = $("orbit-" + v);
     root.innerHTML = `<div class="os-title" style="color:${COLORS[v]}"><span>${TITLES[v]}</span>
       <span class="phase"></span><span class="lost">SIGNAL LOST</span></div>
-      <div class="os-gauges"></div><div class="os-extra num"></div>`;
+      <div class="os-body"><div class="os-gauges"></div><div class="os-extra num"></div></div>`;
     const box = root.querySelector(".os-gauges");
     const speed = makeGauge("SPEED", COLORS[v]), alt = makeGauge("ALTITUDE", COLORS[v]);
     const icon = document.createElement("div");
@@ -369,7 +370,7 @@
       const x = ease(`${v}.${name}.${i}`, raw, dt);
       if (x == null) return;
       const max = q.max(st, gm), mag = q.abs ? Math.abs(x) : x;
-      const [t, u] = q.fmt(rd(`${v}.${name}.${i}`, x));
+      const [t, u] = q.fmt(rd(`${v}.${name}.${i}`, x, 0, o.root));
       setGauge(g, mag / max, t, u, q.peak ? (q.peak(st) || 0) / max : null, shake);
     });
     const ph = PHASES[st.phase] || (st.phase || "").toUpperCase();
@@ -383,7 +384,7 @@
     o.flame.setAttribute("opacity", st.phase === "boost" || (st.accel || 0) > 15 ? 0.95 : 0);
     o.icon.parentElement.style.display = data.icon === false ? "none" : "";
     const extra = (data.extra || []).map((name) => {
-      const q = QTY[name], x = q ? rd(`${v}.x.${name}`, q.get(st), 200) : null;
+      const q = QTY[name], x = q ? rd(`${v}.x.${name}`, q.get(st), 200, o.root) : null;
       return x != null ? q.line(x) : "";
     }).filter(Boolean).join("   /   ");
     if (o.extra.textContent !== extra) o.extra.textContent = extra;
@@ -447,7 +448,7 @@
     tlLast = now;
     const m = mission();
     // Drawn offscreen and copied only when it changed: no needless rebuilds (flicker).
-    const font = LK ? LK.LOOK.font : "";
+    const font = LK ? LK.fontOf("timeline") : "";
     if (font !== tlFont) { tlFont = font; tlTextH = 0; }
     TL = TL_OFF;
     renderTimeline(m, m ? tPlus(m) ?? 0 : 0, (S.site && S.site.timeline_s) || 120);

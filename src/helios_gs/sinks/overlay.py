@@ -65,15 +65,16 @@ ELEMENTS = ("clock", "timeline", "stages", "map", "attitude", "callouts", "count
 #: (the original look). See overlay_look.js.
 #: A block's card: auto / on / off, or on with its own material.
 CARD_VALUES = ("auto", "on", "off", "solid", "glass", "smoked", "outline")
+#: Typeface (bundled in overlay_web/fonts, so it works offline). ``gothic`` is Century Gothic
+#: when the computer has it (it comes with Microsoft Office), else the bundled look-alike Jost.
+FONTS = ("clean", "broadcast", "mission", "techno", "stencil", "typewriter", "terminal",
+         "gothic", "geometric", "din", "space", "orbitron", "poster", "rajdhani", "grotesk", "exo")
+#: How numbers change: eased, hardware refresh (a few times a second), rolling odometer
+#: drums, or seven-segment LED digits.
+READOUTS = ("smooth", "stepped", "odometer", "segment")
 LOOKS: dict[str, tuple[str, ...]] = {
-    #: Typeface (bundled in overlay_web/fonts, so it works offline).
-    #: ``gothic`` is Century Gothic when the computer has it (it comes with Microsoft Office),
-    #: else the bundled look-alike Jost.
-    "font": ("clean", "broadcast", "mission", "techno", "stencil", "typewriter", "terminal",
-             "gothic", "geometric", "din", "space", "orbitron", "poster", "rajdhani", "grotesk", "exo"),
-    #: How numbers change: eased, hardware refresh (a few times a second), rolling
-    #: odometer drums, or seven-segment LED digits.
-    "readout": ("smooth", "stepped", "odometer", "segment"),
+    "font": FONTS,
+    "readout": READOUTS,
     #: Gauge face: progress arc, or a dial with ticks and a needle.
     "gauge": ("arc", "dial"),
     #: Smooth easing, or physical: needles with mass and spring (overshoot, settle, jitter).
@@ -117,6 +118,16 @@ LOOKS: dict[str, tuple[str, ...]] = {
     "card_ladder": CARD_VALUES,
     "card_callout": CARD_VALUES,
     "card_captions": CARD_VALUES,
+    #: A block's own typeface (auto: ``font``) ...
+    "font_stages": ("auto", *FONTS),
+    "font_clock": ("auto", *FONTS),
+    "font_timeline": ("auto", *FONTS),
+    "font_ladder": ("auto", *FONTS),
+    "font_callout": ("auto", *FONTS),
+    "font_captions": ("auto", *FONTS),
+    #: ... and number style (auto: ``readout``).
+    "readout_stages": ("auto", *READOUTS),
+    "readout_clock": ("auto", *READOUTS),
 }
 #: Numeric look settings: (min, max, default). Panel opacity in %, blur in px, the glass
 #: effects (refraction: the picture bends behind the panel; dispersion: colours split at the
@@ -127,6 +138,10 @@ LOOK_NUMBERS: dict[str, tuple[float, float, float]] = {
     "refraction": (0, 100, 0),
     "dispersion": (0, 100, 0),
     "sheen": (0, 100, 35),
+    #: Padding of cards and panels, % of the normal.
+    "pad": (0, 250, 100),
+    #: Room round each odometer digit (0 = tight drums; more shows a sliver of the neighbours).
+    "odo_pad": (0, 100, 0),
 }
 #: What a stage's gauges and the line under them can show.
 DATA_QTYS = ("speed", "altitude", "vspeed", "accel", "mach", "q", "range", "downrange", "apogee", "none")

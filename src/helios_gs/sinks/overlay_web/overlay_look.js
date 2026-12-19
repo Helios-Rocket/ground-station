@@ -45,9 +45,13 @@
                     // timeline: events only as they happen, or with the plan's times / windows
                     plan: "hidden",
                     card_stages: "auto", card_clock: "auto", card_timeline: "auto", card_ladder: "auto",
-                    card_callout: "auto", card_captions: "auto" };
+                    card_callout: "auto", card_captions: "auto",
+                    // a block's own typeface / number style (auto: the font / readout above)
+                    font_stages: "auto", font_clock: "auto", font_timeline: "auto", font_ladder: "auto",
+                    font_callout: "auto", font_captions: "auto", readout_stages: "auto", readout_clock: "auto" };
   // Numeric settings (sliders): become CSS variables, and drive the glass filter.
-  const NUMBERS = { opacity: 82, blur: 18, refraction: 0, dispersion: 0, sheen: 35 };
+  // pad: card padding (% of the normal); odo_pad: room around odometer digits (%).
+  const NUMBERS = { opacity: 82, blur: 18, refraction: 0, dispersion: 0, sheen: 35, pad: 100, odo_pad: 0 };
   const LOOK_CLASS = new RegExp(`^(${Object.keys(DEFAULT).join("|")}|cardon)-`);
 
   // ------------------------------------------------------------------ cards
@@ -83,6 +87,34 @@
     }
     return Object.entries(on).filter(([, v]) => v).map(([k]) => "cardon-" + k);
   }
+  // -------------------------------------------------- per-block type
+  // A block with its own font gets "fown font-X" (overlay.css fonts); one with its own number
+  // style gets data-ro, which setNum() and sampled() look up from the element.
+  const BLOCKS = { stages: ".orbit-stage", clock: ".orbit-clockbox", timeline: ".orbit-tlbox",
+                   ladder: "#ladder, #altimeter", callout: "#callout", captions: "#caption" };
+  function blockType() {
+    for (const [k, sel] of Object.entries(BLOCKS)) {
+      const f = LOOK["font_" + k], ro = LOOK["readout_" + k];
+      for (const el of stage.querySelectorAll(sel)) {
+        const want = f && f !== "auto" ? ["fown", "font-" + f] : [];
+        const have = [...el.classList].filter((c) => c === "fown" || c.startsWith("font-"));
+        if (have.join(" ") !== want.join(" ")) { el.classList.remove(...have); el.classList.add(...want); }
+        if (ro === undefined) continue;
+        if (ro && ro !== "auto") { if (el.dataset.ro !== ro) el.dataset.ro = ro; }
+        else if (el.dataset.ro) delete el.dataset.ro;
+      }
+    }
+  }
+  /** The readout style that applies to ``el`` (its block's own, else the look's). */
+  function readoutAt(el) {
+    const b = el && el.closest ? el.closest("[data-ro]") : null;
+    return b ? b.dataset.ro : LOOK.readout;
+  }
+  /** Typeface that applies to ``block`` (its own, else the look's). */
+  function fontOf(block) {
+    const f = LOOK["font_" + block];
+    return f && f !== "auto" ? f : LOOK.font;
+  }
   const LOOK = { ...DEFAULT };
   const stage = document.getElementById("stage");
 
@@ -104,6 +136,7 @@
       stage.className = stage.className.split(/\s+/)
         .filter((c) => !LOOK_CLASS.test(c)).concat(want).join(" ");
     }
+    blockType();
     grain(LOOK.finish === "grain" || LOOK.finish === "crt");
   }
 
@@ -119,6 +152,8 @@
     st.setProperty("--op", (n.opacity / 100).toFixed(3));
     st.setProperty("--blur", `${n.blur}px`);
     st.setProperty("--sheen", (n.sheen / 100).toFixed(3));
+    st.setProperty("--padk", (Math.max(0, n.pad) / 100).toFixed(3));
+    st.setProperty("--odo-pad", (Math.max(0, n.odo_pad) / 100).toFixed(3));
     const scale = n.refraction * 0.9;          // px of displacement at 100 %
     const split = n.dispersion / 100 * 0.45;   // fraction of extra displacement per colour
     let f = document.getElementById("hg-glass");
@@ -152,7 +187,7 @@
 
   // ------------------------------------------- stepped readouts (hardware refresh)
   const held = {};
-  const sampled = () => LOOK.readout !== "smooth";
+  const sampled = (el) => readoutAt(el) !== "smooth";
   /** The value a hardware display would show: refreshed every 140-250 ms (each display
    *  its own rate, so they don't tick in lockstep), never interpolated. */
   function hold(key, target, now) {
@@ -296,7 +331,8 @@
   /** Put a readout's text on screen in the current readout style. */
   function setNum(el, text) {
     if (!el) return;
-    const mode = LOOK.readout === "odometer" ? "odo" : LOOK.readout === "segment" ? "seg" : "txt";
+    const ro = readoutAt(el);
+    const mode = ro === "odometer" ? "odo" : ro === "segment" ? "seg" : "txt";
     if (el._mode === mode && el._text === text) return;
     if (mode === "txt") {
       // a monospace comma takes a whole digit's width: wrap it so CSS can tuck it in
@@ -343,5 +379,6 @@
     grainTimer = setInterval(draw, 1000 / 14); // film runs at a lower rate than the UI
   }
 
-  window.HELIOS_LOOK = { LOOK, DEFAULT, NUMBERS, apply, sampled, hold, physical, spring, jitter, setNum, segChar };
+  window.HELIOS_LOOK = { LOOK, DEFAULT, NUMBERS, apply, sampled, hold, physical, spring, jitter, setNum, segChar,
+                         readoutAt, fontOf };
 })();
