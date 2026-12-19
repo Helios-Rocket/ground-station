@@ -13,14 +13,27 @@ accepts commands:
   Browser Source showing the broadcast page (cameras + overlays). Idempotent.
 * ``set_stream_key`` (key[, server]): configure a custom RTMP target, e.g.
   YouTube ``rtmp://a.rtmp.youtube.com/live2``.
+* ``refresh_overlay``: reload the Browser Source (like its *Refresh cache of
+  current page* button).
+
+After ``setup_scene`` (and on connect, if the scene exists) the plugin checks
+that OBS actually draws the page: it grabs a small screenshot of the Browser
+Source. A completely transparent one means OBS's built-in browser is not
+loading pages (seen on macOS: its renderer helper never starts). It then
+refreshes the source once and, if it is still empty, turns WAITING with
+"restart OBS" and says so in the Stream panel (``overlay_ok`` in the status).
 """
 
 from __future__ import annotations
 
+import base64
 import logging
 import threading
+import time
 from typing import Any
 
+import cv2
+import numpy as np
 from pydantic import BaseModel
 
 from ..core.plugin import Plugin, State, register_plugin
@@ -49,6 +62,9 @@ class ObsOptions(BaseModel):
     #: Optionally set the stream key on connect (else use what OBS has).
     stream_key: str | None = None
     stream_server: str = YOUTUBE_RTMP
+    #: Seconds after setup/refresh before checking that OBS draws the page
+    #: (0 = never check).
+    render_check_s: float = 8.0
 
 
 @register_plugin("obs")
@@ -63,6 +79,10 @@ class ObsControl(Plugin):
         self.client: Any = None
         self._clock = threading.Lock()
         self.status_data: dict[str, Any] = {"connected": False}
+        #: None = unknown/not checked, True = OBS draws the page, False = blank.
+        self.overlay_ok: bool | None = None
+        self._check_at: float | None = None
+        self._refreshed = False
 
     def on_start(self) -> None:
         # obsws_python logs a full traceback on every failed connect; we report
@@ -80,6 +100,7 @@ class ObsControl(Plugin):
             self.count("connects")
             if o.stream_key:
                 self._set_stream_key(o.stream_key, o.stream_server)
+            self._schedule_check(refreshed=False)
             return True
         except Exception as e:  # noqa: BLE001 - OBS not running is normal
             self.client = None
@@ -96,6 +117,8 @@ class ObsControl(Plugin):
                 with self._clock:
                     s = self.client.get_stream_status()
                     r = self.client.get_record_status()
+                    if self._check_at is not None and time.monotonic() >= self._check_at:
+                        self._check_render()
                 self.status_data = {
                     "connected": True,
                     "streaming": s.output_active,
@@ -104,10 +127,15 @@ class ObsControl(Plugin):
                     "stream_skipped_frames": getattr(s, "output_skipped_frames", None),
                     "recording": r.output_active,
                     "record_timecode": r.output_timecode,
+                    "overlay_ok": self.overlay_ok,
                 }
                 self.mark_data()
-                self.set_state(State.OK, ("LIVE " if s.output_active else "") +
-                               ("REC" if r.output_active else "") or "connected, idle")
+                if self.overlay_ok is False:
+                    self.set_state(State.WAITING, "OBS shows a blank overlay: its browser is not "
+                                   "loading pages. Restart OBS, then Setup scene.")
+                else:
+                    self.set_state(State.OK, ("LIVE " if s.output_active else "") +
+                                   ("REC" if r.output_active else "") or "connected, idle")
             except Exception as e:  # noqa: BLE001
                 self.log.warning("lost OBS connection: %s", e)
                 self.client = None
@@ -136,6 +164,10 @@ class ObsControl(Plugin):
                 self.client.set_current_program_scene(cmd["scene"])
             elif c == "setup_scene":
                 self._setup_scene()
+                self._schedule_check(refreshed=False)
+            elif c == "refresh_overlay":
+                self._refresh_overlay()
+                self._schedule_check(refreshed=True)
             elif c == "set_stream_key":
                 self._set_stream_key(cmd["key"], cmd.get("server", YOUTUBE_RTMP))
             else:
@@ -169,5 +201,59 @@ class ObsControl(Plugin):
             self.client.create_input(o.scene, name, "browser_source", settings, True)
         self.client.set_current_program_scene(o.scene)
 
+    # ------------------------------------------------------- render check
+    @property
+    def source_name(self) -> str:
+        return f"{self.opts.scene} Overlay"
+
+    def _schedule_check(self, refreshed: bool) -> None:
+        if self.opts.render_check_s > 0:
+            self._check_at = time.monotonic() + self.opts.render_check_s
+            self._refreshed = refreshed
+            if not refreshed:
+                self.overlay_ok = None
+
+    def _refresh_overlay(self) -> None:
+        self.client.press_input_properties_button(self.source_name, "refreshnocache")
+
+    def _check_render(self) -> None:
+        """Is OBS drawing anything for the Browser Source? (called with the lock held)"""
+        self._check_at = None
+        try:
+            shot = self.client.get_source_screenshot(self.source_name, "png", 64, 36, -1)
+        except Exception as e:  # noqa: BLE001 - no such source yet: nothing to check
+            self.log.debug("overlay render check skipped: %s", e)
+            return
+        ok = screenshot_has_content(shot.image_data)
+        if ok:
+            if self.overlay_ok is False:
+                self.log.info("OBS now draws the overlay")
+            self.overlay_ok = True
+        elif not self._refreshed:
+            self.log.warning("OBS shows nothing for the overlay; refreshing the Browser Source")
+            self._refresh_overlay()
+            self._schedule_check(refreshed=True)
+        else:
+            if self.overlay_ok is not False:
+                self.log.warning("OBS still shows a blank overlay at %s: OBS's built-in browser is "
+                                 "not loading pages. Restart OBS, then press Setup scene.",
+                                 self._overlay_url())
+            self.overlay_ok = False
+
     def _set_stream_key(self, key: str, server: str) -> None:
         self.client.set_stream_service_settings("rtmp_custom", {"server": server, "key": key})
+
+
+def screenshot_has_content(data_url: str) -> bool:
+    """True unless an OBS source screenshot (``data:image/png;base64,...``) is fully transparent
+    (or undecodable)."""
+    try:
+        raw = base64.b64decode(data_url.split(",", 1)[-1])
+        img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_UNCHANGED)
+    except Exception:  # noqa: BLE001
+        return False
+    if img is None:
+        return False
+    if img.ndim == 3 and img.shape[2] == 4:
+        return bool(img[:, :, 3].max() > 0)
+    return True

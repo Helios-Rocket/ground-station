@@ -133,11 +133,34 @@ class FakeOBS:
     def disconnect(self):
         pass
 
+    #: What the Browser Source draws: "blank" (transparent), "page", or "after_refresh".
+    render = "page"
+
+    def get_source_screenshot(self, name, fmt, w, h, q):
+        import base64
+
+        import cv2
+        import numpy as np
+
+        if name not in sum(self.items.values(), []):
+            raise RuntimeError("no such source")
+        img = np.zeros((h, w, 4), np.uint8)
+        refreshed = ("refresh", name) in self.calls
+        if FakeOBS.render == "page" or (FakeOBS.render == "after_refresh" and refreshed):
+            img[:, :] = (20, 10, 5, 255)
+        ok, png = cv2.imencode(".png", img)
+        return SimpleNamespace(image_data="data:image/png;base64," + base64.b64encode(png).decode())
+
+    def press_input_properties_button(self, name, prop):
+        assert prop == "refreshnocache"
+        self.calls.append(("refresh", name))
+
 
 @pytest.fixture
 def fake_obs(monkeypatch):
     FakeOBS.instances = []
     FakeOBS.fail_connect = False
+    FakeOBS.render = "page"
     monkeypatch.setattr(obs_mod, "ReqClient", FakeOBS)
     return FakeOBS
 
@@ -171,3 +194,33 @@ def test_obs_unreachable_then_appears(make_station, fake_obs):
     gs.send_command("obs", "start_stream")  # must not crash while disconnected
     fake_obs.fail_connect = False
     assert wait_for(lambda: gs.plugin("obs").status.state is State.OK)
+
+
+@pytest.mark.parametrize("render, refreshes, ok", [("page", 0, True), ("after_refresh", 1, True),
+                                                   ("blank", 1, False)])
+def test_obs_checks_that_the_overlay_is_drawn(make_station, fake_obs, render, refreshes, ok):
+    fake_obs.render = render
+    gs = make_station([{"name": "obs", "type": "obs", "poll_s": 0.02, "render_check_s": 0.05}])
+    st = gs.bus.subscribe("stream.obs")
+    gs.start()
+    obs = gs.plugin("obs")
+    assert wait_for(lambda: obs.status.state is State.OK)
+    gs.send_command("obs", "setup_scene")
+    assert wait_for(lambda: obs.overlay_ok is ok, timeout=3)
+    client = fake_obs.instances[0]
+    assert sum(1 for c in client.calls if c[0] == "refresh") == refreshes
+    if ok:
+        assert wait_for(lambda: obs.status.state is State.OK)
+    else:
+        assert wait_for(lambda: obs.status.state is State.WAITING and "Restart OBS" in obs.status.detail)
+        assert wait_for(lambda: any(m.data.get("overlay_ok") is False for m in st.drain()))
+        # Fixed (e.g. OBS restarted): a manual refresh re-checks and clears the warning.
+        fake_obs.render = "page"
+        gs.send_command("obs", "refresh_overlay")
+        assert wait_for(lambda: obs.overlay_ok is True and obs.status.state is State.OK, timeout=3)
+
+
+def test_screenshot_has_content():
+    from helios_gs.sinks.obs import screenshot_has_content
+
+    assert not screenshot_has_content("data:image/png;base64,bm90IGEgcG5n")

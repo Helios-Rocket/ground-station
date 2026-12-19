@@ -395,6 +395,7 @@ speed charts. It needs no internet, opens in any browser and prints cleanly.
 | Source stuck in WAITING "cannot open" | Port name; another program (AltosUI, a serial monitor) holding it; Linux `dialout` group |
 | Connected but "no data yet" | Baud rate; radio frequency/channel; for AltOS, the Debug tab should show `TELEM` lines after `m 20` is sent |
 | `crc_errors` climbing | RF link margin, antenna, or frequency mismatch. Corrupted packets are recorded but never used for positions. |
+| OBS scene is black/empty after Setup scene | Open `http://127.0.0.1:8765/` in Chrome. If the page works there, OBS's own browser isn't loading pages (on macOS, `ps aux \| grep "OBS Helper"` shows no `--type=renderer` process). **Quit and reopen OBS**, then press Setup scene. The station checks this for you: the Stream panel and Health show "OBS shows a blank overlay", and Refresh overlay reloads the page. Keep OBS's WebSocket port (4455) different from the overlay port (8765). |
 | Camera "not available" | Index wrong; camera open in another app (OBS, Zoom); macOS camera permission |
 | Low camera fps | Set `fourcc: MJPG`, lower the resolution, use a USB 3 port / separate controller |
 | OBS "not reachable" | OBS running? WebSocket server enabled? Port and password match? |

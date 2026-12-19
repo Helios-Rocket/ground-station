@@ -71,11 +71,13 @@ class StreamPanel(Panel):
 
         # ---- OBS status + buttons
         self.status = QLabel("OBS: not configured" if not self.obs else "OBS: connecting…")
+        self.status.setWordWrap(True)
         lay.addWidget(self.status)
         self.buttons = QWidget()
         row = QHBoxLayout(self.buttons)
         row.setContentsMargins(0, 0, 0, 0)
-        for label, cmd in (("Setup scene", "setup_scene"), ("Start stream", "start_stream"),
+        for label, cmd in (("Setup scene", "setup_scene"), ("Refresh overlay", "refresh_overlay"),
+                           ("Start stream", "start_stream"),
                            ("Stop stream", "stop_stream"), ("Start record", "start_record"),
                            ("Stop record", "stop_record")):
             b = QPushButton(label)
@@ -406,4 +408,9 @@ class StreamPanel(Panel):
             return
         live = "● LIVE " + s.get("stream_timecode", "") if s.get("streaming") else "not streaming"
         rec = "⏺ REC " + s.get("record_timecode", "") if s.get("recording") else "not recording"
-        self.status.setText(f"OBS: {live}   |   {rec}")
+        text = f"OBS: {live}   |   {rec}"
+        if s.get("overlay_ok") is False:
+            text += ("\n⚠ OBS shows a blank overlay: its built-in browser is not loading pages. "
+                     "Restart OBS, then press Setup scene.")
+        self.status.setText(text)
+        self.status.setStyleSheet("color:#ef5350" if s.get("overlay_ok") is False else "")

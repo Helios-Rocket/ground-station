@@ -160,4 +160,8 @@ plugins:
   - name: obs
     vehicle: ground
     type: obs
+    host: localhost
+    port: 4455
+    password: "hMdwskAqhqXOziAA"                     # TODO: from OBS Tools -> WebSocket Server Settings
     videos: [sustainer_eos_cam1, booster_cam]
+    # stream_key: "xxxx-xxxx-xxxx-xxxx"   # or set it in OBS directly (safer: not in git)
