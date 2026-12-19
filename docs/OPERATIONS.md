@@ -21,6 +21,10 @@ match on the serial number in the hwid.
 Or do it from the station: the **Devices** panel (View menu) lists every serial input next to a
 menu of the ports plugged in, each described by product, manufacturer, serial number, VID:PID and
 USB socket (hover for everything the OS reports). Pick one and that input switches over at once.
+**(none)** at the top of the menu unassigns the input: it closes the port, frees the device for
+another input, and waits until you pick one (`port: none` does the same in the config). Each
+device is read by one input only. A `hwgrep://` pattern skips devices another input holds or
+names, so a loose pattern such as `hwgrep://CP210` won't take the tracker's port.
 
 - **Save as…** keeps the whole assignment as a preset. Presets match devices by serial number,
   and for a device with two ports (the dual-serial Teensy) by which of its ports it was. So a preset
