@@ -951,6 +951,20 @@
     $("rp-prog").style.width = (f * 100).toFixed(1) + "%";
   }
 
+  // ------------------------------------------------- designed themes
+  // overlay_designs*.js: each theme builds its own layer and draws from this API.
+  const DZ = window.HELIOS_DESIGNS;
+  const focusVeh = () => {
+    const prog = (D.cameras || []).find((x) => x.name === D.program);
+    return prog && STAGES.includes(prog.vehicle) ? prog.vehicle : "sustainer";
+  };
+  const DA = { veh, rawVeh, mission, tPlus, fmtClock, U, ease, rd, fx, fmtInt, isLost, svg, setTxt,
+    STAGES, TITLES, PHASES, EVENT_NAMES, EXPLAIN, QTY, G0, spark, tracks, focusVeh, dataCfg,
+    get COLORS() { return COLORS; }, get S() { return S; }, get D() { return D; }, get units() { return UNITS; },
+    nowT: () => Date.now() / 1000 + serverSkew,
+    gaugeMax: (v) => (S && S.site && S.site.gauge_max && S.site.gauge_max[v]) || { alt: 30000, speed: 1000 },
+    eventName: (e) => (e.label && e.label !== e.event ? e.label : (EVENT_NAMES[e.event] || e.event)) };
+
   // --------------------------------------------------------------- loop
   let lastFrame = performance.now(), slow = 0;
   function frame(now) {
@@ -972,7 +986,9 @@
         for (const v of STAGES) drawHudStage(v, dt);
         drawHorizon(dt);
         if (now - slow > 200) { slow = now; drawMap(); drawSparks(); drawTicker(); }
-      } else drawMinimal(dt);
+      } else if (DZ && DZ.has(D.theme)) DZ.draw(D.theme, DA, dt, now);
+      else drawMinimal(dt);
+      if (DZ) DZ.sync(D.theme);
       drawCountdown(m);
       drawCallout(now);
       drawReplay();

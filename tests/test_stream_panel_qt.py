@@ -167,3 +167,10 @@ def test_my_presets_row(qtbot, window):  # noqa: F811
     qtbot.waitUntil(lambda: ov.director_state()["look"]["font"] == "poster", timeout=3000)
     sp._delete_preset()
     qtbot.waitUntil(lambda: sp.preset_box.findData("Sports night") < 0, timeout=3000)
+
+
+def test_theme_picker_lists_every_theme():
+    from helios_gs.sinks.overlay import THEMES
+    from helios_gs.ui.qt.panel_stream import THEME_LABELS
+
+    assert tuple(THEME_LABELS) == THEMES

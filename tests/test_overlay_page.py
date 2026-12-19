@@ -295,3 +295,47 @@ def test_gauge_data_cards_and_glass(page):
     until("getComputedStyle(document.getElementById('orbit-sustainer')).backdropFilter.includes('blur')")
     assert js("getComputedStyle(document.querySelector('.orbit-center')).backdropFilter") in ("none", "")
     assert not errors, errors
+
+
+DESIGNS = ("flightdeck", "documentary", "apollo", "aurora", "tower", "onboard", "holo", "blueprint",
+           "newsroom", "jumbotron")
+# Something in each design that only shows once it has drawn real flight data.
+DRAWN = {
+    "flightdeck": "dz-flightdeck .fd-clock", "documentary": "dz-documentary .doc-fig .n",
+    "apollo": "dz-apollo .apo-row:nth-child(2)", "aurora": "dz-aurora .au-clock",
+    "tower": "dz-tower .tw-row .val", "onboard": "dz-onboard .ob-speed", "holo": "dz-holo .ho-alt b",
+    "blueprint": "dz-blueprint .bp-block .w b", "newsroom": "dz-newsroom .nw-clock b", "jumbotron": None,
+}
+
+
+def _painted(sel):
+    """JS: how many (sampled) pixels of the canvases under ``sel`` are not transparent."""
+    return f"""[...document.querySelectorAll('{sel} canvas')].reduce((n, c) => {{
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        for (let i = 3; i < d.length; i += 4 * 97) if (d[i]) n++;
+        return n; }}, 0)"""
+
+
+def test_designed_themes_draw_and_switch(page):
+    """Every designed theme builds its own layer, draws the flight in it, hides the others,
+    and keeps obeying the element switches."""
+    gs, view, js, until, errors = page
+    from helios_gs.sinks.overlay import THEMES
+    assert set(DESIGNS) <= set(THEMES)
+    assert js("JSON.stringify(HELIOS_DESIGNS.ids())") == json.dumps(list(DESIGNS), separators=(",", ":"))
+    for d in DESIGNS:
+        gs.send_command("overlay", "set_theme", theme=d)
+        until(f"document.getElementById('stage').classList.contains('theme-{d}')")
+        until(f"!!document.querySelector('.dz-{d}.dz-on')")
+        assert js("document.querySelectorAll('.dz.dz-on').length") == 1
+        assert js("getComputedStyle(document.querySelector('.theme-layer.orbit')).display") == "none"
+        if DRAWN[d]:
+            until(f"/\\d/.test((document.querySelector('.{DRAWN[d]}') || {{}}).textContent || '')")
+        if js(f"document.querySelectorAll('.dz-{d} canvas').length"):
+            until(_painted(f".dz-{d}") + " > 0")  # the canvases are not blank
+    gs.send_command("overlay", "show", element="stages", on=False)
+    until("document.querySelector('.dz-jumbotron .jt-canvas').classList.contains('hide-el')")
+    gs.send_command("overlay", "show", element="stages", on=True)
+    gs.send_command("overlay", "set_theme", theme="orbit")
+    until("!document.querySelector('.dz.dz-on')")
+    assert not errors, errors

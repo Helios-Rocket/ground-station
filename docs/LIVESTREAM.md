@@ -8,7 +8,7 @@ apogee and chute deployment, so a one-person crew can leave it running.
 
 ![Orbit theme, picture-in-picture](images/overlay_orbit_pip.jpg)
 
-## The three looks
+## The original three themes
 
 Switch the look at any time from the Stream panel (**Theme**). The page changes instantly and the
 stream doesn't drop.
@@ -22,6 +22,39 @@ stream doesn't drop.
 ![HUD theme](images/overlay_hud_pip.jpg)
 
 ![Minimal theme, full-screen camera](images/overlay_minimal_full.jpg)
+
+## Designed themes
+
+Ten more themes, each a complete design with its own layout, type and motion (not a recolour
+of the ones above). Pick them from the same **Theme** list. They keep the shared parts
+(callouts, lower third, countdown, captions, poll), restyled to match, and they obey the
+element switches (Stages, Clock, Timeline, Map...), the units and the dropout hiding.
+
+| Theme | Inspired by | What it shows |
+|---|---|---|
+| **flightdeck** | Fighter-jet head-up displays | Phosphor-green speed and altitude tapes with boxed readouts, a pitch ladder with a flight-path marker (where the rocket is actually heading), and an event tape across the top where a heading tape would be: past events filled, planned ones hollow. |
+| **documentary** | Editorial and documentary films | Letterbox bars and serif type. The flight is told in chapters (*Prologue · On the pad*, *Act I · Ignition*, *Act II · The coast*...): each fills the screen as its phase begins, then settles in the corner. Big figures with plain-English captions, and a sentence about each stage. |
+| **apollo** | 1960s mission control | A split-flap departure board (mission, MET, phase, last event) whose letters flip, an instrument panel with cream analogue dials and annunciator lamps that light at each event, a mission patch, a typed teletype log and a warm film stock with grain. |
+| **aurora** | Data art | Each stage draws its flight as a line of light across the sky (altitude over time, from liftoff to now), shedding particles while the motor burns, with a column of light from the ground. Thin type, nothing boxed. |
+| **tower** | Formula 1 timing graphics | A timing tower ranking the stages by altitude (the readout cycles altitude, speed and interval to the leader) with a "tyre" for the flight phase, a FASTEST box for the records, sectors (boost, coast, descent) with mini-sectors coloured against the flight plan (purple: ahead, green: on time, yellow: late), and RACE CONTROL callouts. |
+| **onboard** | Motorsport onboard cameras | A rev-light arc over a big speed readout, the "gear" (stage 1 or 2 under power, C/D/M/L after), thrust and drag "pedal" bars, a G-meter of the along-track acceleration, a driver tag with the delta to the flight plan, and an altitude profile in place of a track map. |
+| **holo** | Sci-fi film and game interfaces | A holographic altimeter in rotating rings, segmented bar meters (velocity, Mach, g, Q, vertical speed), a radar scope with sweep and fading blips of both stages around the pad, a scrolling telemetry log, scan lines, and a glitch on every event. |
+| **blueprint** | Engineering drawings | The rocket in side profile with leader-line labels: the booster drifts away at separation, the motors show flames while burning, the chute opens. An elevation view with live dimension lines for each stage's altitude and apogee, and a drawing title block holding the numbers (sheet = phase, revision = events so far). |
+| **newsroom** | Cable news | A headline strap written from the flight ("STAGES SEPARATE HIGH ABOVE THE DESERT", "SUSTAINER COASTING PAST 45,000 FT"), a BREAKING NEWS tab after each event, and a ticker scrolling every stage's numbers and the next expected event. |
+| **jumbotron** | Stadium LED boards | Real dot-matrix lettering (lit and unlit LEDs): a big scoreboard with altitude, clock and speed, a scrolling marquee, and a full-board flash cheering each event. |
+
+![Flight deck](images/overlay_theme_flightdeck.jpg)
+![Documentary](images/overlay_theme_documentary.jpg)
+![Apollo](images/overlay_theme_apollo.jpg)
+![Aurora](images/overlay_theme_aurora.jpg)
+![Timing tower](images/overlay_theme_tower.jpg)
+![Onboard](images/overlay_theme_onboard.jpg)
+![Holo](images/overlay_theme_holo.jpg)
+![Blueprint](images/overlay_theme_blueprint.jpg)
+![Newsroom](images/overlay_theme_newsroom.jpg)
+![Jumbotron](images/overlay_theme_jumbotron.jpg)
+
+Aurora draws what it has seen since the page opened, so load the overlay in OBS before liftoff.
 
 ## Layouts
 

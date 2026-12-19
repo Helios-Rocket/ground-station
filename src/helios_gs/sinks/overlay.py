@@ -55,7 +55,9 @@ from ..core.plugin import Plugin, State, register_plugin
 from .recorders import _json_default
 
 WEB_DIR = Path(__file__).with_name("overlay_web")
-THEMES = ("orbit", "hud", "minimal")
+#: orbit/hud/minimal are the originals; the rest are complete designs (overlay_designs*.js).
+THEMES = ("orbit", "hud", "minimal", "flightdeck", "documentary", "apollo", "aurora", "tower", "onboard",
+          "holo", "blueprint", "newsroom", "jumbotron")
 LAYOUTS = ("full", "pip", "split")
 ELEMENTS = ("clock", "timeline", "stages", "map", "attitude", "callouts", "countdown", "brand",
             "live", "lower_third", "ladder", "explainers", "captions", "poll", "milestones")

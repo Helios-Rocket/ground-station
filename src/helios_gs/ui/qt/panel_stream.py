@@ -47,6 +47,15 @@ ELEMENT_LABELS = {"clock": "Clock", "timeline": "Timeline", "stages": "Stage dat
                   "ladder": "Altitude ladder", "explainers": "Explainers",
                   "captions": "Announcer captions", "poll": "Go/No-Go board"}
 #: Tabs of the LOOK section and the settings on each (anything new lands on "Surface").
+#: Theme picker entries. The first three are the originals; the rest are full designs.
+THEME_LABELS = {
+    "orbit": "Orbit (cinematic)", "hud": "HUD (data-rich)", "minimal": "Minimal",
+    "flightdeck": "Flight deck (fighter HUD)", "documentary": "Documentary (editorial)",
+    "apollo": "Apollo 1969 (split-flap, dials)", "aurora": "Aurora (data art)",
+    "tower": "Timing tower (motorsport)", "onboard": "Onboard (motorsport)", "holo": "Holo (sci-fi)",
+    "blueprint": "Blueprint (engineering drawing)", "newsroom": "Newsroom (cable news)",
+    "jumbotron": "Jumbotron (stadium LED)",
+}
 LOOK_TABS: dict[str, tuple[str, ...]] = {
     "Type": ("font", "readout", "gauge", "motion", "bounce"),
     "Surface": ("panels", "corners", "palette", "trim", "entrance", "arrange", "finish", "tint", "vignette"),
@@ -154,7 +163,7 @@ class StreamPanel(Panel):
             self.layout_box.addItem(label, v)
         self.layout_box.activated.connect(lambda _i: self._combo("set_layout", "layout", self.layout_box))
         self.theme_box = QComboBox()
-        for v, label in (("orbit", "Orbit (cinematic)"), ("hud", "HUD (data-rich)"), ("minimal", "Minimal")):
+        for v, label in THEME_LABELS.items():
             self.theme_box.addItem(label, v)
         self.theme_box.activated.connect(lambda _i: self._combo("set_theme", "theme", self.theme_box))
         self.units_box = QComboBox()

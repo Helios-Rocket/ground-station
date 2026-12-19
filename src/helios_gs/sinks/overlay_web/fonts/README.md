@@ -19,6 +19,7 @@ All are free to use and redistribute; licences are next to them.
 | SpaceGrotesk.ttf | Space Grotesk (Florian Karsten) | SIL OFL 1.1, `OFL-spacegrotesk.txt` |
 | Exo2.ttf | Exo 2 (Natanael Gama) | SIL OFL 1.1, `OFL-exo2.txt` |
 | Barlow-*.ttf | Barlow (Jeremy Tribby) | SIL OFL 1.1, `OFL-barlow.txt` |
+| InstrumentSerif-*.ttf | Instrument Serif (Instrument) | SIL OFL 1.1, `OFL-instrumentserif.txt` |
 | SpecialElite-Regular.ttf | Special Elite (Astigmatic) | Apache 2.0, `LICENSE-specialelite-Apache-2.0.txt` |
 
 Source: https://github.com/google/fonts

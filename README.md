@@ -19,7 +19,9 @@ Desktop ground station software for the Helios rocket. It runs on Linux, macOS a
   (and the predicted landing spot when the link drops), GPX/KML waypoints for phones, and an
   automatic flight report when both stages are down.
 - **produces a broadcast-style livestream**: the cameras fill the screen with live graphics on
-  top, in three looks (orbit, hud, minimal) and three layouts (full, picture-in-picture, split).
+  top, in thirteen themes (from a clean launch webcast to a fighter HUD, an Apollo split-flap
+  board, F1 timing, a blueprint and a stadium LED board) and three layouts (full,
+  picture-in-picture, split).
   A director console and an auto-director cut between onboard and ground tracking cameras on
   flight events, with instant slow-motion replays, a 3D trajectory scene, "higher than Everest"
   milestones, and an optional announcer voice with captions. It feeds OBS as one browser
