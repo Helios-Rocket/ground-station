@@ -186,9 +186,16 @@ limits `min`/`max` are separate and can be narrower:
 - Tilt: 0…180, from the horizon through the zenith (90) to the far horizon. The servo's centre
   is the horizon.
 
-With `flip 1`, near the pan's end stop the tracker turns the pan 180° and tips the tilt over the
-top instead of unwinding a whole turn. A pan with only 180° of travel reaches the azimuths
-behind it the same way. Run `CONFIG` on the tracker for every setting.
+**Flip.** Turning the pan 180° and tipping the tilt over the zenith points the antenna the same
+way, but the tilt swings over the top to get there. So with a flip, a change of azimuth alone
+moves the elevation axis. The `flip` setting:
+- `0`: never flip.
+- `1` (default): flip only for a direction that can't be reached any other way. A pan with only
+  180° of travel needs this. With a full-turn pan it never happens, so changing azimuth never
+  moves the tilt. Crossing the pan's end stop means the pan unwinds the long way round.
+- `2`: also flip to save that long pan swing at the end stop.
+
+Run `CONFIG` on the tracker for every setting.
 
 **Setting one up** (Serial Monitor at 115200, or the send box in the Debug tab):
 1. `CONFIG` to see the settings. Then set the axis kind, ports, limits and pulse range for your

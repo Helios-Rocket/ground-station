@@ -13,10 +13,12 @@
 
   Default mount: two servos that each turn -180..+180 deg (servo_lo/servo_hi:
   the axis angle at us_min/us_max). Pan covers every azimuth; tilt runs from the
-  horizon (0) through the zenith (90) to the far horizon (180). "flip" uses that:
-  near the pan's end stop it turns the pan 180 and tips the tilt over the top
-  rather than unwinding a whole turn. A pan with less travel (a 180 deg servo)
-  reaches the azimuths behind it the same way.
+  horizon (0) through the zenith (90) to the far horizon (180). A pan with less
+  than a full turn (a 180 deg servo) reaches the azimuths behind it by "flip":
+  pan + 180 and the tilt tipped over the top. flip 1 (default) does that only for
+  a direction out of reach otherwise, so changing azimuth never moves the tilt;
+  flip 2 also does it to save a long pan swing at the end stop (the tilt then
+  swings over the top as the azimuth crosses it).
 
   ----------------------------------------------------------------- PROTOCOL
   Lines of ASCII, ended by \n (\r ignored), case-insensitive, at most 120
@@ -123,7 +125,7 @@ struct Config {
   AxisCfg az;
   AxisCfg el;
   float north;         // true azimuth the pan zero faces
-  uint8_t flip;        // 1: reach behind a limited pan by tilting past 90
+  uint8_t flip;        // 0 never, 1 only when out of reach otherwise, 2 also at the end stop
   float rate;          // POS reports per second
   float linkTimeout;   // s; 0 = off
   uint8_t autoEnable;  // 1: enable at power-up
@@ -445,20 +447,31 @@ void mountToSky(float p, float t, float& az, float& el) {
 
 // True az/el -> mount angles nearest the current target. Returns false when the
 // direction is out of reach (the result is then the nearest reachable one).
+// The flip (pan + 180, tilt past the zenith) points the same way, but the tilt swings
+// over the top to get there, so a change of azimuth alone would move the elevation axis.
+// flip 0: never. 1 (default): only for a direction that can't be reached otherwise (a
+// pan with less than a full turn). 2: also to save a long pan swing at the end stop.
+bool nearestMount(float base, float el, bool flip, float& bp, float& bt, float& best) {
+  float tc = flip ? 180 - el : el;
+  if (tc < cfg.el.minDeg - 1e-3f || tc > cfg.el.maxDeg + 1e-3f) return false;
+  bool found = false;
+  for (int k = -2; k <= 2; k++) {                       // every turn of a multi-turn pan
+    float pc = base + (flip ? 180 : 0) + 360.0f * k;
+    if (pc < cfg.az.minDeg - 1e-3f || pc > cfg.az.maxDeg + 1e-3f) continue;
+    float cost = fabsf(pc - pan.target) + fabsf(tc - tilt.target);
+    if (cost < best) { best = cost; bp = pc; bt = tc; found = true; }
+  }
+  return found;
+}
+
 bool skyToMount(float az, float el, float& p, float& t) {
   el = constrain(el, -90.0f, 90.0f);
   float base = wrap180(az - cfg.north);
   float best = 1e9, bp = pan.target, bt = tilt.target;
-  bool found = false;
-  for (int flip = 0; flip <= (cfg.flip ? 1 : 0); flip++) {
-    float tc = flip ? 180 - el : el;
-    if (tc < cfg.el.minDeg - 1e-3f || tc > cfg.el.maxDeg + 1e-3f) continue;
-    for (int k = -2; k <= 2; k++) {                     // every turn of a multi-turn pan
-      float pc = base + (flip ? 180 : 0) + 360.0f * k;
-      if (pc < cfg.az.minDeg - 1e-3f || pc > cfg.az.maxDeg + 1e-3f) continue;
-      float cost = fabsf(pc - pan.target) + fabsf(tc - tilt.target) + (flip ? 0.5f : 0);
-      if (cost < best) { best = cost; bp = pc; bt = tc; found = true; }
-    }
+  bool found = nearestMount(base, el, false, bp, bt, best);
+  if (cfg.flip >= 2 || (cfg.flip == 1 && !found)) {
+    float fbest = cfg.flip >= 2 ? best - 0.5f : 1e9;    // flip only when clearly better
+    if (nearestMount(base, el, true, bp, bt, fbest)) found = true;
   }
   if (found) { p = bp; t = bt; return true; }
   // Out of reach: the nearest edge of the pan travel, elevation clamped.
