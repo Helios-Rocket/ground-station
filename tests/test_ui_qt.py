@@ -109,11 +109,11 @@ def test_tracker_sliders_drive_sky_and_axes(qtbot, window):
     gs.send_command("tracker_booster", "enable")
     qtbot.waitUntil(lambda: p.state["device_state"] not in ("disabled", "unknown"), timeout=3000)
     az, el = w.sliders
-    assert (az.minimum(), az.maximum()) == (0, 1800)  # 0..180: no seam to swing across
-    for v in range(0, 900, 100):  # a drag: many changes, few commands
+    assert (az.minimum(), az.maximum()) == (-1800, 1800)  # -180..180: no seam to swing across
+    for v in range(0, -900, -100):  # a drag west of north: many changes, few commands
         az.setValue(v)
     el.setValue(300)
-    qtbot.waitUntil(lambda: p.state["target"] == [80.0, 30.0], timeout=3000)
+    qtbot.waitUntil(lambda: p.state["target"] in ([-80.0, 30.0], [280.0, 30.0]), timeout=3000)
     assert p.status.counters.get("points_sent", 0) <= 3
     assert p.state["mode"] == "manual"
     w.slide_mode.setCurrentIndex(1)  # axes: pan/tilt straight to the motors
