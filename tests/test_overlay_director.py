@@ -250,3 +250,56 @@ def test_bundled_fonts_are_served(overlay):
     for bad in ("..%2Foverlay.css", "OFL-vt323.txt", "nope.ttf"):
         with pytest.raises(urllib.error.HTTPError):
             urllib.request.urlopen(base + "/static/fonts/" + bad)
+
+
+def test_saved_presets_hold_chosen_parts(overlay, tmp_path):
+    path = tmp_path / "p" / "presets.json"
+    gs, ov, base = overlay(presets_file=str(path))
+    gs.send_command("overlay", "set_look", look={"font": "gothic", "vignette": "heavy"})
+    gs.send_command("overlay", "show", element="ladder", on=False)
+    gs.send_command("overlay", "set_theme", theme="hud")
+    gs.send_command("overlay", "save_preset", name="Look only", parts=["look"])
+    gs.send_command("overlay", "save_preset", name="Everything")
+    assert wait_for(lambda: set(ov.director_state()["presets"]) == {"Look only", "Everything"})
+    want = {"Everything": ["look", "elements", "scene"], "Look only": ["look"]}
+    assert ov.director_state()["presets"] == want
+    saved = json.loads(path.read_text())
+    assert saved["Look only"] == {"look": ov.director_state()["look"]}
+    # Change everything back, then load the look-only preset: just the look returns.
+    gs.send_command("overlay", "set_look", preset="original")
+    gs.send_command("overlay", "show", element="ladder", on=True)
+    gs.send_command("overlay", "set_theme", theme="orbit")
+    assert wait_for(lambda: ov.director_state()["theme"] == "orbit"
+                    and ov.director_state()["look"]["font"] == "clean")
+    gs.send_command("overlay", "load_preset", name="Look only")
+    assert wait_for(lambda: ov.director_state()["look"]["font"] == "gothic")
+    d = ov.director_state()
+    assert d["look"]["vignette"] == "heavy" and d["show"]["ladder"] is True and d["theme"] == "orbit"
+    gs.send_command("overlay", "load_preset", name="Everything")
+    assert wait_for(lambda: ov.director_state()["theme"] == "hud"
+                    and not ov.director_state()["show"]["ladder"])
+    gs.send_command("overlay", "delete_preset", name="Look only")
+    assert wait_for(lambda: list(ov.director_state()["presets"]) == ["Everything"])
+    for bad in ({"cmd": "save_preset", "name": ""}, {"cmd": "save_preset", "name": "x", "parts": ["cams"]},
+                {"cmd": "load_preset", "name": "nope"}):
+        gs.send_command("overlay", bad.pop("cmd"), **bad)
+    time.sleep(0.3)
+    assert list(ov.director_state()["presets"]) == ["Everything"]
+    # A restarted station (another config, same file) loads it at startup.
+    gs2, ov2, _ = overlay(presets_file=str(path), start_preset="Everything")
+    assert ov2.director_state()["theme"] == "hud" and ov2.director_state()["look"]["font"] == "gothic"
+
+
+def test_milestone_callouts_have_their_own_switch(overlay):
+    gs, ov, base = overlay(show={"milestones": False})
+    assert ov.director_state()["show"]["milestones"] is False and ov.director_state()["show"]["callouts"]
+
+
+def test_century_gothic_served_when_installed(overlay, tmp_path, monkeypatch):
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    (fonts / "GOTHIC.TTF").write_bytes(b"\0\1\0\0" + b"x" * 2000)
+    gs, ov, base = overlay(font_dirs=[str(fonts)])
+    assert urllib.request.urlopen(base + "/fonts/system/century-gothic").read()[:4] == b"\0\1\0\0"
+    with pytest.raises(urllib.error.HTTPError):
+        urllib.request.urlopen(base + "/fonts/system/comic-sans")

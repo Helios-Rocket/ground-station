@@ -2,10 +2,13 @@
 
 import gc
 import os
+import tempfile
 import time
 
 # Never speak through the real OS voice during tests (engine: command still runs).
 os.environ.setdefault("HELIOS_SILENT", "1")
+# Saved stream presets go to a throwaway file, never the developer's own.
+os.environ["HELIOS_PRESETS_FILE"] = os.path.join(tempfile.mkdtemp(prefix="helios-presets-"), "presets.json")
 
 import pytest
 

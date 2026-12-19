@@ -1,6 +1,8 @@
 """The broadcast page itself, run in a real browser engine (QtWebEngine) against a live station."""
 
+import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -226,4 +228,36 @@ def test_page_looks_switch_without_errors(page):
         js("new Promise(r => setTimeout(r, 300))")
     gs.send_command("overlay", "set_look", preset="original")
     until("!document.querySelector('#orbit-clock .odo-drum')")
+    assert not errors, errors
+
+
+PREDICT_SIM = (Path(__file__).parent / "overlay_predict_sim.js").read_text()
+
+
+def test_dropouts_are_bridged_smoothly(page):
+    """Skippy telemetry: the stream never jumps or freezes, stays close to the truth, no SIGNAL LOST."""
+    gs, view, js, until, errors = page
+    r = json.loads(js(f"JSON.stringify({PREDICT_SIM.split(chr(10), 1)[1].strip().rstrip(';')})"))
+    assert r["rawJump"] > 300            # the raw data does jump (the test is meaningful)
+    assert r["maxJump"] < 2.0, r         # metres per frame beyond the real motion
+    assert r["maxErr"] < 40, r           # through 3-5 s outages at up to ~700 m/s
+    assert r["stale"] == 0
+    assert js("typeof HELIOS.veh == 'function' && typeof HELIOS.rawVeh == 'function'")
+    assert not errors, errors
+
+
+def test_odometer_rolls_the_short_way(page):
+    gs, view, js, until, errors = page
+    gs.send_command("overlay", "set_look", key="readout", value="odometer")
+    until("document.getElementById('stage').classList.contains('readout-odometer')")
+    pos = js("""(() => {
+      const el = document.createElement('div'); document.body.appendChild(el);
+      const L = HELIOS_LOOK, seen = [];
+      for (const v of ['8', '9', '0', '1', '0', '9']) {
+        L.setNum(el, v); seen.push(el.querySelector('.odo-drum')._st.pos);
+      }
+      el.remove(); return JSON.stringify(seen);
+    })()""")
+    pos = json.loads(pos)
+    assert pos == [18, 19, 20, 21, 20, 19]  # 9 → 0 rolls forward one place; 0 → 9 back one
     assert not errors, errors

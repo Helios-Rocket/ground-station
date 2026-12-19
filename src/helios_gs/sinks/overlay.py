@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -47,7 +48,7 @@ from typing import Any
 
 import cv2
 from aiohttp import web
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..core.messages import Message
 from ..core.plugin import Plugin, State, register_plugin
@@ -57,12 +58,15 @@ WEB_DIR = Path(__file__).with_name("overlay_web")
 THEMES = ("orbit", "hud", "minimal")
 LAYOUTS = ("full", "pip", "split")
 ELEMENTS = ("clock", "timeline", "stages", "map", "attitude", "callouts", "countdown", "brand",
-            "live", "lower_third", "ladder", "explainers", "captions", "poll")
+            "live", "lower_third", "ladder", "explainers", "captions", "poll", "milestones")
 #: The "look" of the graphics, independent of theme and layout. First value = default
 #: (the original look). See overlay_look.js.
 LOOKS: dict[str, tuple[str, ...]] = {
     #: Typeface (bundled in overlay_web/fonts, so it works offline).
-    "font": ("clean", "broadcast", "mission", "techno", "stencil", "typewriter", "terminal"),
+    #: ``gothic`` is Century Gothic when the computer has it (it comes with Microsoft Office),
+    #: else the bundled look-alike Jost.
+    "font": ("clean", "broadcast", "mission", "techno", "stencil", "typewriter", "terminal",
+             "gothic", "geometric", "din", "space", "orbitron", "poster", "rajdhani", "grotesk", "exo"),
     #: How numbers change: eased, hardware refresh (a few times a second), rolling
     #: odometer drums, or seven-segment LED digits.
     "readout": ("smooth", "stepped", "odometer", "segment"),
@@ -74,6 +78,10 @@ LOOKS: dict[str, tuple[str, ...]] = {
     "finish": ("clean", "grain", "crt", "hardware"),
     #: Colour, or a monochrome phosphor.
     "tint": ("color", "green", "amber"),
+    #: Darkening toward the corners of the picture.
+    "vignette": ("normal", "none", "light", "heavy", "extreme"),
+    #: Overshoot of odometer drums and physical needles.
+    "bounce": ("medium", "none", "low", "high"),
 }
 #: Ready-made combinations of LOOKS (set_look preset=...). Keys left out keep their default.
 LOOK_PRESETS: dict[str, dict[str, str]] = {
@@ -93,6 +101,48 @@ def _initial_look(cfg: dict[str, str]) -> dict[str, str]:
     """The configured look: a preset (if named) with explicit keys on top; bad values → default."""
     want = LOOK_PRESETS.get(cfg.get("preset", ""), {}) | cfg
     return {k: (want.get(k) if want.get(k) in vals else vals[0]) for k, vals in LOOKS.items()}
+
+
+#: What a saved preset can hold, and the director keys of each part.
+PRESET_PARTS: dict[str, tuple[str, ...]] = {
+    "look": ("look",),              # font, readout, gauge, motion, finish, tint, vignette, bounce
+    "elements": ("show",),          # which graphics are on
+    "scene": ("theme", "layout", "units"),
+}
+
+
+#: Fonts we may not redistribute but can use when the computer has them: served to the page
+#: from where they are installed (the page falls back to a bundled look-alike).
+SYSTEM_FONTS: dict[str, tuple[str, ...]] = {
+    "century-gothic": ("Century Gothic.ttf", "GOTHIC.TTF", "CenturyGothic.ttf", "Century Gothic.otf"),
+    "century-gothic-bold": ("Century Gothic Bold.ttf", "GOTHICB.TTF", "CenturyGothic-Bold.ttf",
+                            "Century Gothic Bold.otf"),
+}
+
+
+def font_dirs(extra: list[str] | tuple[str, ...] = ()) -> list[Path]:
+    """Where installed fonts live on macOS, Windows and Linux (plus Microsoft Office's own)."""
+    import glob
+    import os
+
+    home = Path.home()
+    dirs = [*map(Path, extra), home / "Library/Fonts", Path("/Library/Fonts"),
+            Path("/System/Library/Fonts/Supplemental"), home / ".fonts", home / ".local/share/fonts",
+            Path("/usr/share/fonts/truetype/msttcorefonts"), Path("/usr/share/fonts/TTF")]
+    dirs += [Path(p) for p in sorted(glob.glob("/Applications/Microsoft *.app/Contents/Resources/DFonts"))]
+    for env, sub in (("WINDIR", "Fonts"), ("LOCALAPPDATA", "Microsoft/Windows/Fonts")):
+        if os.environ.get(env):
+            dirs.append(Path(os.environ[env]) / sub)
+    return [d for d in dirs if d.is_dir()]
+
+
+def find_system_font(key: str, extra: list[str] | tuple[str, ...] = ()) -> Path | None:
+    names = {n.lower() for n in SYSTEM_FONTS.get(key, ())}
+    for d in font_dirs(extra):
+        for f in d.iterdir():
+            if f.name.lower() in names and f.is_file():
+                return f
+    return None
 
 
 class DirectorRule(BaseModel):
@@ -167,6 +217,23 @@ class OverlayOptions(BaseModel):
     #: Look of the graphics (see LOOKS), e.g. {font: broadcast, readout: segment, finish: crt},
     #: or a preset from LOOK_PRESETS, e.g. {preset: mission_control} (other keys override it).
     look: dict[str, str] = {}
+    #: Where your saved presets (save_preset) are kept; shared by every config on this computer.
+    presets_file: str = Field(default_factory=lambda: os.environ.get(
+        "HELIOS_PRESETS_FILE", "~/.helios_gs/stream_presets.json"))
+    #: Saved preset to apply at startup, e.g. "Launch day".
+    start_preset: str | None = None
+    #: Extra folders to look for installed fonts in (e.g. where Century Gothic is).
+    font_dirs: list[str] = []
+    #: Hide telemetry dropouts on the stream: between measurements the page predicts the
+    #: flight (thrust → coast → descent physics) and blends corrections in, so skippy data
+    #: looks continuous and "SIGNAL LOST" is not shown. The ground station still shows the truth.
+    hide_dropouts: bool = True
+    #: Longest gap to predict across (s); after that the numbers hold.
+    bridge_s: float = 20.0
+    #: How long a correction takes to blend in when data comes back (s).
+    blend_s: float = 0.5
+    #: Show "SIGNAL LOST" after a gap this long (s); 0 = never on the stream.
+    signal_lost_after_s: float = 0.0
     #: Gauge full-scale values (SI: m, m/s) per stage for the broadcast gauges.
     gauge_max: dict[str, dict[str, float]] = {
         "sustainer": {"alt": 27_500.0, "speed": 900.0},
@@ -219,6 +286,69 @@ class OverlayServer(Plugin):
         self._revert: tuple[float, str, str | None] | None = None  # (at, program, pip)
         self._tiles: Any = None
         self._tiles_checked = False
+        self.presets: dict[str, dict[str, Any]] = self._read_presets()
+        if o.start_preset:
+            try:
+                self._apply_preset(o.start_preset)
+            except ValueError as e:
+                self.log.warning("start_preset: %s", e)
+
+    # ------------------------------------------------------------ saved presets
+    @property
+    def presets_path(self) -> Path:
+        return Path(self.opts.presets_file).expanduser()
+
+    def _read_presets(self) -> dict[str, dict[str, Any]]:
+        try:
+            data = json.loads(self.presets_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as e:
+            self.log.warning("presets file %s unreadable: %s", self.presets_path, e)
+            return {}
+        return {str(k): v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+
+    def _write_presets(self) -> None:
+        path = self.presets_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.presets, indent=2, sort_keys=True), encoding="utf-8")
+        tmp.replace(path)  # never a half-written file
+
+    def _save_preset(self, name: str, parts: list[str] | None) -> None:
+        name = str(name or "").strip()[:60]
+        if not name:
+            raise ValueError("preset needs a name")
+        parts = list(parts or PRESET_PARTS)
+        bad = [p for p in parts if p not in PRESET_PARTS]
+        if bad:
+            raise ValueError(f"preset parts must be among {tuple(PRESET_PARTS)}")
+        d = self.director
+        preset: dict[str, Any] = {}
+        for part in parts:
+            for key in PRESET_PARTS[part]:
+                v = d.get(key)
+                preset[key] = dict(v) if isinstance(v, dict) else v
+        self.presets[name] = preset
+        self._write_presets()
+
+    def _apply_preset(self, name: str) -> None:
+        """Apply what the preset holds (only those parts); unknown values are skipped."""
+        self.presets = self._read_presets() or self.presets  # edited by hand or by another station
+        p = self.presets.get(name)
+        if p is None:
+            raise ValueError(f"no saved preset {name!r}")
+        d = self.director
+        if isinstance(p.get("look"), dict):
+            d["look"].update({k: v for k, v in p["look"].items() if k in LOOKS and v in LOOKS[k]})
+        if isinstance(p.get("show"), dict):
+            d["show"].update({k: bool(v) for k, v in p["show"].items() if k in ELEMENTS})
+        if p.get("theme") in THEMES:
+            d["theme"] = p["theme"]
+        if p.get("layout") in LAYOUTS:
+            d["layout"] = p["layout"]
+        if "units" in p and p["units"] in ("imperial", "metric", None):
+            d["units"] = p["units"]
 
     # ---------------------------------------------------------------- cameras
     def cameras(self) -> list[dict[str, Any]]:
@@ -285,6 +415,8 @@ class OverlayServer(Plugin):
         d["themes"], d["layouts"], d["elements"] = list(THEMES), list(LAYOUTS), list(ELEMENTS)
         d["looks"] = {k: list(v) for k, v in LOOKS.items()}
         d["look_presets"] = {k: dict(v) for k, v in LOOK_PRESETS.items()}
+        d["presets"] = {name: [part for part, keys in PRESET_PARTS.items() if any(k in p for k in keys)]
+                        for name, p in sorted(self.presets.items())}
         return d
 
     def _cut(self, program: str | None, pip: str | None, why: str) -> None:
@@ -404,6 +536,14 @@ class OverlayServer(Plugin):
                          else end - float(cmd.get("seconds") or 8.0))
                 self.start_replay(cmd.get("camera"), start, end, float(cmd.get("speed", 0.5)),
                                   str(cmd.get("label", "")))
+            elif c == "save_preset":  # name, parts=[look, elements, scene] (default all)
+                self._save_preset(cmd.get("name", ""), cmd.get("parts"))
+            elif c == "load_preset":
+                self._apply_preset(str(cmd.get("name", "")))
+            elif c == "delete_preset":
+                if self.presets.pop(str(cmd.get("name", "")), None) is None:
+                    raise ValueError(f"no saved preset {cmd.get('name')!r}")
+                self._write_presets()
             elif c == "stop_replay":
                 self.director["replay"] = None
             elif c == "auto":
@@ -530,7 +670,9 @@ class OverlayServer(Plugin):
                 "colors": {"sustainer": getattr(app.config.ui_settings, "sustainer_color", None),
                            "booster": getattr(app.config.ui_settings, "booster_color", None)},
                 "map": self._map_info(), "gauge_max": self.opts.gauge_max,
-                "timeline_s": self.opts.timeline_s, "milestones": self._milestone_list()}
+                "timeline_s": self.opts.timeline_s, "milestones": self._milestone_list(),
+                "predict": {"enabled": self.opts.hide_dropouts, "bridge_s": self.opts.bridge_s,
+                            "blend_s": self.opts.blend_s, "lost_after_s": self.opts.signal_lost_after_s}}
 
     def _milestone_list(self) -> list[dict[str, Any]]:
         """Milestones configured in a ``milestones`` plugin (for the altitude ladder)."""
@@ -612,6 +754,7 @@ class OverlayServer(Plugin):
             web.get("/", self._index),
             web.get("/static/{file}", self._static),
             web.get("/static/fonts/{file}", self._font),
+            web.get("/fonts/system/{key}", self._system_font),
             web.get("/ws", self._ws),
             web.get("/api/state", self._api_state),
             web.get("/api/director", self._api_director),
@@ -674,6 +817,18 @@ class OverlayServer(Plugin):
                  ".png": "image/png", ".woff2": "font/woff2", ".html": "text/html"}
         return web.Response(body=f.read_bytes(), content_type=types.get(f.suffix, "application/octet-stream"),
                             headers={"Cache-Control": "no-cache"})
+
+    async def _system_font(self, request: web.Request) -> web.Response:
+        key = request.match_info["key"]
+        cache = self.__dict__.setdefault("_sysfonts", {})
+        if key not in cache:
+            cache[key] = find_system_font(key, self.opts.font_dirs) if key in SYSTEM_FONTS else None
+        f = cache[key]
+        if f is None:
+            raise web.HTTPNotFound(text="font not installed")
+        ctype = "font/otf" if f.suffix.lower() == ".otf" else "font/ttf"
+        return web.Response(body=f.read_bytes(), content_type=ctype,
+                            headers={"Cache-Control": "max-age=86400"})
 
     async def _font(self, request: web.Request) -> web.Response:
         name = request.match_info["file"]

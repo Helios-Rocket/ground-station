@@ -6,6 +6,8 @@ as on launch day.
 
 Every flight-data device accepts ``stage=sustainer|booster`` (default sustainer):
 both stages fly together until separation, then diverge (see ``sim/flight.py``).
+Any periodic device also takes ``drop`` (fraction of packets lost) and ``outage=EVERY:LEN``
+(silent LEN seconds out of every EVERY) to rehearse a skippy link.
 
 =====================  ===========================================================
 ``sim://featherweight`` GPS_STAT (+ RX_NOMTK, GS fix) lines. ``rate`` (Hz, 1),
@@ -67,6 +69,12 @@ class _PeriodicSim(FakeSerial):
             self.rate = float(params.get("rate", default_rate))
         self.corrupt = float(params.get("corrupt", 0.0))
         self.rng = random.Random(params.get("seed", 1))
+        #: Skippy link (flight radios): ``drop`` = fraction of packets lost at random;
+        #: ``outage=EVERY:LEN`` = silent for LEN s out of every EVERY s (e.g. ``20:4``).
+        self.drop = float(params.get("drop", 0.0))
+        every, _, length = str(params.get("outage", "")).partition(":")
+        self.outage = (float(every), float(length or 0)) if every else None
+        self._t_open = time.monotonic()
         #: Which stage this simulated device rides on: ``?stage=sustainer|booster``.
         self.profile: FlightProfile = shared_profile(params.get("stage", "sustainer"))
         self._thr = threading.Thread(target=self._loop, name=f"sim-{type(self).__name__}",
@@ -78,7 +86,8 @@ class _PeriodicSim(FakeSerial):
         nxt = time.monotonic()
         while self.is_open:
             try:
-                self.tick()
+                if not self._dropped():
+                    self.tick()
             except Exception:  # noqa: BLE001 - a sim bug must not silently kill the device
                 log.exception("simulator %s tick failed", type(self).__name__)
             nxt += period
@@ -87,6 +96,13 @@ class _PeriodicSim(FakeSerial):
                 time.sleep(delay)
             elif delay < -1.0:
                 nxt = time.monotonic()  # fell far behind; don't try to catch up in a burst
+
+    def _dropped(self) -> bool:
+        """True when this packet is lost (``drop`` / ``outage`` on a flight radio)."""
+        if self.outage and self.outage[0] > 0:
+            if (time.monotonic() - self._t_open) % self.outage[0] < self.outage[1]:
+                return True
+        return bool(self.drop) and self.rng.random() < self.drop
 
     def tick(self) -> None:
         raise NotImplementedError

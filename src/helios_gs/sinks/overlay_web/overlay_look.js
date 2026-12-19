@@ -3,7 +3,9 @@
  *
  * Every option has an "original" value (the first one), so nothing here is forced on:
  *
- *   font     clean | broadcast | mission | techno | stencil | typewriter | terminal
+ *   font     clean | broadcast | mission | techno | stencil | typewriter | terminal | gothic
+ *            (Century Gothic if installed, else Jost) | geometric | din | space | orbitron
+ *            | poster | rajdhani | grotesk | exo
  *   readout  smooth (eased) | stepped (hardware refresh, a few times a second, each display
  *            on its own clock) | odometer (rolling drums) | segment (seven-segment LED with the
  *            unlit segments faintly visible)
@@ -13,6 +15,8 @@
  *   finish   clean | grain (film grain + vignette) | crt (scanlines, phosphor glow, flicker)
  *            | hardware (instrument plates, bezels, screws, glass glare, recessed displays)
  *   tint     color | green | amber (monochrome phosphor)
+ *   vignette normal | none | light | heavy | extreme (darkening toward the corners)
+ *   bounce   medium | none | low | high: overshoot of odometer drums and physical needles
  *
  * The director sends the look (Stream panel → LOOK); URL parameters (?font=…&finish=…)
  * override it for one page. overlay.js calls: apply(), sampled(), hold(), spring(),
@@ -20,7 +24,8 @@
  */
 (() => {
   "use strict";
-  const DEFAULT = { font: "clean", readout: "smooth", gauge: "arc", motion: "smooth", finish: "clean", tint: "color" };
+  const DEFAULT = { font: "clean", readout: "smooth", gauge: "arc", motion: "smooth", finish: "clean", tint: "color",
+                    vignette: "normal", bounce: "medium" };
   const LOOK = { ...DEFAULT };
   const stage = document.getElementById("stage");
 
@@ -31,10 +36,10 @@
       LOOK[k] = v;
     }
     const want = Object.entries(LOOK).map(([k, v]) => `${k}-${v}`);
-    const have = stage.className.split(/\s+/).filter((c) => /^(font|readout|gauge|motion|finish|tint)-/.test(c));
+    const have = stage.className.split(/\s+/).filter((c) => /^(font|readout|gauge|motion|finish|tint|vignette|bounce)-/.test(c));
     if (want.join(" ") !== have.join(" ")) {
       stage.className = stage.className.split(/\s+/)
-        .filter((c) => !/^(font|readout|gauge|motion|finish|tint)-/.test(c)).concat(want).join(" ");
+        .filter((c) => !/^(font|readout|gauge|motion|finish|tint|vignette|bounce)-/.test(c)).concat(want).join(" ");
     }
     grain(LOOK.finish === "grain" || LOOK.finish === "crt");
   }
@@ -54,12 +59,14 @@
 
   // ----------------------------------------------------- physical needles
   const springs = {};
+  // Spring damping per bounce setting: none = critically damped (2·√k ≈ 21), high ≈ 30 % overshoot.
+  const DAMPING = { none: 21, low: 16, medium: 12, high: 7 };
   const physical = () => LOOK.motion === "physical";
   /** Under-damped spring toward ``target`` (about 10 % overshoot, settles in ~0.6 s). */
   function spring(key, target, dt) {
     let s = springs[key];
     if (!s || !isFinite(s.x)) s = springs[key] = { x: target, v: 0, seed: Math.random() * 100 };
-    const k = 110, c = 12;
+    const k = 110, c = DAMPING[LOOK.bounce] || 12;
     const steps = Math.max(1, Math.ceil(Math.min(dt, 0.1) / 0.008));
     const h = Math.min(dt, 0.1) / steps;
     for (let i = 0; i < steps; i++) {
@@ -73,7 +80,7 @@
   function jitter(key, amount, now) {
     const s = springs[key];
     const t = now / 1000 + (s ? s.seed : 0);
-    return amount * (0.5 * Math.sin(t * 23.1) + 0.3 * Math.sin(t * 37.7 + 1.3) + 0.2 * Math.sin(t * 61.3 + 2.1));
+    return amount * (0.5 * Math.sin(t * 9.3) + 0.3 * Math.sin(t * 15.7 + 1.3) + 0.2 * Math.sin(t * 24.1 + 2.1));
   }
 
   // ---------------------------------------------------- seven-segment digits
@@ -101,7 +108,41 @@
   }
 
   // ------------------------------------------------------------- odometer
-  const DRUM = Array.from({ length: 10 }, (_, i) => `<span>${i}</span>`).join("");
+  // Odometer drums carry the digits three times over, so a drum always rolls the short way
+  // round (9 → 0 goes forward to the next 0, never back through 8…1) and is re-centred,
+  // invisibly, when it comes to rest.
+  const DRUM = Array.from({ length: 30 }, (_, i) => `<span>${i % 10}</span>`).join("");
+  const BOUNCE_CURVE = {
+    none: "cubic-bezier(.25, .1, .25, 1)", low: "cubic-bezier(.3, 1.18, .6, 1)",
+    medium: "cubic-bezier(.34, 1.45, .55, 1)", high: "cubic-bezier(.3, 1.9, .5, 1)",
+  };
+  function setDrum(drum, pos, transition) {
+    drum.style.transition = transition;
+    drum.style.transform = `translateY(${-pos}em)`;
+  }
+  function roll(drum, d, now) {
+    let st = drum._st;
+    if (!st) {
+      st = drum._st = { pos: 10 + d, at: now };
+      setDrum(drum, st.pos, "none");
+      drum.addEventListener("transitionend", () => { // re-centre into 10…19, unseen
+        if (st.pos < 10 || st.pos >= 20) { st.pos = 10 + (((st.pos % 10) + 10) % 10); setDrum(drum, st.pos, "none"); }
+      });
+      return;
+    }
+    const cur = ((st.pos % 10) + 10) % 10;
+    if (cur === d) return;
+    if (st.pos < 5 || st.pos >= 25) { st.pos = 10 + cur; setDrum(drum, st.pos, "none"); void drum.offsetHeight; }
+    const fwd = (d - cur + 10) % 10;
+    st.pos += fwd <= 5 ? fwd : fwd - 10;
+    // A digit that changes faster than a roll (the ones place of a climbing altitude) turns
+    // steadily, like a real counter: linear and just as long as the gap. Slow ones settle with bounce.
+    const gap = now - st.at;
+    st.at = now;
+    const t = gap < 420 ? `transform ${Math.max(60, Math.min(260, gap)) | 0}ms linear`
+      : `transform 380ms ${BOUNCE_CURVE[LOOK.bounce] || BOUNCE_CURVE.medium}`;
+    setDrum(drum, st.pos, t);
+  }
   function odometer(el, text, rebuild) {
     const shape = text.replace(/\d/g, "9");
     if (rebuild || el._odoShape !== shape) {
@@ -111,11 +152,9 @@
       el._odoShape = shape;
       el._cells = [...el.children];
     }
+    const now = performance.now();
     [...text].forEach((ch, i) => {
-      if (!/\d/.test(ch)) return;
-      const drum = el._cells[i].firstChild;
-      const y = `translateY(${-Number(ch)}em)`;
-      if (drum.style.transform !== y) drum.style.transform = y;
+      if (/\d/.test(ch)) roll(el._cells[i].firstChild, Number(ch), now);
     });
   }
 

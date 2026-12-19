@@ -40,12 +40,14 @@ its own setting, and the first value of each is the original look:
 
 | Aspect | Values | |
 |---|---|---|
-| `font` | `clean`, `broadcast`, `mission`, `techno`, `stencil`, `typewriter`, `terminal` | Typeface (bundled, works offline) |
+| `font` | `clean`, `broadcast`, `mission`, `techno`, `stencil`, `typewriter`, `terminal`, `gothic`, `geometric`, `din`, `space`, `orbitron`, `poster`, `rajdhani`, `grotesk`, `exo` | Typeface. Bundled, so it works offline. `gothic` is Century Gothic if the computer has it (it comes with Microsoft Office), else the look-alike Jost. |
 | `readout` | `smooth`, `stepped`, `odometer`, `segment` | How numbers change: eased; refreshed a few times a second like real hardware (each display on its own clock); rolling drums; seven-segment LEDs with the unlit segments faintly visible |
 | `gauge` | `arc`, `dial` | Progress arc, or a dial with ticks and a needle |
 | `motion` | `smooth`, `physical` | Physical needles have mass and a spring: they overshoot, settle, and shake under thrust |
 | `finish` | `clean`, `grain`, `crt`, `hardware` | Film grain and vignette; CRT scanlines, glow and flicker; instrument plates with bezels, screws, glass glare and recessed displays |
 | `tint` | `color`, `green`, `amber` | Monochrome phosphor. It tints the graphics only, not the cameras. |
+| `vignette` | `normal`, `none`, `light`, `heavy`, `extreme` | Darkening toward the corners of the picture |
+| `bounce` | `medium`, `none`, `low`, `high` | How far odometer drums and physical needles overshoot before settling |
 
 Presets set every aspect at once. Aspects a preset doesn't name go back to their original value.
 
@@ -71,6 +73,36 @@ Change the look live from the Stream panel's **LOOK** row, from config
 applied on top of a preset), with the bus command `set_look`, or for one page with URL parameters
 (`?font=terminal&finish=crt`).
 
+### Saved presets
+
+Save the current setup under a name and load it later: Stream panel → **MY PRESETS**. Tick
+which parts the preset holds: **Look**, **Elements** (which graphics are on) and
+**Theme/layout** (theme, layout, units). Loading a preset changes only the parts it holds, so a
+look preset and an elements preset combine. Presets are kept in `~/.helios_gs/stream_presets.json`
+(overlay option `presets_file`), so every config on the computer shares them. `start_preset`
+applies one at startup. Bus commands: `save_preset {name, parts}`, `load_preset {name}`,
+`delete_preset {name}`.
+
+## Telemetry dropouts
+
+A radio link is skippy. Drawn as received, the numbers would freeze, jump, and show SIGNAL LOST.
+On the stream they don't. Between measurements the page predicts the flight: thrust fades into a
+ballistic coast with drag, and a descent settles at the last measured rate. When data returns,
+the difference is blended in over half a second. In tests, through 40 % packet loss and
+3–5 s outages, the shown altitude never moved more than about 1 m per frame beyond the real
+motion, and stayed within tens of metres of the truth. The ground station's own displays still
+show the real data and the real link state.
+
+| Option | Default | |
+|---|---|---|
+| `hide_dropouts` | true | Predict across gaps (URL `?predict=0` turns it off for one page) |
+| `bridge_s` | 20 | Longest gap to predict across; after that the numbers hold |
+| `blend_s` | 0.5 | How long a correction takes to blend in |
+| `signal_lost_after_s` | 0 | Show SIGNAL LOST on the stream after a gap this long (0 = never) |
+
+To rehearse a bad link, give a simulated radio `drop=0.4` (lose 40 % of packets) or
+`outage=20:4` (silent 4 s out of every 20), e.g. `sim://telebt?stage=sustainer&drop=0.4`.
+
 ## The director console (Stream panel)
 
 The Stream panel (Ctrl+5, or tabbed at the bottom of the Flight layout) has:
@@ -85,7 +117,8 @@ The Stream panel (Ctrl+5, or tabbed at the bottom of the Flight layout) has:
 - **Elements**: checkboxes to hide or show each piece of the graphics: `clock`, `timeline`,
   `stages`, `map`, `attitude`, `callouts`, `countdown`, `brand`, `live`, `lower_third`,
   `ladder` (altitude ladder), `explainers` (the plain-English line under callouts),
-  `captions` (what the announcer says) and `poll` (the Go/No-Go board during a poll).
+  `captions` (what the announcer says), `poll` (the Go/No-Go board during a poll) and
+  `milestones` ("Faster than Concorde" callouts; `callouts` is the flight events).
 - **Lower third**: a headline and a sub-line ("Sustainer passing 40,000 ft" / "Friends of Amateur
   Rocketry · Mojave Desert"), shown for *N* seconds (0 = until **Clear**).
 - **REPLAY**: replay the last *N* seconds of the program camera at ¼, ½ or full speed, with a

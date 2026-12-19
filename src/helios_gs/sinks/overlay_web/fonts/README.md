@@ -11,6 +11,18 @@ All are free to use and redistribute; licences are next to them.
 | BigShouldersStencil.ttf | Big Shoulders Stencil (Patric King) | SIL OFL 1.1, `OFL-bigshouldersstencil.txt` |
 | Oxanium.ttf | Oxanium (Severin Meyer) | SIL OFL 1.1, `OFL-oxanium.txt` |
 | IBMPlexMono-SemiBold.ttf | IBM Plex Mono (IBM) | SIL OFL 1.1, `OFL-ibmplexmono.txt` |
+| Jost.ttf | Jost (indestructible type*) | SIL OFL 1.1, `OFL-jost.txt` |
+| Michroma-Regular.ttf | Michroma (Vernon Adams) | SIL OFL 1.1, `OFL-michroma.txt` |
+| Orbitron.ttf | Orbitron (Matt McInerney) | SIL OFL 1.1, `OFL-orbitron.txt` |
+| BebasNeue-Regular.ttf | Bebas Neue (Dharma Type) | SIL OFL 1.1, `OFL-bebasneue.txt` |
+| Rajdhani-*.ttf | Rajdhani (Indian Type Foundry) | SIL OFL 1.1, `OFL-rajdhani.txt` |
+| SpaceGrotesk.ttf | Space Grotesk (Florian Karsten) | SIL OFL 1.1, `OFL-spacegrotesk.txt` |
+| Exo2.ttf | Exo 2 (Natanael Gama) | SIL OFL 1.1, `OFL-exo2.txt` |
+| Barlow-*.ttf | Barlow (Jeremy Tribby) | SIL OFL 1.1, `OFL-barlow.txt` |
 | SpecialElite-Regular.ttf | Special Elite (Astigmatic) | Apache 2.0, `LICENSE-specialelite-Apache-2.0.txt` |
 
 Source: https://github.com/google/fonts
+
+**Century Gothic** (font `gothic`) is commercial, so it is not here. The station serves the
+copy installed on the computer (system font folders, or Microsoft Office's own fonts; add
+folders with the overlay option `font_dirs`). Without it, `gothic` falls back to Jost.

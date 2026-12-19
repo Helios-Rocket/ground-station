@@ -125,8 +125,8 @@ def test_look_controls(qtbot, window):  # noqa: F811
     win.show_panel(sp)
     ov = gs.plugin("overlay")
     assert ov.wait_ready()
-    qtbot.waitUntil(lambda: set(sp.look_boxes) == {"font", "readout", "gauge", "motion", "finish", "tint"},
-                    timeout=5000)
+    keys = {"font", "readout", "gauge", "motion", "finish", "tint", "vignette", "bounce"}
+    qtbot.waitUntil(lambda: set(sp.look_boxes) == keys, timeout=5000)
     sp.look_preset.setCurrentIndex(sp.look_preset.findData("mission_control"))
     sp.look_preset.activated.emit(sp.look_preset.currentIndex())
     qtbot.waitUntil(lambda: ov.director_state()["look"]["finish"] == "hardware", timeout=3000)
@@ -136,3 +136,24 @@ def test_look_controls(qtbot, window):  # noqa: F811
     box.activated.emit(box.currentIndex())
     qtbot.waitUntil(lambda: ov.director_state()["look"]["font"] == "typewriter", timeout=3000)
     qtbot.waitUntil(lambda: sp.look_preset.currentData() == "", timeout=3000)  # now "Custom"
+
+
+def test_my_presets_row(qtbot, window):  # noqa: F811
+    win, gs = window
+    sp = panel(win, "Stream")
+    win.show_panel(sp)
+    ov = gs.plugin("overlay")
+    assert ov.wait_ready()
+    gs.send_command("overlay", "set_look", key="font", value="poster")
+    sp.preset_name.setText("Sports night")
+    sp.preset_parts["elements"].setChecked(False)
+    sp._save_preset()
+    qtbot.waitUntil(lambda: sp.preset_box.findData("Sports night") >= 0, timeout=3000)
+    assert "look, scene" in sp.preset_box.itemText(sp.preset_box.findData("Sports night"))
+    gs.send_command("overlay", "set_look", key="font", value="clean")
+    qtbot.waitUntil(lambda: ov.director_state()["look"]["font"] == "clean", timeout=3000)
+    sp.preset_box.setCurrentIndex(sp.preset_box.findData("Sports night"))
+    sp._send("load_preset", name=sp.preset_box.currentData())
+    qtbot.waitUntil(lambda: ov.director_state()["look"]["font"] == "poster", timeout=3000)
+    sp._delete_preset()
+    qtbot.waitUntil(lambda: sp.preset_box.findData("Sports night") < 0, timeout=3000)

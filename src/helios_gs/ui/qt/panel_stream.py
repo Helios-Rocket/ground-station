@@ -39,7 +39,8 @@ from .options import Opt
 from .panels import VEHICLE_COLORS, Panel
 
 ELEMENT_LABELS = {"clock": "Clock", "timeline": "Timeline", "stages": "Stage data", "map": "Mini-map",
-                  "attitude": "Attitude", "callouts": "Event callouts", "countdown": "Final countdown",
+                  "attitude": "Attitude", "callouts": "Event callouts", "milestones": "Milestone callouts",
+                  "countdown": "Final countdown",
                   "brand": "Branding", "live": "LIVE badge", "lower_third": "Lower third",
                   "ladder": "Altitude ladder", "explainers": "Explainers",
                   "captions": "Announcer captions", "poll": "Go/No-Go board"}
@@ -50,6 +51,8 @@ LOOK_TIPS = {
     "motion": "Smooth easing, or physical needles with mass and spring",
     "finish": "Surface: clean, film grain, CRT monitor, or hardware panels",
     "tint": "Full colour, or a monochrome phosphor (graphics only, not the cameras)",
+    "vignette": "Darkening toward the corners of the picture",
+    "bounce": "How much odometer drums and physical needles overshoot before they settle",
 }
 
 
@@ -232,10 +235,41 @@ class StreamPanel(Panel):
         self.look_row.addWidget(self._caption("LOOK"), 0, 0)
         self.look_row.addWidget(self.look_preset, 0, 1)
         dl.addLayout(self.look_row, 8, 0, 1, 2)
+        # your own presets: save any combination of look / elements / theme+layout, load it later
+        self.preset_box = QComboBox()
+        self.preset_box.setMinimumWidth(160)
+        self.preset_box.setToolTip("Your saved presets (what each holds is in brackets)")
+        load = QPushButton("Load")
+        load.clicked.connect(lambda: self.preset_box.currentData()
+                             and self._send("load_preset", name=self.preset_box.currentData()))
+        delete = QPushButton("Delete")
+        delete.clicked.connect(self._delete_preset)
+        self.preset_name = QLineEdit()
+        self.preset_name.setPlaceholderText("Save current as… e.g. Launch day")
+        self.preset_name.returnPressed.connect(self._save_preset)
+        self.preset_parts: dict[str, QCheckBox] = {}
+        for part, label in (("look", "Look"), ("elements", "Elements"), ("scene", "Theme/layout")):
+            cb = QCheckBox(label)
+            cb.setChecked(True)
+            cb.setToolTip(f"Include the {label.lower()} in the saved preset")
+            self.preset_parts[part] = cb
+        save = QPushButton("Save")
+        save.clicked.connect(self._save_preset)
+        pr = QHBoxLayout()
+        pr.addWidget(self._caption("MY PRESETS"))
+        for w in (self.preset_box, load, delete):
+            pr.addWidget(w)
+        pr.addStretch()
+        dl.addLayout(pr, 9, 0, 1, 2)
+        ps = QHBoxLayout()
+        ps.addWidget(self.preset_name, 1)
+        for w in (*self.preset_parts.values(), save):
+            ps.addWidget(w)
+        dl.addLayout(ps, 10, 0, 1, 2)
         self.last_cut = QLabel("")
         self.last_cut.setStyleSheet("color: gray")
         self.last_cut.setWordWrap(True)
-        dl.addWidget(self.last_cut, 9, 0, 1, 2)
+        dl.addWidget(self.last_cut, 11, 0, 1, 2)
         dl.setColumnStretch(1, 1)
         self.director_box.setEnabled(self.overlay is not None)
         lay.addWidget(self.director_box)
@@ -437,6 +471,7 @@ class StreamPanel(Panel):
         for k, cb in self.element_boxes.items():
             cb.setChecked(bool((d.get("show") or {}).get(k, True)))
         self._apply_look(d)
+        self._apply_presets(d.get("presets") or {})
         cut = d.get("last_cut")
         msg = d.get("message")
         bits = []
@@ -449,6 +484,35 @@ class StreamPanel(Panel):
             bits.append(f"REPLAY on air: {rp.get('camera')} ({rp.get('label') or 'manual'})")
         self.replay_stop.setEnabled(bool(rp))
         self.last_cut.setText("   ·   ".join(bits))
+
+    def _save_preset(self) -> None:
+        name = self.preset_name.text().strip()
+        parts = [p for p, cb in self.preset_parts.items() if cb.isChecked()]
+        if not name or not parts:
+            self.msg.setText("name the preset and tick at least one part to save")
+            return
+        self._send("save_preset", name=name, parts=parts)
+        self.preset_name.clear()
+        self.msg.setText(f"saved preset “{name}” ({', '.join(parts)})")
+
+    def _delete_preset(self) -> None:
+        name = self.preset_box.currentData()
+        if name:
+            self._send("delete_preset", name=name)
+            self.msg.setText(f"deleted preset “{name}”")
+
+    def _apply_presets(self, presets: dict[str, list[str]]) -> None:
+        items = [(f"{n}  [{', '.join(parts)}]", n) for n, parts in presets.items()]
+        box = self.preset_box
+        have = [(box.itemText(i), box.itemData(i)) for i in range(box.count())]
+        if items != have:
+            cur = self.preset_box.currentData()
+            self.preset_box.clear()
+            for label, n in items:
+                self.preset_box.addItem(label, n)
+            i = self.preset_box.findData(cur)
+            if i >= 0:
+                self.preset_box.setCurrentIndex(i)
 
     def _set_preset(self, name: str | None) -> None:
         if name:  # "Custom" is just the label for a hand-made combination

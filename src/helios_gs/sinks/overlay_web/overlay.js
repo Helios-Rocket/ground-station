@@ -61,14 +61,42 @@
   const LK = window.HELIOS_LOOK; // overlay_look.js: font, readout, gauge, motion, finish, tint
   function ease(key, target, dt, rate = 8) {
     if (target == null || !isFinite(target)) { delete smooth[key]; return null; }
-    // Hardware readouts show sampled values (a few refreshes a second), not eased ones.
-    if (LK && LK.sampled() && !/lean|^hz\./.test(key)) return LK.hold(key, target, performance.now());
     const cur = smooth[key];
     if (cur == null || Math.abs(target - cur) > Math.abs(target) * 0.6 + 500) { smooth[key] = target; return target; }
     const k = 1 - Math.exp(-rate * dt);
     return (smooth[key] = cur + (target - cur) * k);
   }
-  const veh = (v) => (S && S.vehicle && S.vehicle[v]) || null;
+  // The value a printed number shows. Needles and arcs always move smoothly; text that changed
+  // every frame would shimmer, so it refreshes at a steady rate: the hardware rate for stepped
+  // looks (LK.hold, 4-7 Hz), else ``period`` ms (0 = every frame, for the big rolling numbers).
+  const shown = {};
+  function rd(key, x, period = 0) {
+    if (x == null || !isFinite(x)) { delete shown[key]; return null; }
+    const now = performance.now();
+    if (LK && LK.sampled()) return LK.hold(key, x, now);
+    if (!period) return x;
+    const h = shown[key];
+    if (!h || now >= h.next) { shown[key] = { v: x, next: now + period }; return x; }
+    return h.v;
+  }
+  const rawVeh = (v) => (S && S.vehicle && S.vehicle[v]) || null;
+  // Dropout hiding (overlay_predict.js): what the graphics draw is the predicted state,
+  // computed once per frame per stage. Tracks keep the raw (measured) path.
+  const PR = window.HELIOS_PREDICT;
+  const predictors = {};
+  let predFrame = 0;
+  const predCache = {};
+  function veh(v) {
+    const st = rawVeh(v);
+    const po = (S && S.site && S.site.predict) || {};
+    if (!PR || !st || Q.get("predict") === "0" || po.enabled === false) return st;
+    const c = predCache[v];
+    if (c && c.frame === predFrame && c.raw === st) return c.out;
+    const p = predictors[v] || (predictors[v] = PR.create(po));
+    const out = p.update(st, Date.now() / 1000 + serverSkew);
+    predCache[v] = { frame: predFrame, raw: st, out };
+    return out;
+  }
   const mission = () => {
     if (!S || !S.mission) return null;
     const ms = Object.values(S.mission);
@@ -226,7 +254,7 @@
     frac = Math.max(0, Math.min(1, frac || 0));
     if (LK && LK.physical()) { // a needle has mass: it overshoots, settles and shivers under thrust
       const now = performance.now();
-      frac = LK.spring(g.key, frac, g.dt || 1 / 60) + LK.jitter(g.key, 0.002 + 0.006 * shake, now);
+      frac = LK.spring(g.key, frac, g.dt || 1 / 60) + LK.jitter(g.key, 0.0008 + 0.0025 * shake, now);
       frac = Math.max(-0.01, Math.min(1.02, frac));
     }
     g.val.setAttribute("stroke-dashoffset", ARC_LEN * (1 - Math.max(0, Math.min(1, frac))));
@@ -272,8 +300,14 @@
     const sMax = Math.max(gm.speed, (st.max_speed || 0) * 1.1), aMax = Math.max(gm.alt, (st.max_alt_agl || 0) * 1.1);
     const shake = st.phase === "boost" || (st.accel || 0) > 15 ? 1 : 0;
     o.speed.dt = o.alt.dt = dt;
-    if (spd != null) { const [t, u] = U.speed(spd); setGauge(o.speed, spd / sMax, t, u, (st.max_speed || 0) / sMax, shake); }
-    if (alt != null) { const [t, u] = U.alt(alt); setGauge(o.alt, alt / aMax, t, u, (st.max_alt_agl || 0) / aMax, shake); }
+    if (spd != null) {
+      const [t, u] = U.speed(rd(v + ".speed", spd));
+      setGauge(o.speed, spd / sMax, t, u, (st.max_speed || 0) / sMax, shake);
+    }
+    if (alt != null) {
+      const [t, u] = U.alt(rd(v + ".alt", alt));
+      setGauge(o.alt, alt / aMax, t, u, (st.max_alt_agl || 0) / aMax, shake);
+    }
     const ph = PHASES[st.phase] || (st.phase || "").toUpperCase();
     if (o.phase.textContent !== ph) o.phase.textContent = ph;
     const att = st.attitude;
@@ -283,10 +317,11 @@
     const fitK = 1 - 0.55 * Math.abs(Math.sin(lean * Math.PI / 180));
     o.icon.style.transform = `rotate(${(v === "booster" ? -1 : 1) * lean}deg) scale(${fitK.toFixed(3)})`;
     o.flame.setAttribute("opacity", st.phase === "boost" || (st.accel || 0) > 15 ? 0.95 : 0);
-    const mach = st.mach != null ? `MACH ${st.mach.toFixed(2)}` : "";
-    const vs = st.vvel != null ? U.vspeed(st.vvel) : null;
-    const g = st.accel != null ? `${(st.accel / 9.80665).toFixed(1)} G` : "";
-    const extra = [mach, vs ? `V/S ${vs[0]} ${vs[1]}` : "", g].filter(Boolean).join("   ·   ");
+    const machV = rd(v + ".mach", st.mach, 200), vvV = rd(v + ".vs", st.vvel, 200), accV = rd(v + ".acc", st.accel, 200);
+    const mach = machV != null ? `MACH ${machV.toFixed(2)}` : "";
+    const vs = vvV != null ? U.vspeed(vvV) : null;
+    const g = accV != null ? `${(accV / 9.80665).toFixed(1)} G` : "";
+    const extra = [mach, vs ? `V/S ${vs[0]} ${vs[1]}` : "", g].filter(Boolean).join("   /   ");
     if (o.extra.textContent !== extra) o.extra.textContent = extra;
   }
 
@@ -495,14 +530,18 @@
       if (LK) LK.setNum(h.v[id], pair ? pair[0] : "—"); else setTxt(h.v[id], pair ? pair[0] : "—");
       setTxt(h.u[id], pair ? pair[1] : "");
     };
-    const alt = ease("h" + v + ".alt", st.alt_agl, dt), spd = ease("h" + v + ".spd", st.speed, dt);
+    const alt = rd("h" + v + ".alt", ease("h" + v + ".alt", st.alt_agl, dt));
+    const spd = rd("h" + v + ".spd", ease("h" + v + ".spd", st.speed, dt));
+    const r = (k, x) => rd("h" + v + "." + k, x, 200);
+    const vs = r("vs", st.vvel), acc = r("acc", st.accel), mach = r("mach", st.mach);
+    const q = r("q", st.q_pa), rng = r("rng", st.range_m);
     set("alt", alt != null ? U.alt(alt) : null);
     set("speed", spd != null ? U.speed(spd) : null);
-    set("vs", st.vvel != null ? U.vspeed(st.vvel) : null);
-    set("acc", st.accel != null ? [(st.accel / 9.80665).toFixed(1), "G"] : null);
-    set("mach", st.mach != null ? [st.mach.toFixed(2), ""] : null);
-    set("q", st.q_pa != null ? [(st.q_pa / 1000).toFixed(1), "KPA"] : null);
-    set("rng", st.range_m != null ? U.dist(st.range_m) : null);
+    set("vs", vs != null ? U.vspeed(vs) : null);
+    set("acc", acc != null ? [(acc / 9.80665).toFixed(1), "G"] : null);
+    set("mach", mach != null ? [mach.toFixed(2), ""] : null);
+    set("q", q != null ? [(q / 1000).toFixed(1), "KPA"] : null);
+    set("rng", rng != null ? U.dist(rng) : null);
     setTxt(h.phase, PHASES[st.phase] || "");
   }
   function drawSparks() {
@@ -638,7 +677,8 @@
     const rows = STAGES.map((v) => {
       const st = veh(v);
       if (!st) return "";
-      const a = st.alt_agl != null ? U.alt(st.alt_agl) : ["—", ""], s = st.speed != null ? U.speed(st.speed) : ["—", ""];
+      const altV = rd("m" + v + ".alt", st.alt_agl, 100), spdV = rd("m" + v + ".spd", st.speed, 100);
+      const a = altV != null ? U.alt(altV) : ["—", ""], s = spdV != null ? U.speed(spdV) : ["—", ""];
       return `<div class="${isLost(st) ? "lost-on" : ""}"><span class="tag" style="color:${COLORS[v]}">${TITLES[v]}</span>`
         + `<span class="num">${a[0]} ${a[1]}</span><span class="num">${s[0]} ${s[1]}</span></div>`;
     }).join("");
@@ -674,6 +714,7 @@
       if (seen.has(key)) continue;
       seen.add(key);
       if (firstState) continue; // don't replay history when the page (re)loads
+      if (D.show && D.show.callouts === false) continue; // hidden: don't save them up either
       const st = veh(e.vehicle);
       let sub = `T+${(e.t_plus || 0).toFixed(1)} S`;
       if (e.alt_agl != null) { const [a, u] = U.alt(e.alt_agl); sub += `   ·   ${a} ${u}`; }
@@ -689,7 +730,7 @@
       const key = "ms:" + ms.kind + ":" + ms.value;
       if (seen.has(key)) continue;
       seen.add(key);
-      if (firstState) continue;
+      if (firstState || (D.show && (D.show.milestones === false || D.show.callouts === false))) continue;
       const [a, u] = ms.kind === "speed" ? U.speed(ms.value) : U.alt(ms.value);
       callQ.push({ event: "milestone", t: ms.t_plus ?? (tPlus(m) || 0), title: ms.label.toUpperCase(),
                    kicker: TITLES[ms.vehicle] || "", sub: `${a} ${u}`, color: COLORS[ms.vehicle] || "#fff",
@@ -874,6 +915,7 @@
   function frame(now) {
     const dt = Math.min(0.25, (now - lastFrame) / 1000);
     lastFrame = now;
+    predFrame++;
     if (S) {
       const m = mission();
       const clock = fmtClock(tPlus(m));
@@ -912,7 +954,7 @@
     queueAudio();
     const t = s.t;
     for (const v of STAGES) {
-      const st = veh(v);
+      const st = rawVeh(v);
       if (!st) continue;
       if (st.alt_agl != null) {
         const sp = spark[v];
@@ -938,6 +980,6 @@
     ws.onclose = () => setTimeout(connect, 1000);
   }
   connect();
-  window.HELIOS = { get state() { return S; }, get director() { return D; }, fmtClock, U, renderTimeline, scenes,
+  window.HELIOS = { get state() { return S; }, get director() { return D; }, veh, rawVeh, fmtClock, U, renderTimeline, scenes,
                     get audioSeen() { return audioSeen; }, AUDIO_ON };
 })();
