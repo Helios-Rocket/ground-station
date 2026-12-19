@@ -138,80 +138,42 @@ The firmware also accepts `1`/`2`/`0` and `STATUS`, is case-insensitive, and end
 
 ## Antenna tracker: ✅
 
-Firmware: [firmware/Antenna_Tracker/Antenna_Tracker.ino](../firmware/Antenna_Tracker/Antenna_Tracker.ino)
-(Alfredo NoU2 / ESP32). Codec: [protocols/tracker.py](../src/helios_gs/protocols/tracker.py).
-Simulator: `sim://tracker` speaks the same protocol.
+Firmware: [firmware/Antenna_Tracker/Antenna_Tracker.ino](../firmware/Antenna_Tracker/Antenna_Tracker.ino),
+for an Alfredo NoU2 (ESP32) with two servos: pan on port 1, tilt on port 2, each −180…+180°.
+Codec: [protocols/tracker.py](../src/helios_gs/protocols/tracker.py). Simulator: `sim://tracker`.
 
-USB serial at 115200 baud. Lines of ASCII ending in `\n`, case-insensitive. Angles are in
-degrees: azimuth clockwise from **true** north, elevation above the horizon.
+The servos are set directly: **pan = azimuth − north**, **tilt = elevation**. Every angle is
+clamped to the limits at the top of the sketch, which never go outside −180…180. Those
+constants are also the only settings: the servo pulse range (`US_MIN`/`US_MAX`, the pulse at
+−180° and +180°), the pan and tilt limits, and `NORTH_DEFAULT`.
+
+The pan can't pass its seam, the direction straight behind its centre. Mount the tracker with
+the pan's centre facing the flight.
+
+USB serial at 115200 baud, one ASCII command per line:
 
 | GS → tracker | | Tracker → GS | |
 |---|---|---|---|
-| `HELLO` | sent on connect | `ID HELIOS-TRACKER <fw> <proto> <name>` | reply, also sent at boot |
-| `ENABLE` / `DISABLE` | motors on/off; ENABLE clears a fault | `POS <az> <el> <state> <taz> <tel>` | position, state and target (10 Hz) |
-| `POINT <az> <el>` | 2 dp; no ACK, `POS` confirms it | `ACK <cmd>` | accepted |
-| `AXES <pan> <tilt>` | the axes themselves (testing); no ACK | `ERR <text>` | rejected, or a fault |
-| `STOP` | stop where it is | | |
-| `JOG <daz> <del>` | move by that much | `CFG <key> <value>` | a setting |
-| `HOME` | find home switches, go to park | `# <text>` | comment / help |
-| `ZERO <az> <el>` | "it points at az/el right now" | | |
-| `STATUS` | `POS` now; the station's heartbeat | | |
-| `SET k v` / `GET k` / `CONFIG` | settings | | |
-| `SAVE` / `DEFAULTS` / `RESET` | to flash / factory / reboot | | |
+| `HELLO` | sent on connect | `ID HELIOS-TRACKER <version> 1 tracker` | reply, and at boot |
+| `ENABLE` / `DISABLE` | servos on / off (off = limp) | `POS <az> <el> <state> <az> <el>` | 10 Hz, and after each command |
+| `POINT <az> <el>` | point there (degrees) | `ACK <cmd>` | accepted |
+| `AXES <pan> <tilt>` | set the servo angles (testing) | `ERR <text>` | rejected |
+| `ZERO <az> <el>` | "it points at az/el now" (until reset) | | |
+| `HOME` / `STOP` / `RESET` | servos to 0, 0 / nothing to stop / reboot | | |
+| `STATUS` | `POS` now | | |
 
-States: `disabled`, `idle` (on target), `moving`, `homing`, `nolink`, `limit` (the target was
-out of reach, so it went to the nearest reachable point) and `fault`.
+States: `disabled`, `idle`, and `limit` (the last command was outside the limits and was
+clamped). A servo has no feedback, so `POS` is where the servos were sent.
 
-**Safety.**
-- The tracker boots disabled.
-- **Link watchdog:** if nothing arrives from the station for `link_timeout` seconds (default
-  3 s), the tracker holds still in state `nolink`.
-- The station plugin sends `STATUS` whenever it hasn't sent anything for `heartbeat_s`
-  (default 1 s).
-- Every target is clamped to the axis limits.
+**Aligning it:** `ENABLE`, then point the antenna at something whose direction you know (use
+`POINT` or the sliders). Send `ZERO <its az> <its el>`. ZERO lasts until the tracker restarts;
+to make it permanent, put the azimuth in `NORTH_DEFAULT`.
 
-**Axes.** Each axis is configured with `SET` and kept with `SAVE`. The `kind` setting picks
-the drive:
-- `servo`: a hobby servo on servo port 1–4. This is the default (az = port 1, el = port 2).
-- `enc`: a DC motor on motor port 1–6 with a quadrature encoder, closed loop with PID and an
-  optional home switch.
-- `pot`: a DC motor with a potentiometer on an ADC pin.
+The station sends `HELLO` on connect and `STATUS` every `heartbeat_s` (1 s). The codec also
+has commands this firmware doesn't use (`SET`, `JOG`…); the firmware answers those with `ERR`.
 
-Motion is speed- and acceleration-limited.
-
-Default mount: two servos that each turn −180…+180°. `servo_lo`/`servo_hi` are the axis angles
-at `us_min`/`us_max` (default 540/2300 µs; set these to your servos' pulse range). The soft
-limits `min`/`max` are separate and can be narrower:
-- Pan: −180…180, so every azimuth is reachable.
-- Tilt: 0…180, from the horizon through the zenith (90) to the far horizon. The servo's centre
-  is the horizon.
-
-**Flip.** Turning the pan 180° and tipping the tilt over the zenith points the antenna the same
-way, but the tilt swings over the top to get there. So with a flip, a change of azimuth alone
-moves the elevation axis. The `flip` setting:
-- `0`: never flip.
-- `1` (default): flip only for a direction that can't be reached any other way. A pan with only
-  180° of travel needs this. With a full-turn pan it never happens, so changing azimuth never
-  moves the tilt. Crossing the pan's end stop means the pan unwinds the long way round.
-- `2`: also flip to save that long pan swing at the end stop.
-
-Run `CONFIG` on the tracker for every setting.
-
-**Setting one up** (Serial Monitor at 115200, or the send box in the Debug tab):
-1. `CONFIG` to see the settings. Then set the axis kind, ports, limits and pulse range for your
-   mount, for example `SET el.us_max 2400`, and send `SAVE`.
-2. `ENABLE`, then `POINT` at something you know the direction of (or `JOG` onto it).
-3. Send `ZERO <its az> <its el>`, then `SAVE`. This stores `north` and the trims.
-   Encoder axes lose their position at power-off: use `HOME`, or `ZERO` again.
-
-The station side: `heartbeat_s` (TrackerOptions), and the commands `stop`, `jog`
-(daz, del), `zero` (az, el) and `setting` (key[, value]). Replies show up as `device_id`,
-`device_target` and `settings` in `tracker.<name>`. For a different tracker, subclass
-`TrackerCodec` and set `codec: my_module:MyCodec`.
-
-`az_offset` corrects misalignment for auto-aim on the station side, and `el_min`/`el_max` clamp
-every command before it is sent. The firmware's `north`, set by `ZERO`, does the same job in
-the tracker. Use one of them, not both.
+`az_offset` (station side) corrects the azimuth for auto-aim, and `el_min`/`el_max` clamp every
+command before it is sent.
 
 ## Open questions for the hardware teams
 
