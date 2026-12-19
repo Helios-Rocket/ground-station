@@ -40,6 +40,8 @@
                     // how callouts come in, and their decoration (overlay.css STYLE section)
                     corners: "square", panels: "solid", palette: "graphite",
                     arrange: "floating", entrance: "slide", trim: "bar",
+                    // frame: where the camera sits, and the altitude traces behind the graphics
+                    camera: "full", trace: "off",
                     card_stages: "auto", card_clock: "auto", card_ladder: "auto", card_callout: "auto",
                     card_captions: "auto" };
   // Numeric settings (sliders): become CSS variables, and drive the glass filter.

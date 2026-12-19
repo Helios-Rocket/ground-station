@@ -54,12 +54,14 @@ THEME_LABELS = {
     "apollo": "Apollo 1969 (split-flap, dials)", "aurora": "Aurora (data art)",
     "tower": "Timing tower (motorsport)", "onboard": "Onboard (motorsport)", "holo": "Holo (sci-fi)",
     "blueprint": "Blueprint (engineering drawing)", "newsroom": "Newsroom (cable news)",
-    "jumbotron": "Jumbotron (stadium LED)",
+    "jumbotron": "Jumbotron (stadium LED)", "viewfinder": "Viewfinder (camera, corners only)",
+    "rails": "Rails (edges only)",
 }
 LOOK_TABS: dict[str, tuple[str, ...]] = {
     "Type": ("font", "readout", "gauge", "motion", "bounce"),
     "Surface": ("panels", "corners", "palette", "trim", "entrance", "arrange", "finish", "tint", "vignette"),
     "Cards": ("card_stages", "card_clock", "card_ladder", "card_callout", "card_captions"),
+    "Frame": ("camera", "trace"),
 }
 NUMBER_LABELS = {"opacity": "Opacity %", "blur": "Blur px", "refraction": "Refraction",
                  "dispersion": "Dispersion", "sheen": "Edge light"}
@@ -82,6 +84,9 @@ LOOK_TIPS = {
     "arrange": "Data floating over the picture, each block on its own card, or one scoreboard band",
     "entrance": "How callouts, the lower third and the poll come in",
     "trim": "Decoration on callouts and the poll",
+    "camera": "Where the camera sits: whole screen, above a band holding the graphics (nothing covers "
+              "the picture), or between letterbox bars",
+    "trace": "Each stage's altitude over the flight, drawn faintly across the picture (any theme)",
     "card_stages": "Stage gauges on their own card (auto: when Arrange is widgets)",
     "card_clock": "Clock and timeline on their own card (auto: when Arrange is widgets)",
     "card_ladder": "Altitude ladder on its own card (auto: when Arrange is widgets)",

@@ -298,13 +298,14 @@ def test_gauge_data_cards_and_glass(page):
 
 
 DESIGNS = ("flightdeck", "documentary", "apollo", "aurora", "tower", "onboard", "holo", "blueprint",
-           "newsroom", "jumbotron")
+           "newsroom", "jumbotron", "viewfinder", "rails")
 # Something in each design that only shows once it has drawn real flight data.
 DRAWN = {
     "flightdeck": "dz-flightdeck .fd-clock", "documentary": "dz-documentary .doc-fig .n",
     "apollo": "dz-apollo .apo-row:nth-child(2)", "aurora": "dz-aurora .au-clock",
     "tower": "dz-tower .tw-row .val", "onboard": "dz-onboard .ob-speed", "holo": "dz-holo .ho-alt b",
     "blueprint": "dz-blueprint .bp-block .w b", "newsroom": "dz-newsroom .nw-clock b", "jumbotron": None,
+    "viewfinder": "dz-viewfinder .vf-rec .tc", "rails": "dz-rails .rl-top .clk",
 }
 
 
@@ -348,10 +349,12 @@ def test_ladder_steady_and_clear_of_booster_card(page):
     until("document.querySelectorAll('#ladder text').length > 2")
     # Freeze the feed: same state over and over, as on the pad.
     js("window.__st = JSON.parse(JSON.stringify(HELIOS.state)); HELIOS.feed(window.__st); true")
+    js("window.__t0 = performance.now(); window.__iv = setInterval(() => HELIOS.feed(window.__st), 50); true")
+    until("performance.now() - window.__t0 > 800")  # let the smoothing settle first
     js("window.__n = 0; new MutationObserver((m) => { window.__n += m.length; })"
        ".observe(document.getElementById('ladder'),"
        " {childList: true, subtree: true, characterData: true}); true")
-    js("window.__t0 = performance.now(); window.__iv = setInterval(() => HELIOS.feed(window.__st), 50); true")
+    js("window.__t0 = performance.now(); true")
     until("performance.now() - window.__t0 > 1000")
     js("clearInterval(window.__iv); true")
     assert js("window.__n") == 0, "ladder rebuilt while nothing changed"
@@ -360,4 +363,24 @@ def test_ladder_steady_and_clear_of_booster_card(page):
     until("""(() => { const card = document.getElementById('orbit-booster').getBoundingClientRect();
         const t = [...document.querySelectorAll('#ladder text')].map((e) => e.getBoundingClientRect().bottom);
         return t.length && Math.max(...t) < card.top; })()""")
+    assert not errors, errors
+
+
+def test_frame_camera_band_and_altitude_traces(page):
+    """Look "camera: band" puts the picture above the graphics; "trace" draws each stage's
+    altitude over time on any theme (but not twice on aurora, which draws its own)."""
+    gs, view, js, until, errors = page
+    gs.send_command("overlay", "set_look", key="camera", value="band")
+    until("document.getElementById('stage').classList.contains('camera-band')")
+    until("document.querySelector('#cams > .program').offsetHeight == 1080 - 320")
+    gs.send_command("overlay", "set_theme", theme="newsroom")
+    until("document.querySelector('#cams > .program').offsetHeight == 1080 - 210")
+    gs.send_command("overlay", "set_look", key="camera", value="full")
+    until("document.querySelector('#cams > .program').offsetHeight == 1080")
+    gs.send_command("overlay", "set_look", key="trace", value="grid")
+    until("getComputedStyle(document.getElementById('trace')).display != 'none'")
+    until("(HELIOS.state.vehicle.sustainer || {}).phase !== 'pad'", timeout=20000)
+    until(_painted("#stage").replace("'#stage canvas'", "'#trace'") + " > 0", timeout=20000)
+    gs.send_command("overlay", "set_theme", theme="aurora")
+    until("getComputedStyle(document.getElementById('trace')).display == 'none'")
     assert not errors, errors

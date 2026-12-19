@@ -57,7 +57,7 @@ from .recorders import _json_default
 WEB_DIR = Path(__file__).with_name("overlay_web")
 #: orbit/hud/minimal are the originals; the rest are complete designs (overlay_designs*.js).
 THEMES = ("orbit", "hud", "minimal", "flightdeck", "documentary", "apollo", "aurora", "tower", "onboard",
-          "holo", "blueprint", "newsroom", "jumbotron")
+          "holo", "blueprint", "newsroom", "jumbotron", "viewfinder", "rails")
 LAYOUTS = ("full", "pip", "split")
 ELEMENTS = ("clock", "timeline", "stages", "map", "attitude", "callouts", "countdown", "brand",
             "live", "lower_third", "ladder", "explainers", "captions", "poll", "milestones")
@@ -97,6 +97,11 @@ LOOKS: dict[str, tuple[str, ...]] = {
     "entrance": ("slide", "wipe", "pop", "fade"),
     #: Decoration of callouts and the poll.
     "trim": ("bar", "top", "brackets", "stripes", "none"),
+    #: Where the camera sits: the whole screen, above a band the graphics live in (nothing
+    #: covers the picture), or between letterbox bars.
+    "camera": ("full", "band", "letterbox"),
+    #: Each stage's altitude over time, drawn faintly behind the graphics (any theme).
+    "trace": ("off", "faint", "glow", "grid"),
     #: Which blocks sit on their own card ("widget"): auto follows ``arrange``.
     "card_stages": ("auto", "on", "off"),
     "card_clock": ("auto", "on", "off"),
@@ -149,6 +154,10 @@ LOOK_PRESETS: dict[str, dict[str, str]] = {
     "telemetry": {"font": "space", "corners": "cut", "panels": "smoked", "palette": "midnight", "opacity": 45,
                   "trim": "brackets", "readout": "stepped", "entrance": "wipe", "arrange": "widgets",
                   "gauge": "dial", "motion": "physical"},
+    # The picture stays clear: graphics in a band under the camera, the flight traced faintly.
+    "clear_view": {"camera": "band", "trace": "grid", "panels": "none", "vignette": "none"},
+    "cinema": {"camera": "letterbox", "trace": "glow", "font": "geometric", "panels": "none",
+               "vignette": "light"},
 }
 
 
@@ -731,10 +740,12 @@ class OverlayServer(Plugin):
                 self.latest.setdefault(cat, {})[name] = m.data
                 if cat == "vehicle" and isinstance(m.data, dict):
                     self._track(name, m.data)
+                    self._profile(name, m.data)
                 if cat == "mission" and m.data.get("mode") == "idle" and not m.data.get("events"):
                     self._revert = None
                     self.milestones = []
                     self.tracks = {}
+                    self.profiles = {}
 
     def _announce_audio(self, d: Any) -> None:
         """Announcer line rendered to a WAV: the page plays it (voice on the stream)."""
@@ -753,6 +764,23 @@ class OverlayServer(Plugin):
             {"id": d["id"], "url": f"/audio/{key}.wav", "t_wall": d.get("t_wall"),
              "kind": d.get("kind"), "priority": d.get("priority", 50),
              "max_age": d.get("max_age", 10.0)}])[-10:]
+
+    def _profile(self, v: str, st: dict[str, Any]) -> None:
+        """Altitude and speed over time per stage ([t_wall, alt, speed], 4 per second at
+        most) for pages that join late: the altitude traces then show the whole flight."""
+        alt = st.get("alt_agl")
+        if alt is None or st.get("phase") in (None, "pad"):
+            return
+        prof = getattr(self, "profiles", None)
+        if prof is None:
+            prof = self.profiles = {}
+        pr = prof.setdefault(v, [])
+        now = time.time()
+        if pr and now - pr[-1][0] < 0.25:
+            return
+        pr.append([round(now, 2), round(float(alt), 1), round(float(st.get("speed") or 0.0), 1)])
+        if len(pr) > 8000:
+            del pr[::2]
 
     def _track(self, v: str, st: dict[str, Any]) -> None:
         """Flight path per stage ([lon, lat, alt_agl], thinned) for pages that join late."""
@@ -880,6 +908,7 @@ class OverlayServer(Plugin):
             web.get("/audio/{id}.wav", self._audio),
             web.get("/replay/{id}.mjpg", self._replay_mjpeg),
             web.get("/api/tracks", self._api_tracks),
+            web.get("/api/profile", self._api_profile),
         ])
         runner = web.AppRunner(app)
         await runner.setup()
@@ -958,6 +987,11 @@ class OverlayServer(Plugin):
     async def _api_tracks(self, request: web.Request) -> web.Response:
         with self._lock:
             data = {k: list(v) for k, v in getattr(self, "tracks", {}).items()}
+        return web.Response(text=json.dumps(data), content_type="application/json")
+
+    async def _api_profile(self, request: web.Request) -> web.Response:
+        with self._lock:
+            data = {k: list(v) for k, v in getattr(self, "profiles", {}).items()}
         return web.Response(text=json.dumps(data), content_type="application/json")
 
     async def _api_director(self, request: web.Request) -> web.Response:

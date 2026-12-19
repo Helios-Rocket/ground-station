@@ -117,6 +117,81 @@
   };
   const define = window.HELIOS_DESIGNS.define;
 
+  // ================================================== ALTITUDE TRACES
+  // Any theme (look "trace"): each stage's altitude over the flight, drawn faintly across the
+  // camera picture behind the graphics. faint: thin lines; glow: lines of light; grid: faint
+  // lines with altitude hairlines and the flight events marked along the bottom.
+  const TR = { c: null, last: 0, scale: null };
+  const TRACE_RGB = { sustainer: [120, 200, 255], booster: [255, 170, 90] };
+  window.HELIOS_DESIGNS.trace = function (A, mode, dt, now) {
+    if (!TR.c) {
+      TR.c = H.canvas(null, "trace-canvas");
+      TR.c.canvas.id = "trace";
+      const st = document.getElementById("stage");
+      st.insertBefore(TR.c.canvas, document.getElementById("vignette").nextSibling);
+    }
+    const c = TR.c, el = c.canvas;
+    const on = mode && mode !== "off" && A.D.theme !== "aurora";
+    el.style.display = on ? "" : "none";
+    if (!on || now - TR.last < 33) return;
+    const step = (now - TR.last) / 1000;
+    TR.last = now;
+    // The picture's area (the camera may sit above a band, or between letterbox bars).
+    const prog = document.querySelector("#cams > .program");
+    const top = Math.max((prog ? prog.offsetTop : 0) + 130, A.D.layout === "pip" ? 330 : 0), GY = (prog ? prog.offsetTop + prog.offsetHeight : 1080) - 34;
+    const tn = A.nowT(), prof = A.profile;
+    let hi = 300, t0 = Infinity;
+    for (const v of A.STAGES) for (const p of prof[v] || []) { hi = Math.max(hi, p[1]); t0 = Math.min(t0, p[0]); }
+    TR.scale = A.ease("trace.sc", hi * 1.15, Math.min(step, 0.25), 1.5);
+    const tStart = isFinite(t0) ? Math.max(t0 - 3, tn - 600) : tn - 30, span = Math.max(30, tn - tStart);
+    const X0 = 110, X1 = 1790;
+    const X = (t) => X0 + (t - tStart) / span * (X1 - X0), Y = (a) => GY - Math.max(0, a) / TR.scale * (GY - top);
+    c.clearRect(0, 0, 1920, 1080);
+    if (mode === "grid") {
+      const st = H.nice(H.altU(A, TR.scale) / 4), unit = H.altUnit(A).toLowerCase();
+      c.font = "500 15px Jost, sans-serif"; c.textBaseline = "bottom"; c.lineWidth = 1;
+      for (let k = 1; k * st < H.altU(A, TR.scale); k++) {
+        const y = Y(k * st * (A.units === "metric" ? 1 : FT));
+        c.strokeStyle = "rgba(255,255,255,.12)"; c.beginPath(); c.moveTo(X0, y); c.lineTo(X1, y); c.stroke();
+        c.fillStyle = "rgba(255,255,255,.45)"; c.fillText(`${(k * st).toLocaleString("en-US")} ${unit}`, X0 + 4, y - 3);
+      }
+      const m = A.mission();
+      c.textAlign = "center"; c.textBaseline = "top";
+      let lastX = -1e9;
+      for (const e of (m && m.events) || []) {
+        if (m.t0 == null) break;
+        const x = X(m.t0 + e.t_plus);
+        if (x < X0) continue;
+        c.strokeStyle = "rgba(255,255,255,.18)"; c.beginPath(); c.moveTo(x, GY); c.lineTo(x, GY + 8); c.stroke();
+        if (x - lastX > 90) { c.fillStyle = "rgba(255,255,255,.5)"; c.fillText(A.eventName(e).toUpperCase(), x, GY + 10); lastX = x; }
+      }
+      c.textAlign = "left";
+    }
+    const glow = mode === "glow";
+    if (glow) c.globalCompositeOperation = "lighter";
+    for (const v of A.STAGES) {
+      const pts = (prof[v] || []).filter((p) => p[0] >= tStart).map((p) => [X(p[0]), Y(p[1])]);
+      if (pts.length < 2) continue;
+      const [R, G, B] = TRACE_RGB[v];
+      const passes = glow ? [[14, .07], [6, .16], [2, .7]] : [[4, .22, "0,0,0"], [2, .5]];
+      for (const [w, a, rgb] of passes) {
+        c.strokeStyle = `rgba(${rgb || `${R},${G},${B}`},${a})`; c.lineWidth = w; c.lineJoin = "round";
+        c.beginPath(); c.moveTo(pts[0][0], pts[0][1]);
+        for (const p of pts) c.lineTo(p[0], p[1]);
+        c.stroke();
+      }
+      const h = pts[pts.length - 1];
+      c.fillStyle = `rgba(${R},${G},${B},${glow ? .9 : .7})`;
+      c.beginPath(); c.arc(h[0], h[1], glow ? 5 : 3.5, 0, 7); c.fill();
+      if (glow) {
+        const g = c.createRadialGradient(h[0], h[1], 0, h[0], h[1], 36);
+        g.addColorStop(0, `rgba(${R},${G},${B},.5)`); g.addColorStop(1, `rgba(${R},${G},${B},0)`);
+        c.fillStyle = g; c.beginPath(); c.arc(h[0], h[1], 36, 0, 7); c.fill();
+      }
+    }
+    c.globalCompositeOperation = "source-over";
+  };
+
   // ====================================================== 1. FLIGHT DECK
   // A fighter-jet head-up display in phosphor green: speed and altitude tapes, a pitch
   // ladder with a flight-path marker, and an event tape across the top instead of a heading.

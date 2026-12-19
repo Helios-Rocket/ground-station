@@ -219,6 +219,28 @@ def test_tracks_api_keeps_the_flight_path(overlay):
     assert wait_for(lambda: get_json(base + "/api/tracks") == {})
 
 
+def test_profile_api_keeps_altitude_over_time(overlay):
+    """Altitude and speed over time per stage (for the traces of pages that join late):
+    nothing on the pad, at most four samples a second, cleared with a new flight."""
+    gs, ov, base = overlay()
+    gs.bus.publish("vehicle.booster", {"phase": "pad", "alt_agl": 0.0, "speed": 0.0}, source="flight")
+    for i in range(3):
+        if i:
+            time.sleep(0.3)
+        gs.bus.publish("vehicle.sustainer", {"phase": "boost", "alt_agl": 100.0 * i, "speed": 50.0},
+                       source="flight")
+    assert wait_for(lambda: len(get_json(base + "/api/profile").get("sustainer", [])) == 3)
+    prof = get_json(base + "/api/profile")
+    assert "booster" not in prof
+    t, alt, spd = prof["sustainer"][-1]
+    assert abs(t - time.time()) < 5 and alt == 200.0 and spd == 50.0
+    gs.bus.publish("vehicle.sustainer", {"phase": "boost", "alt_agl": 300.0}, source="flight")  # too soon
+    time.sleep(0.1)
+    assert len(get_json(base + "/api/profile")["sustainer"]) == 3
+    gs.bus.publish("mission.flight", {"mode": "idle", "events": []}, source="flight")
+    assert wait_for(lambda: get_json(base + "/api/profile") == {})
+
+
 def test_look_presets_keys_and_validation(overlay):
     from helios_gs.sinks.overlay import LOOK_PRESETS, LOOKS
 

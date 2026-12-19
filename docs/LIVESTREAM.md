@@ -25,7 +25,7 @@ stream doesn't drop.
 
 ## Designed themes
 
-Ten more themes, each a complete design with its own layout, type and motion (not a recolour
+Twelve more themes, each a complete design with its own layout, type and motion (not a recolour
 of the ones above). Pick them from the same **Theme** list. They keep the shared parts
 (callouts, lower third, countdown, captions, poll), restyled to match, and they obey the
 element switches (Stages, Clock, Timeline, Map...), the units and the dropout hiding.
@@ -42,6 +42,8 @@ element switches (Stages, Clock, Timeline, Map...), the units and the dropout hi
 | **blueprint** | Engineering drawings | The rocket in side profile with leader-line labels: the booster drifts away at separation, the motors show flames while burning, the chute opens. An elevation view with live dimension lines for each stage's altitude and apogee, and a drawing title block holding the numbers (sheet = phase, revision = events so far). |
 | **newsroom** | Cable news | A headline strap written from the flight ("STAGES SEPARATE HIGH ABOVE THE DESERT", "SUSTAINER COASTING PAST 45,000 FT"), a BREAKING NEWS tab after each event, and a ticker scrolling every stage's numbers and the next expected event. |
 | **jumbotron** | Stadium LED boards | Real dot-matrix lettering (lit and unlit LEDs): a big scoreboard with altitude, clock and speed, a scrolling marquee, and a full-board flash cheering each event. |
+| **viewfinder** | Cinema camera viewfinders | Only the frame: corner brackets, a blinking REC and a running timecode, each stage's numbers tucked in the bottom corners, level meters for g and dynamic pressure (with peak hold) and an electronic level that tilts with the roll. |
+| **rails** | (edges only) | An altitude rail up each side (sustainer left, booster right, on one scale so they compare honestly) with the value riding the top of each, a hairline flight timeline along the bottom and a small clock. The whole middle is camera. |
 
 ![Flight deck](images/overlay_theme_flightdeck.jpg)
 ![Documentary](images/overlay_theme_documentary.jpg)
@@ -53,12 +55,30 @@ element switches (Stages, Clock, Timeline, Map...), the units and the dropout hi
 ![Blueprint](images/overlay_theme_blueprint.jpg)
 ![Newsroom](images/overlay_theme_newsroom.jpg)
 ![Jumbotron](images/overlay_theme_jumbotron.jpg)
+![Viewfinder](images/overlay_theme_viewfinder.jpg)
+![Rails](images/overlay_theme_rails.jpg)
 
-Aurora draws what it has seen since the page opened, so load the overlay in OBS before liftoff.
+Aurora and the altitude traces get the flight so far from the station, so a page opened mid-flight still draws it all.
 
 The **Look** settings below (fonts, readouts, panels, palettes, cards) style the original three
 themes; a designed theme brings its own type and materials. The finishes (grain, CRT) and the
 vignette apply to every theme.
+
+## Keeping the camera clear: frame and altitude traces
+
+Two look settings (Stream panel, **Look → Frame**) work with every theme:
+
+| Setting | Values | What it does |
+|---|---|---|
+| `camera` | **full** (default), band, letterbox | *band*: the picture sits above a dark band and the theme's gauges, strap or board live in the band, so nothing covers the camera. Each theme sizes its own band. *letterbox*: the same, plus a bar across the top. |
+| `trace` | **off** (default), faint, glow, grid | Each stage's altitude over the whole flight, drawn faintly across the picture behind the graphics. *faint*: thin lines; *glow*: lines of light; *grid*: faint lines with altitude hairlines and the events marked along the bottom. Aurora draws its own and ignores this. |
+
+Look presets `clear_view` (band + grid trace, no panels) and `cinema` (letterbox + glowing
+trace, geometric type) start from these.
+
+![Orbit with camera: band and trace: grid](images/overlay_frame_band_grid.jpg)
+
+![Apollo with camera: letterbox and trace: glow](images/overlay_frame_letterbox_glow.jpg)
 
 ## Layouts
 
@@ -134,6 +154,8 @@ Presets set every aspect at once. Aspects a preset doesn't name go back to their
 | `scoreboard` | Deep blue scorebar band, poster type, rolling odometers, hazard stripes |
 | `field_notes` | Typewriter on paper cards, corner brackets, grain |
 | `telemetry` | Wide technical type, smoked chamfered cards, dials, stepped readouts |
+| `clear_view` | Camera above a graphics band, grid altitude traces, no panels |
+| `cinema` | Letterboxed camera, glowing altitude traces, geometric type |
 
 ![Mission control look](images/overlay_look_mission_control.jpg)
 
@@ -347,6 +369,7 @@ Example: `http://127.0.0.1:8765/?theme=minimal&bg=transparent&lock=1`.
 | `/video/<camera>.mjpg`, `.jpg` | Live camera stream / latest frame |
 | `/tiles/{z}/{x}/{y}` | Offline map tiles |
 | `/api/tracks` | Flight path so far per stage (`[lon, lat, alt]`), so a page opened mid-flight draws the whole track |
+| `/api/profile` | Altitude and speed over time per stage (`[t_wall, alt, speed]`, 4 per second at most) for the altitude traces |
 | `/replay/<id>.mjpg` | A replay clip, paced at its playback speed |
 | `/brand/logo` | The configured logo |
 

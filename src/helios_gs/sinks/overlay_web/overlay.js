@@ -853,6 +853,16 @@
     }
   }
   // Pages that open mid-flight get the path so far from the server.
+  // Altitude and speed over time per stage ([t_wall, alt, speed]), for the altitude traces and
+  // aurora: the server's copy covers the flight before this page opened.
+  const profile = { sustainer: [], booster: [] };
+  fetch("/api/profile").then((r) => r.json()).then((d) => {
+    for (const v of STAGES) {
+      if (!d[v] || !d[v].length) continue;
+      const mine = profile[v], t0 = mine.length ? mine[0][0] : Infinity;
+      profile[v] = d[v].filter((p) => p[0] < t0).concat(mine);
+    }
+  }).catch(() => {});
   fetch("/api/tracks").then((r) => r.json()).then((d) => {
     for (const v of STAGES) if (d[v] && d[v].length > tracks[v].length) tracks[v] = d[v].slice();
   }).catch(() => {});
@@ -987,6 +997,7 @@
   };
   const DA = { veh, rawVeh, mission, tPlus, fmtClock, U, ease, rd, fx, fmtInt, isLost, svg, setTxt,
     STAGES, TITLES, PHASES, EVENT_NAMES, EXPLAIN, QTY, G0, spark, tracks, focusVeh, dataCfg,
+    get profile() { return profile; },
     get COLORS() { return COLORS; }, get S() { return S; }, get D() { return D; }, get units() { return UNITS; },
     nowT: () => Date.now() / 1000 + serverSkew,
     gaugeMax: (v) => (S && S.site && S.site.gauge_max && S.site.gauge_max[v]) || { alt: 30000, speed: 1000 },
@@ -1015,7 +1026,7 @@
         if (now - slow > 200) { slow = now; drawMap(); drawSparks(); drawTicker(); }
       } else if (DZ && DZ.has(D.theme)) DZ.draw(D.theme, DA, dt, now);
       else drawMinimal(dt);
-      if (DZ) DZ.sync(D.theme);
+      if (DZ) { DZ.sync(D.theme); DZ.trace(DA, LK ? LK.LOOK.trace : "off", dt, now); }
       drawCountdown(m);
       drawCallout(now);
       drawReplay();
@@ -1045,6 +1056,11 @@
         if (!sp.length || t - sp[sp.length - 1][0] > 0.5) sp.push([t, st.alt_agl]);
         while (sp.length && sp[0][0] < t - 180) sp.shift();
       }
+      if (st.alt_agl != null && st.phase && st.phase !== "pad") {
+        const pr = profile[v];
+        if (!pr.length || t - pr[pr.length - 1][0] >= 0.25) pr.push([t, st.alt_agl, st.speed || 0]);
+        if (pr.length > 8000) pr.splice(0, 2000);
+      }
       if (st.lat != null) {
         const tr = tracks[v], last = tr[tr.length - 1];
         if (!last || Math.abs(last[0] - st.lon) + Math.abs(last[1] - st.lat) > 2e-5
@@ -1054,7 +1070,7 @@
     }
     const m = mission();
     if (m && m.mode === "idle" && !(m.events || []).length) {
-      for (const v of STAGES) { tracks[v].length = 0; spark[v].length = 0; }
+      for (const v of STAGES) { tracks[v].length = 0; spark[v].length = 0; profile[v].length = 0; }
     }
   }
 
