@@ -140,6 +140,14 @@ flowchart LR
 | Status | 1 | Publishes health once per second |
 | UI | main thread | **Pull model**: a 20 Hz timer drains subscriptions. No Qt calls ever come from worker threads. |
 
+Python's cycle garbage collector runs only on the UI thread while the window is open
+([ui/qt/gc_guard.py](../src/helios_gs/ui/qt/gc_guard.py)). Automatic collection is off; a
+timer runs young collections every 250 ms and a full one every minute. Startup objects are
+frozen so full collections skip them. The reason: when a worker thread collected a Qt object,
+PySide passed the C++ delete to the UI thread, and deleting pyqtgraph's menus that way could
+deadlock and freeze the window for good. With the full 100 Hz sim, each collection takes under
+2 ms.
+
 Startup and shutdown order matters, and the stress tests found bugs in both:
 
 - Sinks start **before** sources, so the first bytes are recorded.

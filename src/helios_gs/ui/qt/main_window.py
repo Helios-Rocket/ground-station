@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 
 from ..api import StationAPI
 from . import setups, theme
+from .gc_guard import MainThreadGC
 from .header import HeaderBar
 from .options import OptionsDialog
 from .panel_poll import PollPanel
@@ -645,6 +646,10 @@ def run(api: StationAPI) -> int:
     theme.apply(app, getattr(api.ui_settings, "theme", "dark"))
     win = MainWindow(api)
     win.show()
+    # Garbage collection only on this thread: see gc_guard (avoids a PySide deadlock).
+    collector = MainThreadGC()
+    collector.start()
+    app.aboutToQuit.connect(collector.stop)
     # Ctrl+C / SIGTERM close the window cleanly. Python only runs signal
     # handlers between bytecodes; the panel timer guarantees that happens.
     for sig in (signal.SIGINT, signal.SIGTERM):
