@@ -290,6 +290,7 @@ class StreamPanel(Panel):
             from PySide6.QtWebEngineWidgets import QWebEngineView
 
             self.preview = QWebEngineView()
+            self.preview.page().setAudioMuted(True)  # the voice belongs to OBS, not a second copy here
             self.preview.setMinimumHeight(180)
             self.preview.load(QUrl(self.url))
             self.preview_holder.addWidget(self.preview)

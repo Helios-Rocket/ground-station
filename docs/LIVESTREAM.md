@@ -331,10 +331,14 @@ stream and the recording. You don't need to capture the laptop's audio, and the 
 leak into the stream through a microphone. To hear the stream mix in your headphones, set that
 source's monitoring to *Monitor and Output* in OBS (Advanced Audio Properties).
 
+Only OBS plays the voice clips. The Stream panel preview and ordinary browser tabs stay silent,
+so you never hear a second copy; add `?audio=1` to the page URL to hear it in a browser anyway.
+When the flight is recycled (a Sim panel restart or jump, or a scrub), the announcer drops
+everything waiting, cuts off the line it's speaking, and the page does the same.
+
 The stream voice has its own worker, so it never waits for the laptop speakers. It starts about
 half a second after a line is announced, the time it takes to render it. The page uses the same
-priorities and freshness limits, and plays slightly faster while it has a backlog. A page opened in a normal browser tab plays nothing until you click it
-(browser autoplay rules); OBS has no such restriction.
+priorities and freshness limits, and plays slightly faster while it has a backlog. 
 
 ## Customising the page
 

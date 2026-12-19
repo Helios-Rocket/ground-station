@@ -785,13 +785,26 @@
   // Announcer voice (event.announce_audio): plays each new line once, so the voice is part of
   // the OBS Browser Source audio. Same rules as the announcer: the most important fresh line
   // first (priority), and a line older than its max_age is skipped rather than played late.
-  // Lines from before the page loaded are skipped.
+  // Lines from before the page loaded are skipped. Only OBS plays them (window.obsstudio),
+  // or a page opened with ?audio=1: previews and browser tabs stay silent, so the voice is
+  // never heard twice. A flush (flight recycled) stops the clip playing and drops the queue.
+  const AUDIO_ON = Q.get("audio") === "1" || (!!window.obsstudio && Q.get("audio") !== "0");
   let audioSeen = null;
   let audioQueue = [];
   let audioBusy = false;
+  let audioEl = null;
+  let audioFlush;
   const clipAge = (a) => Date.now() / 1000 + serverSkew - (a.t_wall || 0);
   function queueAudio() {
-    const list = (S && S.audio) || [];
+    if (!AUDIO_ON) return;
+    const flush = S ? S.audio_flush : null;
+    if (audioFlush !== undefined && flush !== audioFlush) {
+      audioQueue = [];
+      if (audioEl) { audioEl.onended = audioEl.onerror = null; audioEl.pause(); audioEl = null; }
+      audioBusy = false;
+    }
+    audioFlush = flush;
+    const list = ((S && S.audio) || []).filter((a) => !flush || (a.t_wall || 0) >= flush);
     const newest = list.length ? list[list.length - 1].id : 0;
     if (audioSeen === null) { audioSeen = newest; return; }
     if (newest < audioSeen) audioSeen = 0; // station restarted: ids start again
@@ -813,9 +826,9 @@
     const a = nextClip();
     if (!a) return;
     audioBusy = true;
-    const el = new Audio(a.url);
+    const el = audioEl = new Audio(a.url);
     if (audioQueue.length) el.playbackRate = 1.12; // catching up
-    const next = () => { audioBusy = false; playAudio(); };
+    const next = () => { audioBusy = false; audioEl = null; playAudio(); };
     el.onended = next;
     el.onerror = next;
     el.play().catch(next); // a normal browser tab may block autoplay; OBS does not
@@ -897,5 +910,5 @@
   }
   connect();
   window.HELIOS = { get state() { return S; }, get director() { return D; }, fmtClock, U, renderTimeline, scenes,
-                    get audioSeen() { return audioSeen; } };
+                    get audioSeen() { return audioSeen; }, AUDIO_ON };
 })();

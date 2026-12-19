@@ -412,6 +412,9 @@ class OverlayServer(Plugin):
                         self.caption = m.data
                     elif name == "announce_audio":
                         self._announce_audio(m.data)
+                    elif name == "announce_flush":
+                        self.audio_flush = (m.data or {}).get("t_wall")
+                        self.audio = []
                     else:
                         self._on_event(m.data)
                     continue
@@ -427,6 +430,8 @@ class OverlayServer(Plugin):
         """Announcer line rendered to a WAV: the page plays it (voice on the stream)."""
         if not isinstance(d, dict) or "id" not in d or "file" not in d:
             return
+        if (d.get("t_wall") or 0) < (getattr(self, "audio_flush", None) or 0):
+            return  # announced before the flight was recycled
         files = getattr(self, "_audio_files", None)
         if files is None:
             files = self._audio_files = {}
@@ -498,6 +503,7 @@ class OverlayServer(Plugin):
         snap["milestones"] = list(getattr(self, "milestones", []))
         snap["caption"] = getattr(self, "caption", None)
         snap["audio"] = list(getattr(self, "audio", []))
+        snap["audio_flush"] = getattr(self, "audio_flush", None)
         out = json.dumps(snap, default=_json_default)
         self._state_cache = (now, out)
         return out

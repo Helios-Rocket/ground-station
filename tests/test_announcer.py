@@ -310,3 +310,28 @@ def test_stream_voice_does_not_wait_for_the_speakers(make_station, tmp_path):
     assert wait_for(lambda: (got.extend(m.data for m in audio.drain()), len(got) == 3)[1], timeout=5)
     assert time.monotonic() - t0 < 2.5  # all rendered while the speakers still say "one"
     assert [g["text"] for g in got] == ["one", "two", "three"] and got[0]["priority"] == 65
+
+
+def test_recycle_flushes_the_voice(make_station):
+    port = free_port()
+    gs = make_station([{"name": "ann", "type": "announcer", "engine": "command", "output": "both",
+                        "command": ["sh", "-c", "sleep 5", "{text}"],
+                        "render": [sys.executable, "-c", WAV_WRITER, "{file}", "{text}"]},
+                       {"name": "overlay", "type": "overlay", "port": port}])
+    flush = gs.bus.subscribe("event.announce_flush")
+    gs.start()
+    ann, ov = gs.plugin("ann"), gs.plugin("overlay")
+    mission(gs, "flight", 1.0, events=[{"event": "liftoff"}])
+    for text in ("one", "two", "three"):
+        gs.send_command("ann", "say", text=text)
+    assert wait_for(lambda: ann._proc is not None and '"/audio/3.wav"' in ov.state_json(), timeout=5)
+    assert len(ann.q) == 2  # "one" is being said; two waiting
+    mission(gs, "idle", None)  # recycled (sim restart / jump / scrub)
+    assert wait_for(lambda: ann._proc is None and len(ann.q) == 0, timeout=3)
+    assert ann.status.counters["flushed"] == 3 and flush.drain()
+    st = ov.state_json()
+    assert '"audio": []' in st and '"audio_flush": ' in st
+    old = {"id": 99, "file": "/nope.wav", "t_wall": time.time() - 60}
+    gs.bus.publish("event.announce_audio", old, source="x")  # rendered before the flush: ignored
+    time.sleep(0.2)
+    assert '"audio": []' in ov.state_json()

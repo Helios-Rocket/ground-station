@@ -150,6 +150,12 @@ class LineQueue:
             self.items = fresh
             return best, len(fresh)
 
+    def clear(self) -> int:
+        """Forget every waiting line; returns how many."""
+        with self._cv:
+            n, self.items = len(self.items), []
+            return n
+
     def __len__(self) -> int:
         return len(self.items)
 
@@ -626,6 +632,7 @@ class Announcer(Plugin):
             elif self.opts.holds and self._mode == "hold" and mode == "countdown":
                 self.announce("Count resumed.", "hold")
             if mode == "idle" and not d.get("events"):
+                self.flush()
                 self._said_events.clear()
                 self._stack_said.clear()
                 self._separated = False
@@ -670,6 +677,21 @@ class Announcer(Plugin):
             for q, on in ((self.q, self.speakers), (self.rq, self.streams)):
                 if on:
                     q.put(Line(now, caption_kind, text, e, prio, age))
+
+    def flush(self) -> None:
+        """The flight was recycled (restart, sim jump, scrub): stop talking about the old one.
+
+        Drops waiting lines, cuts off the line being spoken, and tells the overlay page
+        (``event.announce_flush``) to drop its clips too."""
+        n = self.q.clear() + self.rq.clear()
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            n += 1
+        self._flushed_at = time.time()
+        self.bus.publish("event.announce_flush", {"t_wall": self._flushed_at}, source=self.name)
+        if n:
+            self.count("flushed", n)
 
     def _flags(self) -> int:
         return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
@@ -726,6 +748,8 @@ class Announcer(Plugin):
         if not path.is_file() or path.stat().st_size < 100:
             self.count("errors")
             return
+        if line.t < getattr(self, "_flushed_at", 0.0):
+            return  # recycled while rendering
         self.count("stream_lines")
         self.bus.publish("event.announce_audio", {
             "id": self._n_audio, "file": str(path), "text": plain(line.text), "kind": line.kind,
