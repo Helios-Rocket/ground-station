@@ -24,7 +24,7 @@ from PySide6.QtGui import (
     QPolygonF,
     QRadialGradient,
 )
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from ...core.attitude import q_matrix
 from . import theme
@@ -508,6 +508,7 @@ class ArcGauge(QWidget):
                  accent: str = "#42a5f5", decimals: int = 0, parent: QWidget | None = None):
         super().__init__(parent)
         self.setMinimumSize(110, 110)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)  # fill the cell
         self.label, self.unit, self.lo, self.hi = label, unit, lo, hi
         self.accent = QColor(accent)
         self.decimals = decimals

@@ -112,7 +112,7 @@ Every panel has options, for example:
 | Panel | Options (YAML key) |
 |---|---|
 | Telemetry | show table (`show_table`) / graphs (`show_plots`), default "show last" (`window_s`), `line_width`, smooth lines (`antialias`), `legend`, `grid`, `table_font_pt`, auto-expand (`expand_new`) |
-| Trackers | hide trackers (`hidden`), `columns`, readout size (`angle_pt`), show the pointing drawing (`show_graphic`) / buttons (`show_controls`) / rocket row (`show_aim`) / details (`show_details`) |
+| Trackers | hide trackers (`hidden`), `columns` (0 = as many as fit side by side), readout size (`angle_pt`), show the pointing drawing (`show_graphic`) / buttons (`show_controls`) / rocket row (`show_aim`) / details (`show_details`) |
 | Radios | `hidden`, `columns`, `show_buttons`, reply lines (`message_lines`), quality colours (`good_pct`, `warn_pct`) |
 | Video | `hidden` cameras, `columns`, display `fps`, `keep_aspect`, `smooth` scaling, `show_titles`, tile size (`min_width`) |
 | Stream | `status_pt`, `show_buttons`, broadcast director (`show_director`), element toggles (`show_elements`), `show_urls`, embedded live `preview` |

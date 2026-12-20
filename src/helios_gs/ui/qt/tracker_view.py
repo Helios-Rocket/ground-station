@@ -38,7 +38,7 @@ class PointingView(QWidget):
         self.pad: tuple[float, float] | None = None
         self.north = 0.0
         self.alive = False
-        self.setMinimumSize(200, 110)
+        self.setMinimumSize(150, 100)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setToolTip(__doc__.split("\n\n", 1)[1])
 
@@ -62,15 +62,22 @@ class PointingView(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        size = min(h - 4, (w - 12) / 2)
+        across = min(h - 4, (w - 12) / 2)  # the two dials side by side, or one above the other
+        down = min(w - 4, (h - 12) / 2)
+        size = max(across, down)
         r = size / 2 - 10
         f = QFont(self.font())
         f.setPointSizeF(max(7.0, r / 7))
         f.setBold(True)
         p.setFont(f)
-        gap = (w - 2 * size) / 3
-        self._compass(p, QPointF(gap + size / 2, h / 2), r)
-        self._side(p, QPointF(2 * gap + 1.5 * size, h / 2), r)
+        if across >= down:
+            gap = (w - 2 * size) / 3
+            centres = (QPointF(gap + size / 2, h / 2), QPointF(2 * gap + 1.5 * size, h / 2))
+        else:
+            gap = (h - 2 * size) / 3
+            centres = (QPointF(w / 2, gap + size / 2), QPointF(w / 2, 2 * gap + 1.5 * size))
+        self._compass(p, centres[0], r)
+        self._side(p, centres[1], r)
         p.end()
 
     @staticmethod

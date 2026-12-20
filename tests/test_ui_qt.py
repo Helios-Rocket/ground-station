@@ -108,6 +108,8 @@ def test_tracker_sliders_move_from_the_trackers_zero(qtbot, window):
     p = gs.plugin("tracker_booster")
     gs.send_command("tracker_booster", "enable")
     qtbot.waitUntil(lambda: p.state["device_state"] not in ("disabled", "unknown"), timeout=3000)
+    gs.send_command("tracker_booster", "set_invert", az=False, el=False)  # whatever sim.yaml says
+    qtbot.waitUntil(lambda: not any(p.state["invert"].values()), timeout=3000)
     az, el = w.sliders
     assert (az.minimum(), az.maximum()) == (-1800, 1800)  # from the tracker's zero: no seam
     for v in range(0, -500, -50):  # a drag: many changes, few commands

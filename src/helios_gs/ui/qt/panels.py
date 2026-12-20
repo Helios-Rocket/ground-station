@@ -8,6 +8,7 @@ not visible.
 from __future__ import annotations
 
 import logging
+import math
 import time
 from dataclasses import asdict, dataclass, field
 from fnmatch import fnmatchcase
@@ -18,6 +19,7 @@ import pyqtgraph as pg  # noqa: E402  (after PySide6 so pyqtgraph picks the bind
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPixmap
 from PySide6.QtWidgets import (
+    QAbstractScrollArea,
     QBoxLayout,
     QCheckBox,
     QComboBox,
@@ -195,7 +197,11 @@ class Panel(QWidget):
 
 
 def regrid(grid: QGridLayout, widgets: list[QWidget], columns: int) -> None:
-    """Lay ``widgets`` out in ``columns`` columns (re-callable when options change)."""
+    """Lay ``widgets`` out in ``columns`` columns (re-callable when options change).
+
+    Rows holding something that can use more height (a gauge, a drawing) share the spare
+    height; otherwise it goes below the last row, so fixed-size content stays at the top.
+    """
     while grid.count():
         item = grid.takeAt(0)
         if item.widget() is not None and item.widget() not in widgets:
@@ -203,10 +209,22 @@ def regrid(grid: QGridLayout, widgets: list[QWidget], columns: int) -> None:
     for r in range(grid.rowCount()):
         grid.setRowStretch(r, 0)
     columns = max(1, columns)
+    rows = math.ceil(len(widgets) / columns) if widgets else 0
+    grows = [False] * rows
     for i, w in enumerate(widgets):
         grid.addWidget(w, i // columns, i % columns)
         w.show()
-    grid.setRowStretch(len(widgets) // columns + 1, 1)
+        grows[i // columns] |= _grows_vertically(w)
+    for r, g in enumerate(grows):
+        grid.setRowStretch(r, 1 if g else 0)
+    grid.setRowStretch(rows, 0 if any(grows) else 1)
+
+
+def _grows_vertically(w: QWidget) -> bool:
+    if w.sizePolicy().verticalPolicy() in (QSizePolicy.Policy.Expanding, QSizePolicy.Policy.MinimumExpanding):
+        return True
+    lay = w.layout()
+    return lay is not None and bool(lay.expandingDirections() & Qt.Orientation.Vertical)
 
 
 # ------------------------------------------------------------------- telemetry
@@ -699,7 +717,7 @@ class TrackerWidget(QGroupBox):
         # --- readouts: rows NOW / COMMANDED / ROCKET / SERVOS, columns az and el
         self.view = PointingView(VEHICLE_COLORS.get(veh, "#4fc3f7"))
         grid = QGridLayout()
-        grid.setHorizontalSpacing(10)
+        grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(2)
         self.cells: dict[str, tuple[QLabel, QLabel]] = {}
         rows = (("now", "POINTING", "#f5f5f5"), ("cmd", "COMMANDED", "#ffb300"),
@@ -724,7 +742,7 @@ class TrackerWidget(QGroupBox):
         self.where.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.where.setMinimumWidth(1)
         grid.addWidget(self.where, len(rows) + 1, 0, 1, 3)
-        grid.setColumnStretch(3, 1)
+        grid.setRowStretch(len(rows) + 2, 1)  # numbers stay together at the top
         # Drawing beside the numbers when there is room, above them when the tracker is narrow.
         self.body = body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         body.addWidget(self.view, 1)
@@ -733,7 +751,7 @@ class TrackerWidget(QGroupBox):
         # --- controls
         btns = QHBoxLayout()
         for label, cmd in (("Enable", "enable"), ("Disable", "disable"), ("Stop", "stop"),
-                           ("Home", "home"), ("Reset", "reset"), ("Status", "status")):
+                           ("Home", "home"), ("Reset", "reset")):  # (STATUS goes every second anyway)
             b = QPushButton(label)
             b.clicked.connect(lambda _=False, c=cmd: self._send(c))
             btns.addWidget(b)
@@ -749,6 +767,9 @@ class TrackerWidget(QGroupBox):
         prow.addWidget(QLabel("El°"))
         prow.addWidget(self.el_in)
         prow.addWidget(point)
+        prow.addStretch()
+        for spin in (self.az_in, self.el_in):
+            spin.setMaximumWidth(QFontMetrics(spin.font()).horizontalAdvance("−888.88") + 40)
         # Servo polarity: a servo mounted the other way round turns the wrong way.
         self.invert: dict[str, QCheckBox] = {}
         for axis in ("az", "el"):
@@ -757,7 +778,6 @@ class TrackerWidget(QGroupBox):
                           f"Saved as invert_{axis} in the config file.")
             cb.toggled.connect(lambda on, a=axis: self._set_invert(a, on))
             self.invert[axis] = cb
-            prow.addWidget(cb)
 
         # Sliders (bench testing): drag and the tracker follows, at most 10 commands a second.
         # Both are relative to the tracker's own zero (AXES), never to north: az 0 = where the
@@ -773,12 +793,14 @@ class TrackerWidget(QGroupBox):
             sl.setToolTip(f"{axis} from the tracker's zero (not from north)")
             sl.valueChanged.connect(self._slide_moved)
             lab = QLabel(f"{axis} 0.0°")
-            lab.setFixedWidth(QFontMetrics(lab.font()).horizontalAdvance("Az −180.0°") + 8)
+            lab.setFixedWidth(QFontMetrics(lab.font()).horizontalAdvance("Az −180.0°") + 4)
             lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.sliders.append(sl)
             self.slide_labels.append(lab)
             srow.addWidget(lab)
             srow.addWidget(sl, 1)
+        for cb in self.invert.values():
+            srow.addWidget(cb)
         self._slide_timer = QTimer(self)
         self._slide_timer.setSingleShot(True)
         self._slide_timer.setInterval(100)
@@ -805,11 +827,11 @@ class TrackerWidget(QGroupBox):
         lay.addWidget(self.controls)
         lay.addWidget(self.info)
         self.err = ""
-        self.configure(22, True, True, True)
+        self.configure(18, True, True, True)
         self.update_state({})
 
     def resizeEvent(self, e: Any) -> None:  # noqa: N802 - Qt API
-        wide = e.size().width() >= self.view.minimumWidth() + self.body.itemAt(1).minimumSize().width() + 60
+        wide = e.size().width() >= self.view.minimumWidth() + self.body.itemAt(1).minimumSize().width() + 12
         want = QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom
         if self.body.direction() != want:
             self.body.setDirection(want)
@@ -824,10 +846,10 @@ class TrackerWidget(QGroupBox):
             f = QFont(MONO)
             f.setPointSize(sizes[key])
             f.setBold(key in ("now", "cmd"))
-            w = QFontMetrics(f).horizontalAdvance("−888.8°") + 4
-            for lbl in (a, e):
+            fm = QFontMetrics(f)  # widest each can be: az 0..360, el -180..180
+            for lbl, widest in ((a, "888.8°"), (e, "−188.8°")):
                 lbl.setFont(f)
-                lbl.setFixedWidth(w)
+                lbl.setFixedWidth(fm.horizontalAdvance(widest) + 2)
         bf = QFont()
         bf.setPointSize(max(10, round(angle_pt * 0.6)))
         bf.setBold(True)
@@ -967,8 +989,8 @@ class TrackerPanel(Panel):
     def options(self) -> list[Opt]:
         return [
             Opt("hidden", "Hide trackers", [], "set", lambda: list(self.widgets)),
-            Opt("columns", "Columns", 2, minimum=1, maximum=6),
-            Opt("angle_pt", "Readout size (pt)", 22, minimum=8, maximum=96),
+            Opt("columns", "Columns (0 = as many as fit)", 0, minimum=0, maximum=6),
+            Opt("angle_pt", "Readout size (pt)", 18, minimum=8, maximum=96),
             Opt("show_graphic", "Show pointing drawing", True),
             Opt("show_controls", "Show buttons and manual point", True),
             Opt("show_aim", "Show auto-aim solution", True),
@@ -978,13 +1000,39 @@ class TrackerPanel(Panel):
     def apply_options(self) -> None:
         o = self.opts
         shown = [w for n, w in self.widgets.items() if n not in o["hidden"]]
-        regrid(self.grid, shown or [self.empty], o["columns"])
         for n, w in self.widgets.items():
             w.setVisible(n not in o["hidden"])
             w.configure(o["angle_pt"], o["show_controls"], o["show_aim"], o["show_details"],
                         o["show_graphic"])
+        self._cols = self.columns(shown)
+        regrid(self.grid, shown or [self.empty], self._cols)
+
+    def columns(self, shown: list[QWidget]) -> int:
+        """The configured count, or side by side as far as each tracker still fits its width."""
+        if self.opts["columns"] or not shown:
+            return int(self.opts["columns"]) or 1
+        need = max(w.minimumSizeHint().width() for w in shown) + self.grid.horizontalSpacing()
+        return max(1, min(len(shown), (self._visible_width() - 12) // max(1, need)))
+
+    def _visible_width(self) -> int:
+        """The width on screen: a scroll area hosting the panel stretches it to its minimum."""
+        p = self.parentWidget()
+        while p is not None and not isinstance(p, QAbstractScrollArea):
+            p = p.parentWidget()
+        return p.viewport().width() if p is not None else self.width()
+
+    def _refit(self) -> None:
+        shown = [w for n, w in self.widgets.items() if n not in self.opts["hidden"]]
+        if not self.opts["columns"] and self.columns(shown) != getattr(self, "_cols", 0):
+            self.apply_options()
+
+    def resizeEvent(self, e: Any) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(e)
+        self._refit()
 
     def tick(self, visible: bool) -> None:
+        if visible:
+            self._refit()  # the dock may have narrowed without resizing the (scrolled) panel
         latest: dict[str, Any] = {}
         aims: dict[str, Any] = {}  # one per auto-aim instance (one per vehicle)
         for m in self.sub.drain():
