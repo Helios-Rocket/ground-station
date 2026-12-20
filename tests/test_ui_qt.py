@@ -70,7 +70,8 @@ def test_all_panels_render_live_data(qtbot, window):
     assert "tracks BOOSTER" in trk.widgets["tracker_booster"].title()
     assert any("SUSTAINER" in i.text(0) for i in tel.items.values())
     radios = panel(win, "Radios")
-    assert "selected radio" in radios.widgets["sustainer_winter_div"].head.text()
+    assert "RSSI" in radios.widgets["sustainer_winter"].head.text()
+    assert "SF7" in radios.widgets["sustainer_winter"].cfg.text()
     health = win.health
     assert health.table.rowCount() == len(gs.plugins)
     debug = panel(win, "Debug")

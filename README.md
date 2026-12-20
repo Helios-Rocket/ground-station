@@ -5,8 +5,9 @@ Heyyyyyyyy this is our ground station :3
 Desktop ground station software for the Helios rocket. It runs on Linux, macOS and Windows, and it:
 
 - **ingests and records** every telemetry radio and video feed: Featherweight GPS tracker,
-  Altus Metrum TeleMega/TeleMini via TeleBT, WINTER/Eos (APro) through the Teensy dual-E32 diversity
-  receiver (with link-quality monitoring and radio selection), and UVC cameras and capture cards.
+  Altus Metrum TeleMega/TeleMini via TeleBT, WINTER/Eos (APro) through the Feather RFM9x LoRa
+  receiver (with RSSI/SNR per packet; a Teensy dual-E32 diversity receiver is kept as an option),
+  and UVC cameras and capture cards.
   Raw bytes are recorded losslessly and parsed data goes to JSONL.
 - **controls two antenna trackers** with Enable/Disable/Home/Reset/Point. Auto-aim follows the
   rocket's GPS, and an operator can override it manually at any time.

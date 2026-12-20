@@ -9,6 +9,7 @@ from ..core.plugin import State, register_plugin
 from ..protocols import altos, apro
 from ..protocols import e32_diversity as div
 from ..protocols import featherweight as fw
+from ..protocols import lora_rx as lora
 from .serial_base import SerialOptions, SerialSource
 
 
@@ -156,8 +157,14 @@ class AProSource(SerialSource):
         return f"[0x{ptype:02x}] {payload.hex(' ')}"
 
     def parse_frame(self, frame: Any) -> None:
-        ptype, payload = frame
+        self._apro_packet(*frame)
+        self.status.counters["crc_errors"] = self._framer.f.crc_errors
+
+    def _apro_packet(self, ptype: int, payload: bytes, extra: dict[str, Any] | None = None) -> None:
+        """Decode and publish one APro frame; ``extra`` (e.g. RSSI) is added to telemetry."""
         pkt = apro.decode(ptype, payload)
+        if extra:
+            pkt.update(extra)
         pos = None
         if pkt.get("type") == "telemetry" and (pkt.get("lat") or pkt.get("lon")):
             # Placeholder: APro altitude is AGL; convert to MSL using the station
@@ -173,11 +180,112 @@ class AProSource(SerialSource):
             self.mark_data()
         else:
             self.emit(pkt, pos)
-        self.status.counters["crc_errors"] = self._framer.f.crc_errors
 
     def handle_command(self, cmd: dict[str, Any]) -> None:
         if cmd.get("cmd") == "send":
             self.write(apro.encode_frame(int(cmd["type"]), bytes.fromhex(cmd.get("payload_hex", ""))))
+        else:
+            super().handle_command(cmd)
+
+
+# -------------------------------------------------------------- WINTER LoRa rx
+class LoRaRxOptions(SerialOptions):
+    #: What the packets carry: "apro" (decoded) or "raw" (published as hex).
+    payload: str = "apro"
+    #: Radio settings sent on connect (SET key value), e.g. {sf: 7, bw: 250000}. The
+    #: receiver starts with WINTER's (protocols/lora_rx.WINTER_RADIO); None = leave them.
+    radio: dict[str, int] | None = None
+    #: Below this RSSI (dBm) the link shows WAITING ("weak signal").
+    min_rssi_dbm: float = -118.0
+    stale_after_s: float = 3.0
+    publish_frames: bool = False  # a line per packet; keep the debug console usable
+
+
+@register_plugin("lora_rx")
+class LoRaReceiver(AProSource):
+    """WINTER LoRa receiver (Feather 32u4 RFM9x): one USB port with every packet and its RSSI/SNR.
+
+    Packets carry APro frames (``payload: apro``), published exactly as the ``apro`` source
+    does plus ``rssi_dbm``/``snr_db``. Receiver status and config go out as
+    ``telemetry.<name>`` with ``type: status`` / ``config`` (the Radios panel). Commands:
+    ``status``, ``config``, ``reset``, ``hello``, ``set`` (key, value), ``raw``.
+    """
+
+    Options = LoRaRxOptions
+
+    def __init__(self, *a: Any, **kw: Any):
+        super().__init__(*a, **kw)
+        self.latest: dict[str, Any] | None = None  # last STAT
+        self.config: dict[str, Any] | None = None  # last CFG
+        self.last_link: dict[str, Any] | None = None  # rssi/snr of the last packet
+        self.messages: list[str] = []
+        self._apro_framer = apro.AProFramer()
+
+    def make_framer(self) -> Any:
+        return SerialSource.make_framer(self)  # text lines
+
+    def frame_for_display(self, frame: Any) -> str:
+        return SerialSource.frame_for_display(self, frame)
+
+    def on_connect(self) -> None:
+        super().on_connect()
+        for key, value in (self.opts.radio or {}).items():
+            self.write(lora.encode_set(key, value))
+        self.write(lora.encode_command("hello"))
+        self.write(lora.encode_command("config"))
+
+    def parse_frame(self, frame: Any) -> None:
+        msg = lora.parse_line(frame.decode("ascii", "replace"))
+        if msg is None:
+            return
+        t = msg["type"]
+        if t == "packet":
+            self.count("lora_packets")
+            link = {"rssi_dbm": msg["rssi_dbm"], "snr_db": msg["snr_db"]}
+            self.last_link = link
+            if self.opts.payload == "apro":
+                for ptype, payload in self._apro_framer.feed(msg["data"]):
+                    self._apro_packet(ptype, payload, link)
+                self.status.counters["crc_errors"] = self._apro_framer.crc_errors
+            else:
+                self.emit({"type": "raw", "hex": msg["data"].hex(), **link})
+        elif t == "status":
+            self.latest = msg
+            self.publish("telemetry", msg)
+        elif t == "config":
+            self.config = msg
+            if not msg["radio_ok"]:
+                self.count("radio_errors")
+                self.log.warning("LoRa receiver: radio not found")
+            self.publish("telemetry", msg)
+        elif t == "id":
+            self.log.info("LoRa receiver: %s %s", msg["model"], msg["firmware"])
+        else:  # replies, errors, anything else
+            self.messages = (self.messages + [msg["text"]])[-20:]
+            if t == "error" or (t == "response" and not msg["ok"]):
+                self.log.warning("LoRa receiver: %s", msg["text"])
+            self.publish("telemetry", {"type": "message", "text": msg["text"]})
+
+    def _update_health(self) -> None:
+        super()._update_health()
+        if self.config is not None and not self.config["radio_ok"]:
+            self.set_state(State.ERROR, "radio not found (RFM9x)")
+            return
+        link = self.last_link
+        if link is None or self.status.state is not State.OK:
+            return
+        detail = f"RSSI {link['rssi_dbm']} dBm  SNR {link['snr_db']:.1f} dB"
+        if link["rssi_dbm"] < self.opts.min_rssi_dbm:
+            self.set_state(State.WAITING, detail + "  (weak signal)")
+        else:
+            self.set_state(State.OK, detail)
+
+    def handle_command(self, cmd: dict[str, Any]) -> None:
+        c = cmd.get("cmd")
+        if c in lora.COMMANDS:
+            self.write(lora.encode_command(c))
+        elif c == "set":
+            self.write(lora.encode_set(str(cmd["key"]), int(cmd["value"])))
         else:
             super().handle_command(cmd)
 

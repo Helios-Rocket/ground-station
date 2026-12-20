@@ -1155,16 +1155,112 @@ class DiversityWidget(QGroupBox):
         self.msgs.setText("\n".join(self._msg_lines[-self.max_msgs:] if self.max_msgs else []))
 
 
+class LoRaWidget(QGroupBox):
+    """The WINTER LoRa receiver: signal of the last packet, packet count, radio settings."""
+
+    def __init__(self, api: StationAPI, name: str):
+        super().__init__(f"{api.label(name)}  (LoRa receiver)")
+        self.api, self.name = api, name
+        big = QFont()
+        big.setPointSize(16)
+        big.setBold(True)
+        self.head = QLabel("no packets yet")
+        self.head.setFont(big)
+        self.bar = QProgressBar(minimum=-130, maximum=-30, textVisible=True)
+        self.bar.setValue(-130)
+        self.bar.setFormat("RSSI —")
+        self.stats = QLabel("waiting for the receiver…")
+        self.cfg = QLabel("")
+        self.cfg.setFont(MONO)
+        self.cfg.setWordWrap(True)
+        self.buttons = QWidget()
+        btns = QHBoxLayout(self.buttons)
+        btns.setContentsMargins(0, 0, 0, 0)
+        for label, cmd in (("Status", "status"), ("Reset stats", "reset"), ("Show CFG", "config")):
+            b = QPushButton(label)
+            b.clicked.connect(lambda _=False, c=cmd: self._send(c))
+            btns.addWidget(b)
+        self.msgs = QLabel("")
+        self.msgs.setWordWrap(True)
+        self.msgs.setFont(MONO)
+        lay = QVBoxLayout(self)
+        lay.addWidget(self.head)
+        lay.addWidget(self.bar)
+        lay.addWidget(self.stats)
+        lay.addWidget(self.cfg)
+        lay.addWidget(self.buttons)
+        lay.addWidget(self.msgs)
+        self.max_msgs, self.good_rssi, self.warn_rssi = 6, -100.0, -115.0
+        self._msg_lines: list[str] = []
+        self._last_pkt: float | None = None  # monotonic time of the last packet seen here
+        self._rx: Any = "—"
+        self._noise: Any = "—"
+        self._cfg_asked = 0.0  # the CFG at connect came before this panel: ask again
+
+    def _send(self, cmd: str) -> None:
+        try:
+            self.api.send(self.name, cmd)
+        except Exception as e:  # noqa: BLE001
+            self.msgs.setText(f"error: {e}")
+
+    def update_link(self, rssi: float, snr: float | None) -> None:
+        self._last_pkt = time.monotonic()
+        snr_txt = "—" if snr is None else f"{snr:.1f}"
+        self.head.setText(f"RSSI {rssi:.0f} dBm   SNR {snr_txt} dB")
+        self.bar.setValue(int(max(-130, min(-30, rssi))))
+        self.bar.setFormat(f"RSSI {rssi:.0f} dBm")
+        color = ("#c62828" if rssi < self.warn_rssi
+                 else "#b7950b" if rssi < self.good_rssi else "#2e7d32")
+        self.bar.setStyleSheet(f"QProgressBar::chunk{{background:{color}}}")
+
+    def update_status(self, p: dict[str, Any]) -> None:
+        self._rx, self._noise = p.get("rx", "—"), p.get("noise", "—")
+        if p.get("rssi") is not None and self._last_pkt is None:
+            self.update_link(p["rssi"], p.get("snr"))
+
+    def update_config(self, p: dict[str, Any]) -> None:
+        bad = "" if p.get("radio_ok", True) else "   RADIO NOT FOUND"
+        bw = p.get("bw")
+        bw_txt = f"{bw / 1000:g} kHz" if isinstance(bw, (int, float)) else "?"
+        freq = p.get("freq")
+        f_txt = f"{freq / 1e6:g} MHz" if isinstance(freq, (int, float)) else "?"
+        sync = p.get("sync")
+        sync_txt = f"0x{sync:02X}" if isinstance(sync, int) else "?"
+        self.cfg.setText(f"{f_txt}  SF{p.get('sf', '?')}  {bw_txt}  CR 4/{p.get('cr', '?')}  "
+                         f"preamble {p.get('pre', '?')}  sync {sync_txt}  "
+                         f"CRC {'on' if p.get('crc') else 'off'}{bad}")
+        self.cfg.setStyleSheet("color:#c62828;font-weight:bold" if bad else "")
+        self._cfg_asked = -1.0
+
+    def refresh(self) -> None:
+        now = time.monotonic()
+        if self._cfg_asked >= 0 and now - self._cfg_asked > 3.0:
+            self._cfg_asked = now
+            try:
+                self.api.send(self.name, "config")
+            except Exception:  # noqa: BLE001 - not connected yet; try again later
+                pass
+        age = "—" if self._last_pkt is None else f"{time.monotonic() - self._last_pkt:.1f} s ago"
+        self.stats.setText(f"packets {self._rx}   last {age}   noise floor {self._noise} dBm")
+
+    def add_message(self, text: str) -> None:
+        self._msg_lines = (self._msg_lines + [text])[-max(self.max_msgs, 1):]
+        self.msgs.setText("\n".join(self._msg_lines[-self.max_msgs:] if self.max_msgs else []))
+
+
 class RadiosPanel(Panel):
     title = "Radios"
 
     def __init__(self, api: StationAPI):
         super().__init__(api)
-        names = api.plugin_names("e32_diversity")
+        div_names = api.plugin_names("e32_diversity")
+        lora_names = api.plugin_names("lora_rx")
+        names = lora_names + div_names
         self.sub = api.subscribe(*(f"telemetry.{n}" for n in names)) if names else None
         self.grid = QGridLayout(self)
-        self.widgets = {n: DiversityWidget(api, n) for n in names}
-        self.empty = QLabel("No diversity receivers configured (or all hidden in Options).")
+        self.widgets: dict[str, QGroupBox] = {n: LoRaWidget(api, n) for n in lora_names}
+        self.widgets.update({n: DiversityWidget(api, n) for n in div_names})
+        self.empty = QLabel("No radio receivers configured (or all hidden in Options).")
         self.apply_options()
 
     def options(self) -> list[Opt]:
@@ -1175,6 +1271,8 @@ class RadiosPanel(Panel):
             Opt("message_lines", "Reply lines shown", 6, minimum=0, maximum=50),
             Opt("good_pct", "Green above quality (%)", 90.0, minimum=0, maximum=100),
             Opt("warn_pct", "Red below quality (%)", 50.0, minimum=0, maximum=100),
+            Opt("good_rssi", "LoRa: green above RSSI (dBm)", -100.0, minimum=-140, maximum=0),
+            Opt("warn_rssi", "LoRa: red below RSSI (dBm)", -115.0, minimum=-140, maximum=0),
         ]
 
     def apply_options(self) -> None:
@@ -1184,19 +1282,36 @@ class RadiosPanel(Panel):
         for w in self.widgets.values():
             w.buttons.setVisible(o["show_buttons"])
             w.msgs.setVisible(o["message_lines"] > 0)
-            w.max_msgs, w.good_pct, w.warn_pct = o["message_lines"], o["good_pct"], o["warn_pct"]
+            w.max_msgs = o["message_lines"]
+            if isinstance(w, LoRaWidget):
+                w.good_rssi, w.warn_rssi = o["good_rssi"], o["warn_rssi"]
+            else:
+                w.good_pct, w.warn_pct = o["good_pct"], o["warn_pct"]
 
     def tick(self, visible: bool) -> None:
         if self.sub is None:
             return
         for m in self.sub.drain():
             w = self.widgets.get(m.topic.split(".", 1)[1])
-            if w is None:
+            if w is None or not isinstance(m.data, dict):
                 continue
-            if m.data.get("type") == "status":
+            t = m.data.get("type")
+            if isinstance(w, LoRaWidget):
+                if t == "status":
+                    w.update_status(m.data)
+                elif t == "config":
+                    w.update_config(m.data)
+                elif t == "message":
+                    w.add_message(m.data["text"])
+                elif "rssi_dbm" in m.data:  # a packet
+                    w.update_link(m.data["rssi_dbm"], m.data.get("snr_db"))
+            elif t == "status":
                 w.update_status(m.data)
-            elif m.data.get("type") == "message":
+            elif t == "message":
                 w.add_message(m.data["text"])
+        for w in self.widgets.values():
+            if isinstance(w, LoRaWidget):
+                w.refresh()
 
 
 # ------------------------------------------------------------------------ video

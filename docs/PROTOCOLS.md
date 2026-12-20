@@ -71,7 +71,61 @@ lat, lon, state`. Type 0x02 is a placeholder attitude message `<I4f3f>`: `time_m
 body rates `x, y, z` in deg/s. It feeds the navball and 3D view. **When the real spec exists**, update `DECODERS` and, if the framing differs,
 `AProFramer`.
 
-## Teensy dual-E32 diversity receiver (WINTER link): ✅
+## WINTER LoRa receiver (Feather 32u4 RFM9x): ✅
+
+Firmware: [firmware/WINTER_LoRa_Receiver](../firmware/WINTER_LoRa_Receiver/src/main.cpp)
+(PlatformIO). Parser: [protocols/lora_rx.py](../src/helios_gs/protocols/lora_rx.py), plugin
+`lora_rx`. The parser and the simulator (`sim://lora`) follow the firmware's print functions.
+**If you change those functions, update the parser and its tests too.**
+
+Hardware: an Adafruit Feather 32u4 RFM9x (900 MHz), with the RFM95 on CS 8, RST 4, IRQ 7. It
+shows up as **one** USB serial port. It boots with **WINTER's radio settings** (from its
+working C driver): 915 MHz, SF7, 250 kHz bandwidth, CR 4/5, preamble 12, explicit header,
+CRC off. The one unknown is WINTER's **sync word**. The receiver uses 0x12, the SX127x and
+LoRa-library default. If nothing arrives, try 0x34 with `SET sync 0x34`, or set it in the
+config (`radio: {sync: 0x34}`). The SX1276 is the same chip on both ends, so no E32 imitation
+is needed.
+
+Output (lines end `\r\n`):
+
+```
+ID HELIOS-LORA-RX 1.0
+CFG freq=915000000 sf=7 bw=250000 cr=5 pre=12 sync=0x12 crc=0 iq=0     (radio=FAIL if no RFM9x)
+PKT -78 9.25 32 A55A0118...       a packet: RSSI dBm, SNR dB, length, payload hex
+STAT ms=12345 rx=120 last=350 rssi=-78 snr=9.25 noise=-110            every second
+OK set sf        OK stats cleared        ERR ...
+```
+
+- In `STAT`, `last` is the number of ms since the last packet. `last`, `rssi` and `snr` read
+  `-` until the first packet. `noise` is the channel RSSI between packets, the noise floor.
+- Each packet's payload goes through the APro framer (`payload: apro`, the default). The
+  telemetry is published exactly as the `apro` source publishes it, with `rssi_dbm` and
+  `snr_db` added. Set `payload: raw` to publish each packet as hex instead, which helps while
+  WINTER's real packet format is pinned down.
+- The plugin is WAITING ("weak signal") while the last packet's RSSI is below
+  `min_rssi_dbm` (default −118). It is ERROR when the receiver reports `radio=FAIL`.
+
+| Plugin command | Wire | Reply |
+|---|---|---|
+| `status` | `?` | a `STAT` line |
+| `config` | `CFG` | a `CFG` line (also printed at boot, and requested on connect) |
+| `reset` | `RESET` | `OK stats cleared` |
+| `hello` | `HELLO` | the `ID` line |
+| `set` (key, value) | `SET <key> <value>` | `OK set <key>`, then `CFG` |
+
+The `SET` keys are `freq` (Hz), `sf` (6–12), `bw` (Hz), `cr` (5–8, meaning 4/5–4/8), `pre`,
+`sync`, `crc` (0/1) and `iq` (0/1). Values may be decimal or `0x…`. Settings last until the
+receiver resets. The plugin's `radio` option sends them again on every connect.
+
+Upload: `cd firmware/WINTER_LoRa_Receiver && pio run -t upload`. If the port isn't found,
+double-tap the Feather's reset button and run the upload again within 8 s.
+
+## Teensy dual-E32 diversity receiver (WINTER link, future option): ✅
+
+**Not flying at the moment.** WINTER is received by the Feather LoRa receiver above. The
+firmware, plugin (`e32_diversity`), simulator and tests stay in the repo so this setup can come
+back. In the configs the entry is commented out as `sustainer_winter_div`.
+
 
 Firmware: [firmware/E32_Diversity_Receiver/E32_Diversity_Receiver.ino](../firmware/E32_Diversity_Receiver/E32_Diversity_Receiver.ino).
 Parser: [protocols/e32_diversity.py](../src/helios_gs/protocols/e32_diversity.py), plugin
@@ -136,9 +190,8 @@ The firmware also accepts `1`/`2`/`0` and `STATUS`, is case-insensitive, and end
   each module's channel from `FREQ_BASE_MHZ`; verify against the datasheets), address, air data
   rate and FEC setting.
 
-**WINTER's radio settings** (from its working C driver): 915 MHz, SF7, 250 kHz bandwidth,
-CR 4/5, preamble 12, explicit header, CRC off. The receiver's E32s can't be set to these: an
-E32 only offers six "air data rate" presets.
+**Using it for WINTER again** would mean WINTER imitating an E32. WINTER's settings (see the
+LoRa receiver above) can't be set on an E32, which only offers six "air data rate" presets.
 - The default 2.4k preset was measured as **500 kHz, SF11, CR 4/5**
   ([IOSR-JVSP paper](https://www.iosrjournals.org/iosr-jvlsi/papers/vol10-issue2/Series-1/D10022534.pdf)).
   If the other presets also use 500 kHz (an inference from their speeds), the faster ones are
@@ -147,7 +200,7 @@ E32 only offers six "air data rate" presets.
   encryption setting"
   ([Wolles Elektronikkiste](https://wolles-elektronikkiste.de/en/using-lora-with-the-ebyte-e220-e22-and-e32-series)).
 
-So WINTER has to imitate an E32 exactly. Nobody has published how to, so measure it with
+So WINTER would have to imitate an E32 exactly. Nobody has published how to, so measure it with
 [firmware/E32_Beacon](../firmware/E32_Beacon/E32_Beacon.ino). It runs on the Teensy with radio
 A, and sends three known packets (all 0x00, all 0xFF, 0x00…0x1F) once a second:
 
@@ -230,9 +283,8 @@ protocol, so the station drives it with the same `tracker` plugin and panel. The
 
 1. Tracker mechanics: servo or DC motor + encoder/pot per axis, gear ratios, travel, home switches.
 2. APro framing and message set (WINTER and Eos), plus the Eos OTA telemetry/control protocol.
-   WINTER has to imitate an E32 (the radios stay): measure the E32's settings and scrambling
-   with firmware/E32_Beacon (see the WINTER link section).
-   Diversity receiver: confirm the `FREQ_BASE_MHZ` channel bases (862 / 900 MHz) against the E32 datasheets.
+   WINTER's LoRa sync word (the receiver assumes 0x12). (Diversity receiver, if it comes back:
+   confirm the `FREQ_BASE_MHZ` channel bases (862 / 900 MHz) against the E32 datasheets.)
 3. Which USB-serial chip each device uses (for stable `hwgrep://` names), and which TeleBT
    listens to which vehicle.
 4. Radio frequencies per vehicle (TeleMini, TeleMega, Featherweight).

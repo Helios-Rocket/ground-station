@@ -372,8 +372,8 @@ sim:                  # only affects sim:// ports
 ```
 
 The real links are much slower than 100 Hz: Featherweight about 1 Hz, AltOS about 10 Hz, and
-the E32 diversity link about 5–8 packets/s at 2.4 kbps. The high simulator rate is for
-exercising the software.
+WINTER's LoRa link as fast as WINTER sends (a 32-byte packet takes about 40 ms of airtime at
+SF7, 250 kHz). The high simulator rate is for exercising the software.
 
 ### Driving the simulated flight (Sim panel)
 

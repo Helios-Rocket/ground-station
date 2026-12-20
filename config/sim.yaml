@@ -48,15 +48,14 @@ plugins:
     vehicle: sustainer
     type: featherweight
     port: sim://featherweight?id=sustainer&stage=sustainer
-  - name: sustainer_winter         # nosecone: WINTER packets (diversity rx USB port 1, APro)
+  - name: sustainer_winter         # nosecone: WINTER packets via the Feather LoRa receiver
     vehicle: sustainer
-    type: apro
-    port: sim://apro?stage=sustainer
-    publish_frames: false
-  - name: sustainer_winter_div     # nosecone: diversity rx USB port 2 (link quality, radio select)
-    vehicle: sustainer
-    type: e32_diversity
-    port: sim://e32div?loss_a=0.03&loss_b=0.12
+    type: lora_rx
+    port: sim://lora?stage=sustainer
+  # - name: sustainer_winter_div   # future option: dual-E32 diversity receiver control port
+  #   vehicle: sustainer
+  #   type: e32_diversity
+  #   port: sim://e32div?loss_a=0.03&loss_b=0.12
   - name: sustainer_telemini       # main bay: Altus TeleMini via TeleBT #1
     vehicle: sustainer
     type: altos

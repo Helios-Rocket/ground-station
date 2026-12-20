@@ -21,12 +21,16 @@ Any periodic device also takes ``drop`` (fraction of packets lost) and ``outage=
                         ``link`` s link watchdog (0 = off).
 ``sim://flood``         Valid Featherweight lines at ``rate`` Hz (stress testing).
 ``sim://e32div``        Control port of the Teensy dual-E32 diversity receiver.
+``sim://lora``          WINTER LoRa receiver (Feather RFM9x): APro frames in PKT lines
+                        with RSSI/SNR that fall with range, STAT each second. ``rate``
+                        (packets/s, 10), ``fail=1`` reports a missing radio.
 =====================  ===========================================================
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import random
 import threading
 import time
@@ -37,6 +41,7 @@ from ..core.transport import FakeSerial
 from ..protocols import altos, apro
 from ..protocols import e32_diversity as div
 from ..protocols import featherweight as fw
+from ..protocols import lora_rx as lora
 from ..protocols.tracker import TrackerCodec
 from .flight import FlightProfile, shared_profile
 
@@ -216,6 +221,98 @@ class AProSim(_PeriodicSim):
         if self.noise:
             frame = bytes(self.rng.randrange(256) for _ in range(self.noise)) + frame
         self.feed(frame)
+
+
+class LoRaRxSim(_PeriodicSim):
+    """The WINTER LoRa receiver (``firmware/WINTER_LoRa_Receiver``) hearing the sustainer."""
+
+    flight_data = True
+
+    def __init__(self, params: dict[str, str], timeout: float):
+        self.radio = dict(lora.WINTER_RADIO)
+        self.radio_ok = params.get("fail", "0") in ("0", "")
+        self._boot = time.monotonic()
+        self._rx_buf = b""
+        self.rx = 0
+        self.last_pkt: float | None = None
+        self.last_rssi: int | None = None
+        self.last_snr: float | None = None
+        self._next_stat = self._boot + 1.0
+        self._n = 0
+        self._lock = threading.Lock()
+        super().__init__(params, timeout, default_rate=10.0)
+        self.feed_line("ID HELIOS-LORA-RX 1.0")
+        self.feed_line(lora.format_config(self.radio, self.radio_ok))
+
+    def _ms(self, t: float) -> int:
+        return int((t - self._boot) * 1000)
+
+    def _dropped(self) -> bool:
+        return False  # STAT keeps coming in an outage; tick() drops packets itself
+
+    def _link(self, alt_m: float) -> tuple[int, float]:
+        rng_m = max(alt_m, 0.0) + 300.0  # the pad is a few hundred metres off
+        rssi = -45.0 - 20.0 * math.log10(rng_m / 100.0) + self.rng.gauss(0, 1.5)
+        rssi = max(-130.0, rssi)
+        snr = max(-18.0, min(12.0, (rssi + 118.0) / 2.5 + self.rng.gauss(0, 0.5)))
+        return round(rssi), snr
+
+    def tick(self) -> None:
+        now = time.monotonic()
+        lines = []
+        if self.radio_ok and not super()._dropped():
+            s = self.profile.now()
+            phase_idx = ["pad", "boost", "coast", "drogue", "main", "landed"].index(s.phase)
+            t_ms = int(s.t * 1000) & 0xFFFFFFFF
+            frame = apro.encode_telemetry(t_ms, s.alt_agl, s.vvel, s.accel, s.lat, s.lon, phase_idx)
+            if self._n % 2:
+                frame = apro.encode_attitude(t_ms, s.q, (0.0, 0.0, 0.0))
+            self._n += 1
+            rssi, snr = self._link(s.alt_agl)
+            with self._lock:
+                self.rx += 1
+                self.last_pkt, self.last_rssi, self.last_snr = now, rssi, snr
+            lines.append(lora.format_packet(rssi, snr, frame))
+        if now >= self._next_stat:
+            self._next_stat = now + 1.0
+            lines.append(self._stat(now))
+        for line in lines:
+            self.feed_line(line)
+
+    def _stat(self, now: float) -> str:
+        with self._lock:
+            last = None if self.last_pkt is None else int((now - self.last_pkt) * 1000)
+            return lora.format_status(self._ms(now), self.rx, last, self.last_rssi,
+                                      self.last_snr, -112 + self.rng.randrange(-3, 4))
+
+    def on_write(self, data: bytes) -> None:
+        self._rx_buf += data
+        *lines, self._rx_buf = self._rx_buf.split(b"\n")
+        for raw in lines:
+            toks = raw.decode(errors="replace").split()
+            if not toks:
+                continue
+            cmd = toks[0].upper()
+            if cmd == "HELLO":
+                self.feed_line("ID HELIOS-LORA-RX 1.0")
+            elif cmd == "CFG":
+                self.feed_line(lora.format_config(self.radio, self.radio_ok))
+            elif cmd in ("?", "STATUS"):
+                self.feed_line(self._stat(time.monotonic()))
+            elif cmd == "RESET":
+                with self._lock:
+                    self.rx, self.last_pkt, self.last_rssi, self.last_snr = 0, None, None, None
+                self.feed_line("OK stats cleared")
+            elif cmd == "SET" and len(toks) == 3 and toks[1] in self.radio:
+                try:
+                    self.radio[toks[1]] = int(toks[2], 0)
+                except ValueError:
+                    self.feed_line(f"ERR bad value {toks[2]}")
+                    continue
+                self.feed_line(f"OK set {toks[1]}")
+                self.feed_line(lora.format_config(self.radio, self.radio_ok))
+            else:
+                self.feed_line(f"ERR unknown command {raw.decode(errors='replace').strip()}")
 
 
 class TrackerSim(_PeriodicSim):
@@ -478,6 +575,7 @@ SIM_DEVICES: dict[str, Callable[[dict[str, str], float], FakeSerial]] = {
     "tracker": TrackerSim,
     "flood": FloodSim,
     "e32div": E32DiversitySim,
+    "lora": LoRaRxSim,
 }
 
 
