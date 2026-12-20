@@ -210,6 +210,22 @@ has commands this firmware doesn't use (`SET`, `JOG`…); the firmware answers t
 `az_offset` (station side) corrects the azimuth for auto-aim, and `el_min`/`el_max` clamp every
 command before it is sent.
 
+### The stepper tracker
+
+Firmware: [firmware/Stepper_Tracker](../firmware/Stepper_Tracker) (PlatformIO, Teensy MicroMod).
+It is a second tracker with stepper motors on both axes. Azimuth reads a relative encoder that
+homes on a limit switch, and elevation reads an absolute potentiometer. It speaks this same
+protocol, so the station drives it with the same `tracker` plugin and panel. The differences:
+
+- **ENABLE homes azimuth** first if it hasn't yet. `POS` shows state `homing`, and moves are
+  refused (`ERR homing`) until the zero is found. **HOME** homes again, then goes to 0, 0.
+- It moves slowly (about 10°/s in azimuth and 7°/s in elevation), and states `moving` and `idle`
+  come from its closed loop. Within `tol` (4°) it counts as there.
+- Elevation runs 0…180. Commands outside that are clamped, and the state becomes `limit`.
+- `SET`/`GET`/`CONFIG` tune the motion controller live, and `DEBUG AZ|EL|OFF` prints it. `ZERO`
+  and `SAVE` are refused. See its [README](../firmware/Stepper_Tracker/README.md) for bring-up.
+- With no command for 5 s it holds where it is (state `nolink`).
+
 ## Open questions for the hardware teams
 
 1. Tracker mechanics: servo or DC motor + encoder/pot per axis, gear ratios, travel, home switches.

@@ -281,14 +281,22 @@ class AxisController
         bool isAtVelocity() { return reachedVelGoal; };
         bool isAtGoal() { return reachedGoal; };
 
-        void setTarget(float target)
+        // returns true when the target was outside the limits (and was clamped to them)
+        bool setTarget(float target)
         {
-            target = constrain(target, minimumAngle, maximumAngle);
-            goalPosition = target;
+            float clamped = constrain(target, minimumAngle, maximumAngle);
+            goalPosition = clamped;
             // motionProfiler.setTarget(goalPosition, sensor->getDistFrom0(), sensor->getVelocity());
             integralError = 0;
             state = State::running;
+            return clamped != target;
         };
+
+        // for the ground station interface (HeliosInterface.h)
+        State getState() { return state; };
+        float getGoal() { return goalPosition; };
+        float getMinimumAngle() { return minimumAngle; };
+        float getMaximumAngle() { return maximumAngle; };
 
         void debugPrint(Stream *printInterface)
         {

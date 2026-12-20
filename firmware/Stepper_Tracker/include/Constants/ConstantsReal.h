@@ -67,6 +67,19 @@ constexpr uint16_t elevationMaximumValue = 837; // ADC reading value
 constexpr float elevationMinimumAngle = 0.0f; // degrees
 constexpr float elevationMaximumAngle = 180.0f; // degrees
 
+// Azimuth limits from the zero (degrees). Set them inside the cable wrap and any hard stop.
+constexpr float azimuthMinimumAngle = -180.0f; // degrees
+constexpr float azimuthMaximumAngle = 180.0f; // degrees
+// The launch interface negated azimuth both ways (pan +  = clockwise seen from above): kept.
+// -1 or 1. Flips only what goes over USB; limits and tuning stay in the axis's own frame.
+constexpr float azimuthSign = -1.0f;
+
+////////////////////////////////////////////////////////////////////// Ground station //////////////////////////////////////////////////////////////////////
+
+constexpr const char *trackerName = "stepper"; // in the ID reply
+// No command for this long: hold position (the station sends STATUS every second). 0 = off.
+constexpr uint32_t linkTimeoutMs = 5000;
+
 // this assumes a linear relationship (which should be true since we bought linear pots)
         // TO:DO - new pot is non-linear. we need to handle that. lookup table?
 constexpr double elevationConversionRatio ( (elevationMaximumAngle-elevationMinimumAngle) / (elevationMaximumValue-elevationMinimumValue) ); // adc readings to degrees
