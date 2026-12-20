@@ -237,3 +237,16 @@ def test_one_input_per_device(make_station, monkeypatch):
             os.close(master)
             os.close(slave)
     assert all(transport.claimed_by(p) is None for p in paths)  # released on close
+
+
+def test_write_key_to_config_sets_or_adds(tmp_path):
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text("plugins:\n  - name: trk\n    type: tracker\n    port: X   # keep\n    el_max: 180\n"
+                   "  - name: other\n    type: x\n    invert_el: false\n")
+    assert P.write_key_to_config(cfg, "trk", "invert_el", True)  # added to trk, not other
+    assert P.write_key_to_config(cfg, "trk", "port", "/dev/cu.a")
+    assert P.write_key_to_config(cfg, "other", "invert_el", True)
+    assert not P.write_key_to_config(cfg, "missing", "invert_el", True)
+    assert cfg.read_text() == ("plugins:\n  - name: trk\n    type: tracker\n    port: /dev/cu.a   # keep\n"
+                               "    el_max: 180\n    invert_el: true\n"
+                               "  - name: other\n    type: x\n    invert_el: true\n")

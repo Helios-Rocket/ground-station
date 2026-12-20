@@ -692,7 +692,7 @@ class TrackerWidget(QGroupBox):
         self.zero_pad = QPushButton("Zero on pad")
         self.zero_pad.setToolTip("Aim the tracker at the rocket on the pad, then press: the station\n"
                                  "tells it the pad's direction, so auto-aim knows which way it faces.\n"
-                                 "Needs station.pad and the tracker's location. Lost on a tracker reset.")
+                                 "Needs station.pad and the tracker's location.")
         self.zero_pad.clicked.connect(lambda: self._send("zero_pad"))
         status.addWidget(self.zero_pad)
 
@@ -749,6 +749,15 @@ class TrackerWidget(QGroupBox):
         prow.addWidget(QLabel("El°"))
         prow.addWidget(self.el_in)
         prow.addWidget(point)
+        # Servo polarity: a servo mounted the other way round turns the wrong way.
+        self.invert: dict[str, QCheckBox] = {}
+        for axis in ("az", "el"):
+            cb = QCheckBox(f"Invert {axis}")
+            cb.setToolTip(f"The {axis} servo turns the other way: flip its commands and readings.\n"
+                          f"Saved as invert_{axis} in the config file.")
+            cb.toggled.connect(lambda on, a=axis: self._set_invert(a, on))
+            self.invert[axis] = cb
+            prow.addWidget(cb)
 
         # Sliders (bench testing): drag and the tracker follows, at most 10 commands a second.
         # Both are relative to the tracker's own zero (AXES), never to north: az 0 = where the
@@ -852,6 +861,15 @@ class TrackerWidget(QGroupBox):
     def _toggle_mode(self) -> None:
         self._send("set_mode", mode="auto" if self.mode.isChecked() else "manual")
 
+    def _set_invert(self, axis: str, on: bool) -> None:
+        self._send("set_invert", **{axis: on})
+        try:
+            saved = self.api.save_option(self.name, f"invert_{axis}", on)
+        except Exception:  # noqa: BLE001 - not saved is said below, never a crash
+            saved = False
+        if not saved:
+            self.info.setText(f"invert_{axis}: {on} until restart (not saved: no config file)")
+
     @staticmethod
     def _deg(v: float | None) -> str:
         return "—" if v is None else f"{v + 0.0:.1f}°".replace("-", "−").replace("−0.0°", "0.0°")
@@ -879,9 +897,13 @@ class TrackerWidget(QGroupBox):
         self._set("now", az, el)
         tgt = s.get("target")
         self._set("cmd", *(tgt if tgt else (None, None)))
-        north = s.get("north") or 0.0
-        pan = None if az is None else (az - north + 180) % 360 - 180
-        self._set("servo", pan, el)
+        self._set("servo", s.get("pan"), s.get("tilt"))
+        for axis, cb in self.invert.items():
+            on = bool((s.get("invert") or {}).get(axis))
+            if cb.isChecked() != on:
+                cb.blockSignals(True)
+                cb.setChecked(on)
+                cb.blockSignals(False)
 
         zero, pad = s.get("zero"), s.get("pad")
         if zero:

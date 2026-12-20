@@ -319,11 +319,10 @@ Recordings are always SI.
    by hand with the tracker at 0, 0, or use the sliders, which move from the tracker's zero and
    not from north. Then press **Zero on pad**. The station works out the pad's direction from
    the tracker's location and `station.pad`, and tells the tracker, so its compass bearings
-   are right from then on. The panel then shows **ZEROED on the pad** in green. The zero lasts
-   until the tracker resets, and opening its port resets the ESP32. After a reconnect the panel
-   shows **NOT ZEROED** again, so redo it. Check that the tracker location isn't "NOT SET".
-   (Or aim at a landmark and send `ZERO <az> <el>` from the Debug tab; see
-   [PROTOCOLS.md](PROTOCOLS.md#antenna-tracker-).)
+   are right from then on. The panel then shows **ZEROED on the pad** in green. The station keeps
+   the zero, so it survives a tracker reset or reconnect, until the station restarts. Check that
+   the tracker location isn't "NOT SET". If a servo turns the wrong way, tick **Invert az** or
+   **Invert el**. The setting is saved in the config file as `invert_az`/`invert_el`.
 5. Put the trackers in **AUTO** when the vehicles report GPS. Each tracker shows a big state
    badge (READY, MOVING, AT LIMIT, MOTORS OFF, LINK LOST, OFFLINE). Below it are where it is
    **POINTING**, where it was **COMMANDED**, where the **ROCKET** is, and the servo angles.

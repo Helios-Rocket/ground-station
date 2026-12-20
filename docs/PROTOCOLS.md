@@ -172,7 +172,11 @@ Firmware: [firmware/Antenna_Tracker/Antenna_Tracker.ino](../firmware/Antenna_Tra
 for an Alfredo NoU2 (ESP32) with two servos: pan on port 1, tilt on port 2, each −180…+180°.
 Codec: [protocols/tracker.py](../src/helios_gs/protocols/tracker.py). Simulator: `sim://tracker`.
 
-The servos are set directly: **pan = azimuth − north**, **tilt = elevation**. Every angle is
+The servos are set directly. **The station sends only `AXES <pan> <tilt>`.** It works out the
+servo angles itself: pan = ±(azimuth − north) and tilt = ±(elevation − el0). The signs are
+`invert_az`/`invert_el`, for a servo mounted the other way round, and can also be set with the
+Trackers panel checkboxes. `north` and `el0` come from **Zero on pad**. Because the station
+keeps them, a tracker reset doesn't lose the alignment. In the firmware, every angle is
 clamped to the limits at the top of the sketch, which never go outside −180…180. Those
 constants are also the only settings: the servo pulse range (`US_MIN`/`US_MAX`, the pulse at
 −180° and +180°), the pan and tilt limits, and `NORTH_DEFAULT`.
@@ -195,9 +199,10 @@ USB serial at 115200 baud, one ASCII command per line:
 States: `disabled`, `idle`, and `limit` (the last command was outside the limits and was
 clamped). A servo has no feedback, so `POS` is where the servos were sent.
 
-**Aligning it:** `ENABLE`, then point the antenna at something whose direction you know (use
-`POINT` or the sliders). Send `ZERO <its az> <its el>`. ZERO lasts until the tracker restarts;
-to make it permanent, put the azimuth in `NORTH_DEFAULT`.
+**Aligning it:** `ENABLE`, aim the antenna at the rocket on the pad (by hand, or with the
+sliders), and press **Zero on pad**. The station keeps the alignment. The firmware's own
+`POINT`/`ZERO`/`NORTH_DEFAULT` still work when you type them by hand, but the station doesn't
+use them. If you send a raw `ZERO` from the Debug box, the station's readings will be wrong.
 
 The station sends `HELLO` on connect and `STATUS` every `heartbeat_s` (1 s). The codec also
 has commands this firmware doesn't use (`SET`, `JOG`…); the firmware answers those with `ERR`.

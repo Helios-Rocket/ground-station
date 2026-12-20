@@ -195,6 +195,13 @@ class StationAPI:
         path = self.config_path
         return bool(path) and write_port_to_config(path, name, port)
 
+    def save_option(self, name: str, key: str, value: Any) -> bool:
+        """Write ``key: value`` for plugin ``name`` into the config file (added if missing)."""
+        from ..core.ports import write_key_to_config
+
+        path = self.config_path
+        return bool(path) and write_key_to_config(path, name, key, value)
+
 
 #: name -> "module:function" taking a StationAPI and returning an exit code.
 UI_BACKENDS: dict[str, str] = {

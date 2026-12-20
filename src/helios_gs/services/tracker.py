@@ -8,17 +8,22 @@
         {"az", "el", "device_state", "mode": "manual"|"auto", "target": [az, el],
          "location": {"lat", "lon", "alt_m"} | None, "last_ack", "last_error", "connected",
          "device_target": [az, el] | None, "device_id": {...} | None, "settings": {key: value},
-         "north": deg, "zero": {"az", "el", "pad", "time"} | None,
+         "north": deg, "el0": deg, "zero": {"az", "el", "pad", "time"} | None,
+         "pan", "tilt": servo angles from the zero, "invert": {"az": bool, "el": bool},
          "pad": {"az", "el", "range_m"} | None}
 
-    ``north`` is the azimuth the pan servo's 0 faces, tracked from the ZEROs sent since
-    connecting (the firmware starts at 0 after every reset, and the ESP32 resets when its
-    port opens). ``pad`` is the look angle from the tracker to ``station.pad``.
+    **The station does the geometry; the tracker only sets servo angles.** Every move is an
+    AXES command (pan, tilt), so the firmware stays simple and nothing is lost when it resets
+    (the ESP32 resets whenever its port opens). From the servo angles the tracker reports:
+    ``pan = ±servo pan`` and ``tilt = ±servo tilt`` (the signs are ``invert``, for a servo
+    mounted the other way round), ``az = pan + north``, ``el = tilt + el0``. A ``zero``
+    ("it points at az/el now") sets ``north`` and ``el0``. ``pad`` is the look angle from the
+    tracker to ``station.pad``.
 
     Commands (``cmd.<name>``): ``enable``, ``disable``, ``home``, ``reset``,
     ``status``, ``stop``, ``hello``, ``config``, ``save``, ``point`` (az, el[,
     auto]), ``axes`` (pan, tilt), ``jog`` (daz, del), ``zero`` (az, el), ``zero_pad`` (it points at the pad
-    now: ZERO with the pad's look angle), ``setting`` (key[, value]),
+    now), ``set_invert`` (az / el: bool), ``setting`` (key[, value]),
     ``set_mode`` (mode), ``set_location`` (lat, lon, alt_m), ``raw`` (text).
 
     **Manual override:** a ``point`` *without* ``auto: true``, ``axes``, a ``jog`` or a
@@ -67,6 +72,9 @@ class TrackerOptions(SerialOptions):
     el_max: float = 180.0
     start_mode: str = "manual"
     stale_after_s: float = 2.0
+    #: Servo polarity: True = that servo turns the other way (positive commands go negative).
+    invert_az: bool = False
+    invert_el: bool = False
     #: Send STATUS this often (s) so the tracker's link watchdog knows we are
     #: here (it stops moving after its ``link_timeout``). 0 = off.
     heartbeat_s: float = 1.0
@@ -88,7 +96,8 @@ class TrackerDevice(SerialSource):
             "target": None, "location": loc.model_dump() if loc else None,
             "last_ack": None, "last_error": None, "connected": False,
             "device_target": None, "device_id": None, "settings": {},
-            "north": 0.0, "zero": None, "pad": None,
+            "north": 0.0, "el0": 0.0, "zero": None, "pad": None, "pan": None, "tilt": None,
+            "invert": {"az": self.opts.invert_az, "el": self.opts.invert_el},
         }
         self._pad_angles()
         self._last_tx = 0.0
@@ -103,7 +112,6 @@ class TrackerDevice(SerialSource):
     def on_connect(self) -> None:
         self.state["connected"] = True
         self.state["device_id"] = None
-        self.state["north"], self.state["zero"] = 0.0, None  # the firmware starts at 0 after a reset
         super().on_connect()
         self.write(self.codec.hello())
         self._publish_state()
@@ -129,13 +137,36 @@ class TrackerDevice(SerialSource):
         az, el, rng = look_angles(pad.model_dump(), loc)
         self.state["pad"] = {"az": round(az, 3), "el": round(el, 3), "range_m": round(rng, 1)}
 
+    # ----------------------------------------------------------------- geometry
+    def _signs(self) -> tuple[float, float]:
+        inv = self.state["invert"]
+        return (-1.0 if inv["az"] else 1.0), (-1.0 if inv["el"] else 1.0)
+
+    def _from_servos(self, s_pan: float, s_tilt: float) -> tuple[float, float, float, float]:
+        """Servo angles (as the tracker reports them) -> pan, tilt, az, el."""
+        sa, se = self._signs()
+        pan, tilt = sa * _wrap180(s_pan), se * s_tilt
+        return pan, tilt, normalize_az(pan + self.state["north"]), tilt + self.state["el0"]
+
+    def _drive(self, pan: float, tilt: float) -> None:
+        """Move to pan/tilt from the zero; the target follows."""
+        sa, se = self._signs()
+        self.state["target"] = [round(normalize_az(pan + self.state["north"]), 3),
+                                round(tilt + self.state["el0"], 3)]
+        self.write(self.codec.axes(sa * pan, se * tilt))
+
+    def _point(self, az: float, el: float) -> None:
+        self._drive(_wrap180(az - self.state["north"]), el - self.state["el0"])
+
     def _zero(self, az: float, el: float, pad: bool = False) -> None:
-        """ZERO: "it points at az/el right now". Follows the firmware's own sum for north."""
-        pan = 0.0 if self.state["az"] is None else \
-            (self.state["az"] - self.state["north"] + 180) % 360 - 180
+        """"It points at az/el right now": sets north and el0 (kept across tracker resets)."""
+        pan, tilt = self.state["pan"] or 0.0, self.state["tilt"] or 0.0
         self.state["north"] = round(normalize_az(az - pan), 3)
+        self.state["el0"] = round(el - tilt, 3)
+        self.state["az"], self.state["el"] = round(normalize_az(az), 3), round(el, 3)
         self.state["zero"] = {"az": round(az, 3), "el": round(el, 3), "pad": pad, "time": time.time()}
-        self.write(self.codec.zero(az, el))
+        if self.state["target"] is not None:  # the same servo angles, now named in the new frame
+            self.state["target"] = [self.state["az"], self.state["el"]]
 
     def _publish_state(self) -> None:
         self.state["connected"] = self.connected.is_set()
@@ -147,11 +178,13 @@ class TrackerDevice(SerialSource):
         if d is None:
             return
         if d["type"] == "pos":
-            self.state["az"], self.state["el"] = d["az"], d["el"]
+            pan, tilt, az, el = self._from_servos(d["az"], d["el"])
+            self.state.update(pan=round(pan, 3), tilt=round(tilt, 3), az=round(az, 3), el=round(el, 3))
             if "state" in d:
                 self.state["device_state"] = d["state"]
             if "device_target" in d:
-                self.state["device_target"] = d["device_target"]
+                _, _, taz, tel = self._from_servos(*d["device_target"])
+                self.state["device_target"] = [round(taz, 3), round(tel, 3)]
             self.mark_data()
         elif d["type"] == "id":
             self.state["device_id"] = {k: v for k, v in d.items() if k != "type"}
@@ -195,22 +228,30 @@ class TrackerDevice(SerialSource):
                 self.state["mode"] = "manual"  # operator override
             az = normalize_az(float(cmd["az"]) + (self.opts.az_offset if auto else 0.0))
             el = clamp_el(float(cmd["el"]), self.opts.el_min, self.opts.el_max)
-            self.state["target"] = [round(az, 3), round(el, 3)]
-            self.write(codec.point(az, el))
+            self._point(az, el)
             self.count("points_sent")
         elif c in ("enable", "disable", "home", "reset", "status", "stop", "hello",
                    "config", "save"):
             if c == "stop":
                 self.state["mode"] = "manual"  # or auto-aim would start it again
+            if c == "home":  # both servos to 0: the zero
+                self.state["target"] = [self.state["north"], self.state["el0"]]
             self.write(getattr(codec, c)())
         elif c == "jog":
             self.state["mode"] = "manual"
-            self.write(codec.jog(float(cmd.get("daz", 0.0)), float(cmd.get("del", 0.0))))
-        elif c == "axes":  # raw axis angles (bench testing): pan, tilt
+            az, el = self.state["target"] or (self.state["az"] or 0.0, self.state["el"] or 0.0)
+            self._point(az + float(cmd.get("daz", 0.0)),
+                        clamp_el(el + float(cmd.get("del", 0.0)), self.opts.el_min, self.opts.el_max))
+        elif c == "axes":  # pan, tilt from the zero (the sliders)
             self.state["mode"] = "manual"
-            pan, tilt = float(cmd["pan"]), float(cmd["tilt"])
-            self.state["target"] = [round(normalize_az(pan + self.state["north"]), 3), round(tilt, 3)]
-            self.write(codec.axes(pan, tilt))
+            self._drive(float(cmd["pan"]), float(cmd["tilt"]))
+        elif c == "set_invert":
+            for k in ("az", "el"):
+                if cmd.get(k) is not None:
+                    self.state["invert"][k] = bool(cmd[k])
+            self.log.info("invert -> %s", self.state["invert"])
+            if self.state["target"] is not None and self.connected.is_set():
+                self._point(*self.state["target"])  # go where it was meant to, the right way round
         elif c == "zero":
             self._zero(float(cmd["az"]), float(cmd["el"]))
         elif c == "zero_pad":
@@ -237,6 +278,10 @@ class TrackerDevice(SerialSource):
             super().handle_command(cmd)
             return
         self._publish_state()
+
+
+def _wrap180(a: float) -> float:
+    return (a + 180.0) % 360.0 - 180.0
 
 
 # ----------------------------------------------------------------------- auto-aim

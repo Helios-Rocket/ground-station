@@ -55,7 +55,7 @@ def test_point_is_clamped_and_wrapped(make_station):
     gs.send_command("trk", "enable")
     gs.send_command("trk", "point", az=-30, el=120)
     assert wait_for(lambda: p.state["target"] == [330.0, 85.0])
-    assert b"POINT 330.00 85.00" in bytes(p._ser.written)
+    assert b"AXES -30.00 85.00" in bytes(p._ser.written)  # the station does the geometry
 
 
 def test_bad_command_does_not_kill_plugin(make_station):
@@ -175,10 +175,10 @@ def test_zero_on_pad_aims_the_pan_zero_at_the_pad(make_station):
     gs.send_command("trk", "zero_pad")
     assert wait_for(lambda: abs(p.state["az"] - pad_az) < 0.1)
     assert p.state["north"] == pytest.approx(pad_az - 20, abs=0.01)
-    assert p.state["zero"]["pad"] and f"ZERO {pad_az:.2f}".encode() in bytes(p._ser.written)
+    assert p.state["zero"]["pad"] and b"ZERO" not in bytes(p._ser.written)  # kept by the station
     gs.send_command("trk", "axes", pan=0, tilt=0)  # pan 0 now faces north + the zero
     assert wait_for(lambda: abs(p.state["az"] - (pad_az - 20)) < 0.1)
-    assert p.state["target"] == [pytest.approx(pad_az - 20, abs=0.01), 0.0]
+    assert p.state["target"] == [pytest.approx(pad_az - 20, abs=0.01), pytest.approx(p.state["pad"]["el"])]
 
 
 def test_zero_on_pad_needs_a_pad(make_station):
@@ -221,3 +221,22 @@ def test_autoaim_points_at_a_rocket_sitting_still(make_station):
         assert wait_for(lambda: ta.state["target"] is not None and abs(ta.state["target"][0]) < 1, timeout=3)
     finally:
         stop.set()
+
+
+def test_invert_polarity_per_axis(make_station):
+    """A servo mounted the other way round: its commands and readings flip, nothing else."""
+    gs = make_station([_tracker(invert_el=True)])
+    gs.start()
+    p = gs.plugin("trk")
+    assert p.connected.wait(2) and p.state["invert"] == {"az": False, "el": True}
+    gs.send_command("trk", "enable")
+    gs.send_command("trk", "point", az=30, el=40)
+    assert wait_for(lambda: p.state["el"] is not None and abs(p.state["el"] - 40) < 0.1
+                    and abs(p.state["az"] - 30) < 0.1)
+    assert b"AXES 30.00 -40.00" in bytes(p._ser.written)
+    gs.send_command("trk", "set_invert", az=True, el=False)  # it goes back where it was meant to
+    assert wait_for(lambda: b"AXES -30.00 40.00" in bytes(p._ser.written))
+    assert wait_for(lambda: abs(p.state["az"] - 30) < 0.1 and abs(p.state["el"] - 40) < 0.1)
+    gs.send_command("trk", "axes", pan=10, tilt=5)  # the sliders flip too
+    assert wait_for(lambda: b"AXES -10.00 5.00" in bytes(p._ser.written))
+    assert wait_for(lambda: p.state["pan"] is not None and abs(p.state["pan"] - 10) < 0.1)

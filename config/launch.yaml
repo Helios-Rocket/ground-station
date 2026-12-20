@@ -125,6 +125,8 @@ plugins:
     az_offset: 0.0                   # mechanical alignment correction (deg)
     el_min: -180
     el_max: 180
+    invert_az: false                 # servo polarity (Trackers panel checkboxes)
+    invert_el: true
   - name: tracker_booster
     vehicle: booster
     type: tracker
@@ -133,6 +135,8 @@ plugins:
     az_offset: 0.0
     el_min: -180
     el_max: 180
+    invert_az: false                 # servo polarity (Trackers panel checkboxes)
+    invert_el: true
 
   - name: aim_sustainer
     vehicle: sustainer

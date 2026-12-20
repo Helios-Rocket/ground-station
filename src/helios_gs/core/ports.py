@@ -144,6 +144,24 @@ def write_port_to_config(path: str | Path, plugin: str, port: str) -> bool:
     Handles the block style used by the shipped configs (``- name: x`` then indented
     keys). Returns False (file untouched) when the plugin or its ``port:`` line is not found.
     """
+    return write_key_to_config(path, plugin, "port", port, add=False)
+
+
+def _yaml_scalar(v: Any) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    v = str(v)
+    return v if re.fullmatch(r"[\w./:\\@+-]+", v) else '"' + v.replace('"', '\\"') + '"'
+
+
+def write_key_to_config(path: str | Path, plugin: str, key: str, value: Any, add: bool = True) -> bool:
+    """Set ``key:`` of plugin ``plugin`` in a YAML config, keeping comments and layout.
+
+    A missing key is added after the plugin's last line (``add``). Returns False (file
+    untouched) when the plugin is not found, or the key is missing and ``add`` is off.
+    """
     p = Path(path)
     lines = p.read_text(encoding="utf-8").splitlines(keepends=True)
     start = None
@@ -154,15 +172,24 @@ def write_port_to_config(path: str | Path, plugin: str, port: str) -> bool:
             break
     if start is None:
         return False
+    last, key_indent = start, " " * (indent + 2)
     for j in range(start + 1, len(lines)):
         ln = lines[j]
         if re.match(rf"^\s{{0,{indent}}}-\s", ln) or (ln.strip() and not ln.startswith(" " * (indent + 1))
                                                       and not ln.lstrip().startswith("#")):
-            return False  # next plugin (or end of the list) before any port:
-        m = re.match(r"^(\s*port:\s*)(\S.*?)?(\s+#.*)?(\r?\n)?$", ln)
+            break  # next plugin (or end of the list)
+        m = re.match(rf"^(\s*{re.escape(key)}:\s*)(\S.*?)?(\s+#.*)?(\r?\n)?$", ln)
         if m:
-            value = port if re.fullmatch(r"[\w./:\\@+-]+", port) else '"' + port.replace('"', '\\"') + '"'
-            lines[j] = f"{m.group(1)}{value}{m.group(3) or ''}{m.group(4) or ''}"
+            lines[j] = f"{m.group(1)}{_yaml_scalar(value)}{m.group(3) or ''}{m.group(4) or ''}"
             p.write_text("".join(lines), encoding="utf-8")
             return True
-    return False
+        if ln.strip() and not ln.lstrip().startswith("#"):
+            last = j
+            key_indent = re.match(r"^(\s*)", ln).group(1)
+    if not add:
+        return False
+    if not lines[last].endswith("\n"):
+        lines[last] += "\n"
+    lines.insert(last + 1, f"{key_indent}{key}: {_yaml_scalar(value)}\n")
+    p.write_text("".join(lines), encoding="utf-8")
+    return True
