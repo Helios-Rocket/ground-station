@@ -240,3 +240,22 @@ def test_invert_polarity_per_axis(make_station):
     gs.send_command("trk", "axes", pan=10, tilt=5)  # the sliders flip too
     assert wait_for(lambda: b"AXES -10.00 5.00" in bytes(p._ser.written))
     assert wait_for(lambda: p.state["pan"] is not None and abs(p.state["pan"] - 10) < 0.1)
+
+
+def test_nudge_offsets_auto_aim_at_once(make_station):
+    """The drag pad: an offset from the rocket, applied to auto points, re-aimed right away."""
+    gs = make_station([_tracker(start_mode="auto", nudge_max_deg=10)])
+    gs.start()
+    p = gs.plugin("trk")
+    assert p.connected.wait(2)
+    gs.send_command("trk", "enable")
+    assert wait_for(lambda: p.state["device_state"] != "disabled")
+    gs.send_command("trk", "point", az=100, el=30, auto=True)
+    assert wait_for(lambda: p.state["target"] == [100.0, 30.0])
+    gs.send_command("trk", "nudge", daz=3, **{"del": -25})  # el clamps to the 10 deg limit
+    assert wait_for(lambda: p.state["target"] == [103.0, 20.0])
+    assert p.state["nudge"] == [3.0, -10.0] and p.state["mode"] == "auto"
+    gs.send_command("trk", "point", az=110, el=40, auto=True)  # the next auto point keeps it
+    assert wait_for(lambda: p.state["target"] == [113.0, 30.0])
+    gs.send_command("trk", "point", az=50, el=10)  # a manual point is where you said
+    assert wait_for(lambda: p.state["target"] == [50.0, 10.0])

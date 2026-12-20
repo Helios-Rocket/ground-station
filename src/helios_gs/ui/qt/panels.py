@@ -20,6 +20,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
+    QApplication,
     QBoxLayout,
     QCheckBox,
     QComboBox,
@@ -49,7 +50,7 @@ from PySide6.QtWidgets import (
 
 from ..api import StationAPI
 from .options import Opt, resolve_options
-from .tracker_view import PointingView
+from .tracker_view import NudgePad, PointingView
 
 log = logging.getLogger(__name__)
 
@@ -743,10 +744,36 @@ class TrackerWidget(QGroupBox):
         self.where.setMinimumWidth(1)
         grid.addWidget(self.where, len(rows) + 1, 0, 1, 3)
         grid.setRowStretch(len(rows) + 2, 1)  # numbers stay together at the top
+        # The nudge pad: drag to offset auto-aim from the rocket (lag, pointing error).
+        self.nudge = NudgePad(20.0, VEHICLE_COLORS.get(veh, "#4fc3f7"))
+        self.nudge.changed = self._nudged
+        self._nudge_timer = QTimer(self)
+        self._nudge_timer.setSingleShot(True)
+        self._nudge_timer.setInterval(100)  # at most 10 a second while dragging
+        self._nudge_timer.timeout.connect(
+            lambda: self._send("nudge", daz=self.nudge.daz, **{"del": self.nudge.del_}))
+        center = QPushButton("Center")
+        center.setToolTip("Offset back to zero: aim straight at the rocket")
+        center.clicked.connect(lambda: self.nudge.set_offset(0.0, 0.0))
+        ncol = QVBoxLayout()
+        ncol.setSpacing(2)
+        nt = QLabel("OFFSET")
+        nt.setStyleSheet("color:#9e9e9e;font-weight:700")
+        nt.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        ncol.addWidget(nt)
+        ncol.addWidget(self.nudge, 1)
+        ncol.addWidget(center)
+        self.nudge_box = QWidget()
+        self.nudge_box.setLayout(ncol)
+        ncol.setContentsMargins(0, 0, 0, 0)
+        numbers = QHBoxLayout()
+        numbers.addLayout(grid)
+        numbers.addWidget(self.nudge_box)
+
         # Drawing beside the numbers when there is room, above them when the tracker is narrow.
         self.body = body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         body.addWidget(self.view, 1)
-        body.addLayout(grid)
+        body.addLayout(numbers)
 
         # --- controls
         btns = QHBoxLayout()
@@ -830,8 +857,11 @@ class TrackerWidget(QGroupBox):
         self.configure(18, True, True, True)
         self.update_state({})
 
+    DRAWING_MIN = 150  # px wide before the drawing goes beside the numbers
+
     def resizeEvent(self, e: Any) -> None:  # noqa: N802 - Qt API
-        wide = e.size().width() >= self.view.minimumWidth() + self.body.itemAt(1).minimumSize().width() + 12
+        # (The drawing's own minimum is tiny so it never holds the tracker wide; it gets this.)
+        wide = e.size().width() >= self.DRAWING_MIN + self.body.itemAt(1).minimumSize().width() + 12
         want = QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom
         if self.body.direction() != want:
             self.body.setDirection(want)
@@ -883,6 +913,10 @@ class TrackerWidget(QGroupBox):
     def _toggle_mode(self) -> None:
         self._send("set_mode", mode="auto" if self.mode.isChecked() else "manual")
 
+    def _nudged(self, _daz: float, _del: float) -> None:
+        if not self._nudge_timer.isActive():
+            self._nudge_timer.start()
+
     def _set_invert(self, axis: str, on: bool) -> None:
         self._send("set_invert", **{axis: on})
         try:
@@ -920,6 +954,12 @@ class TrackerWidget(QGroupBox):
         tgt = s.get("target")
         self._set("cmd", *(tgt if tgt else (None, None)))
         self._set("servo", s.get("pan"), s.get("tilt"))
+        if s.get("nudge_max"):
+            self.nudge.limit = float(s["nudge_max"])
+        nudge = s.get("nudge") or [0.0, 0.0]
+        if not self._nudge_timer.isActive() and not QApplication.mouseButtons() \
+                and (self.nudge.daz, self.nudge.del_) != tuple(nudge):
+            self.nudge.set_offset(*nudge, notify=False)  # the station's value (another window…)
         for axis, cb in self.invert.items():
             on = bool((s.get("invert") or {}).get(axis))
             if cb.isChecked() != on:

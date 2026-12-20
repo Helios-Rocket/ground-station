@@ -331,6 +331,11 @@ Recordings are always SI.
    the grey triangle the pad, and the red notch the pan servo's end stop. The side view shows
    elevation. Any manual **Point** switches that tracker to MANUAL right away (override); click
    AUTO to resume.
+   **OFFSET pad (one per tracker):** if a tracker lags or points a little off during the flight,
+   drag the dot. Right adds azimuth and up adds elevation, up to ±20° (`nudge_max_deg`). It
+   applies to auto-aim at once, stays where you leave it, and doesn't touch the other tracker.
+   Double-click it, press **Center**, or press Home to go back to aiming straight at the rocket.
+   Click it, then use the arrow keys for 0.5° steps (2° with Shift).
 6. **Video** tab: all cameras live. **Stream** tab: OBS connected, then start the stream.
 7. Announcer (if configured): type "radio check" in the Stream panel's VOICE box and listen.
 8. **Go/No-Go** tab: run the poll before the count.

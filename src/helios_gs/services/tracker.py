@@ -10,7 +10,10 @@
          "device_target": [az, el] | None, "device_id": {...} | None, "settings": {key: value},
          "north": deg, "el0": deg, "zero": {"az", "el", "pad", "time"} | None,
          "pan", "tilt": servo angles from the zero, "invert": {"az": bool, "el": bool},
-         "pad": {"az", "el", "range_m"} | None}
+         "pad": {"az", "el", "range_m"} | None, "nudge": [daz, del]}
+
+    ``nudge`` is the operator's live offset from the rocket (lag, pointing error), added to
+    every auto-aim point; changing it re-aims at once.
 
     **The station does the geometry; the tracker only sets servo angles.** Every move is an
     AXES command (pan, tilt), so the firmware stays simple and nothing is lost when it resets
@@ -23,7 +26,7 @@
     Commands (``cmd.<name>``): ``enable``, ``disable``, ``home``, ``reset``,
     ``status``, ``stop``, ``hello``, ``config``, ``save``, ``point`` (az, el[,
     auto]), ``axes`` (pan, tilt), ``jog`` (daz, del), ``zero`` (az, el), ``zero_pad`` (it points at the pad
-    now), ``set_invert`` (az / el: bool), ``setting`` (key[, value]),
+    now), ``set_invert`` (az / el: bool), ``nudge`` (daz, del), ``setting`` (key[, value]),
     ``set_mode`` (mode), ``set_location`` (lat, lon, alt_m), ``raw`` (text).
 
     **Manual override:** a ``point`` *without* ``auto: true``, ``axes``, a ``jog`` or a
@@ -72,6 +75,8 @@ class TrackerOptions(SerialOptions):
     el_max: float = 180.0
     start_mode: str = "manual"
     stale_after_s: float = 2.0
+    #: Largest nudge (operator offset from the rocket, the drag pad), degrees each way.
+    nudge_max_deg: float = 20.0
     #: Servo polarity: True = that servo turns the other way (positive commands go negative).
     invert_az: bool = False
     invert_el: bool = False
@@ -98,7 +103,9 @@ class TrackerDevice(SerialSource):
             "device_target": None, "device_id": None, "settings": {},
             "north": 0.0, "el0": 0.0, "zero": None, "pad": None, "pan": None, "tilt": None,
             "invert": {"az": self.opts.invert_az, "el": self.opts.invert_el},
+            "nudge": [0.0, 0.0], "nudge_max": self.opts.nudge_max_deg,
         }
+        self._last_auto: tuple[float, float] | None = None  # the rocket, before offsets
         self._pad_angles()
         self._last_tx = 0.0
 
@@ -226,8 +233,13 @@ class TrackerDevice(SerialSource):
                 return
             if not auto:
                 self.state["mode"] = "manual"  # operator override
-            az = normalize_az(float(cmd["az"]) + (self.opts.az_offset if auto else 0.0))
-            el = clamp_el(float(cmd["el"]), self.opts.el_min, self.opts.el_max)
+            az, el = float(cmd["az"]), float(cmd["el"])
+            if auto:  # the rocket, plus the alignment correction and the operator's nudge
+                self._last_auto = (az, el)
+                az += self.opts.az_offset + self.state["nudge"][0]
+                el += self.state["nudge"][1]
+            az = normalize_az(az)
+            el = clamp_el(el, self.opts.el_min, self.opts.el_max)
             self._point(az, el)
             self.count("points_sent")
         elif c in ("enable", "disable", "home", "reset", "status", "stop", "hello",
@@ -245,6 +257,15 @@ class TrackerDevice(SerialSource):
         elif c == "axes":  # pan, tilt from the zero (the sliders)
             self.state["mode"] = "manual"
             self._drive(float(cmd["pan"]), float(cmd["tilt"]))
+        elif c == "nudge":
+            lim = self.opts.nudge_max_deg
+            self.state["nudge"] = [round(max(-lim, min(lim, float(cmd.get(k, 0.0)))), 2)
+                                   for k in ("daz", "del")]
+            if self.state["mode"] == "auto" and self._last_auto is not None \
+                    and self.state["device_state"] != "disabled":
+                self.handle_command({"cmd": "point", "az": self._last_auto[0],
+                                     "el": self._last_auto[1], "auto": True})  # re-aim now
+                return
         elif c == "set_invert":
             for k in ("az", "el"):
                 if cmd.get(k) is not None:

@@ -38,7 +38,7 @@ class PointingView(QWidget):
         self.pad: tuple[float, float] | None = None
         self.north = 0.0
         self.alive = False
-        self.setMinimumSize(150, 100)
+        self.setMinimumSize(1, 100)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setToolTip(__doc__.split("\n\n", 1)[1])
 
@@ -187,3 +187,114 @@ class PointingView(QWidget):
         self._marks(p, c, r, self._el_at, self.aim[1] if self.aim else None,
                     self.pad[1] if self.pad else None)
         self._pointers(p, c, r, self._el_at, self.cmd[1] if self.cmd else None, self.el)
+
+
+class NudgePad(QWidget):
+    """Drag the dot to offset a tracker from the rocket: right = more azimuth, up = more
+    elevation. It stays where you leave it; double-click (or Home) centres it, arrow keys
+    move it 0.5° (Shift: 2°). ``changed(daz, del)`` is called as it moves."""
+
+    def __init__(self, limit: float = 20.0, color: str = "#4fc3f7", parent: QWidget | None = None):
+        super().__init__(parent)
+        self.limit = limit
+        self.dot = QColor(color)
+        self.daz = self.del_ = 0.0
+        self.changed: Any = None
+        self.setMinimumSize(96, 96)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.setToolTip("Offset from the rocket (auto-aim): drag the dot. Right = more azimuth,\n"
+                        "up = more elevation. Stays where you leave it.\n"
+                        "Double-click or Home: back to centre. Arrow keys: 0.5° (Shift: 2°).")
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        return QSize(120, 120)
+
+    def heightForWidth(self, w: int) -> int:  # noqa: N802 - Qt API
+        return w
+
+    def _box(self) -> QRectF:
+        side = min(self.width(), self.height()) - 4
+        return QRectF((self.width() - side) / 2, (self.height() - side) / 2, side, side)
+
+    def set_offset(self, daz: float, del_: float, notify: bool = True) -> None:
+        lim = self.limit
+        daz, del_ = max(-lim, min(lim, daz)), max(-lim, min(lim, del_))
+        if (daz, del_) == (self.daz, self.del_):
+            return
+        self.daz, self.del_ = daz, del_
+        self.update()
+        if notify and self.changed:
+            self.changed(daz, del_)
+
+    def _from_pos(self, pos: QPointF) -> None:
+        b = self._box()
+        fx = (pos.x() - b.center().x()) / (b.width() / 2)
+        fy = (b.center().y() - pos.y()) / (b.height() / 2)
+        self.set_offset(round(fx * self.limit * 2) / 2, round(fy * self.limit * 2) / 2)  # 0.5° steps
+
+    def mousePressEvent(self, e: Any) -> None:  # noqa: N802 - Qt API
+        self._from_pos(e.position())
+
+    def mouseMoveEvent(self, e: Any) -> None:  # noqa: N802 - Qt API
+        if e.buttons() & Qt.MouseButton.LeftButton:
+            self._from_pos(e.position())
+
+    def mouseDoubleClickEvent(self, _e: Any) -> None:  # noqa: N802 - Qt API
+        self.set_offset(0.0, 0.0)
+
+    def keyPressEvent(self, e: Any) -> None:  # noqa: N802 - Qt API
+        step = 2.0 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 0.5
+        k = e.key()
+        moves = {Qt.Key.Key_Left: (-step, 0), Qt.Key.Key_Right: (step, 0),
+                 Qt.Key.Key_Up: (0, step), Qt.Key.Key_Down: (0, -step)}
+        if k in moves:
+            dx, dy = moves[k]
+            self.set_offset(self.daz + dx, self.del_ + dy)
+        elif k == Qt.Key.Key_Home:
+            self.set_offset(0.0, 0.0)
+        else:
+            super().keyPressEvent(e)
+
+    def paintEvent(self, _e: Any) -> None:  # noqa: N802 - Qt API
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        b = self._box()
+        c = b.center()
+        p.setPen(QPen(COMMANDED if self.hasFocus() else RIM, 2))
+        p.setBrush(FACE)
+        p.drawRoundedRect(b, 6, 6)
+        p.setPen(QPen(RIM, 1, Qt.PenStyle.DotLine))
+        for f in (0.25, 0.5, 0.75):  # quarter-range rings
+            p.drawEllipse(c, b.width() / 2 * f, b.height() / 2 * f)
+        p.setPen(QPen(RIM, 1))
+        p.drawLine(QPointF(b.left(), c.y()), QPointF(b.right(), c.y()))
+        p.drawLine(QPointF(c.x(), b.top()), QPointF(c.x(), b.bottom()))
+        f = QFont(self.font())
+        f.setPixelSize(max(9, int(b.width() / 11)))
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(PAD)
+        fm = p.fontMetrics()
+        p.drawText(QRectF(b.left() + 4, b.top() + 2, b.width() - 8, fm.height()),
+                   Qt.AlignmentFlag.AlignLeft, f"±{self.limit:g}°")
+        p.drawText(QRectF(b.left(), b.top() + 2, b.width() - 4, fm.height()),
+                   Qt.AlignmentFlag.AlignRight, "+el")
+        p.drawText(QRectF(b.left(), c.y() - fm.height(), b.width() - 4, fm.height()),
+                   Qt.AlignmentFlag.AlignRight, "+az")
+        x = c.x() + self.daz / self.limit * b.width() / 2
+        y = c.y() - self.del_ / self.limit * b.height() / 2
+        off = bool(self.daz or self.del_)
+        if off:
+            p.setPen(QPen(self.dot, 2))
+            p.drawLine(c, QPointF(x, y))
+        p.setPen(QPen(NOW, 2))
+        p.setBrush(self.dot if off else RIM)
+        rad = max(6.0, b.width() / 14)
+        p.drawEllipse(QPointF(x, y), rad, rad)
+        p.setPen(NOW if off else PAD)
+        txt = f"{self.daz:+.1f}°  {self.del_:+.1f}°" if off else "on the rocket"
+        p.drawText(QRectF(b.left(), b.bottom() - fm.height() - 2, b.width(), fm.height()),
+                   Qt.AlignmentFlag.AlignCenter, txt)
+        p.end()

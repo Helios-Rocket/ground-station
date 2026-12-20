@@ -120,6 +120,13 @@ def test_tracker_sliders_move_from_the_trackers_zero(qtbot, window):
     w.invert["el"].setChecked(True)  # polarity: the el servo turns the other way
     qtbot.waitUntil(lambda: p.state["invert"]["el"], timeout=3000)
     qtbot.waitUntil(lambda: b"AXES -45.00 -120.00" in bytes(p._ser.written), timeout=3000)
+    # The offset pad: dragging it sets this tracker's nudge (and only this one's).
+    for v in range(1, 11):
+        w.nudge.set_offset(v * 0.5, -v * 0.25)
+    qtbot.waitUntil(lambda: p.state["nudge"] == [5.0, -2.5], timeout=3000)
+    assert gs.plugin("tracker_sustainer").state["nudge"] == [0.0, 0.0]
+    w.nudge.mouseDoubleClickEvent(None)  # back to centre
+    qtbot.waitUntil(lambda: p.state["nudge"] == [0.0, 0.0], timeout=3000)
 
 
 def test_tracker_widget_size_does_not_follow_its_values(qtbot):
