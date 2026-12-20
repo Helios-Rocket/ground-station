@@ -348,7 +348,7 @@ def test_default_layout_matches_dashboard(qtbot, window):
         assert win.panel_visible(by_title[t]), t
     trk, vid, tel = (d[t].geometry() for t in ("Trackers", "Video", "Telemetry"))
     assert trk.right() < vid.left()  # side by side
-    assert trk.bottom() < tel.top() and tel.height() > trk.height()  # big plots below
+    assert trk.bottom() < tel.top() and tel.height() > 300  # plots below (trackers get the room)
 
 
 def test_plot_reset_window_and_field_choice(qtbot, window):

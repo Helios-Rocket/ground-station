@@ -22,6 +22,8 @@ station:
   # Ground-station location at Friends of Amateur Rocketry (pad: 35.35333, -117.80717).
   # TODO: survey on the day (or use location_topic below). Elevation: verify (~620 m).
   location: {lat: 35.3507, lon: -117.8050, alt_m: 620}
+  # The pad: "Zero on pad" on each tracker uses it (and the map's range rings). Survey it too.
+  pad: {lat: 35.35333, lon: -117.80717, alt_m: 620}
   log_level: INFO
 ui: qt
 

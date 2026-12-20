@@ -112,7 +112,7 @@ Every panel has options, for example:
 | Panel | Options (YAML key) |
 |---|---|
 | Telemetry | show table (`show_table`) / graphs (`show_plots`), default "show last" (`window_s`), `line_width`, smooth lines (`antialias`), `legend`, `grid`, `table_font_pt`, auto-expand (`expand_new`) |
-| Trackers | hide trackers (`hidden`), `columns`, az/el font (`angle_pt`), show buttons (`show_controls`) / auto-aim (`show_aim`) / details (`show_details`) |
+| Trackers | hide trackers (`hidden`), `columns`, readout size (`angle_pt`), show the pointing drawing (`show_graphic`) / buttons (`show_controls`) / rocket row (`show_aim`) / details (`show_details`) |
 | Radios | `hidden`, `columns`, `show_buttons`, reply lines (`message_lines`), quality colours (`good_pct`, `warn_pct`) |
 | Video | `hidden` cameras, `columns`, display `fps`, `keep_aspect`, `smooth` scaling, `show_titles`, tile size (`min_width`) |
 | Stream | `status_pt`, `show_buttons`, broadcast director (`show_director`), element toggles (`show_elements`), `show_urls`, embedded live `preview` |
@@ -315,14 +315,23 @@ Recordings are always SI.
    radio/vehicle isn't transmitting yet.
 3. **Debug** tab: watch the raw lines from each radio. Rising `crc_errors` in Health means a
    radio link problem.
-4. **Trackers** tab: Enable → Home → Point to a known landmark. If it misses, aim the mount at
-   the landmark (sliders) and send `ZERO <az> <el>` to the tracker from the Debug tab's send
-   box. It lasts until the tracker restarts; see [PROTOCOLS.md](PROTOCOLS.md#antenna-tracker-).
-   Alternatively, set `az_offset` in the config. Check that the tracker location isn't
-   "NOT SET".
-5. Put the trackers in **AUTO** when the vehicles report GPS. The auto-aim line shows the
-   computed az/el/range. Any manual **Point** switches that tracker to MANUAL right away
-   (override); click AUTO to resume.
+4. **Trackers** tab: **Enable**, then aim each tracker at the rocket on the pad. Turn the mount
+   by hand with the tracker at 0, 0, or use the sliders, which move from the tracker's zero and
+   not from north. Then press **Zero on pad**. The station works out the pad's direction from
+   the tracker's location and `station.pad`, and tells the tracker, so its compass bearings
+   are right from then on. The panel then shows **ZEROED on the pad** in green. The zero lasts
+   until the tracker resets, and opening its port resets the ESP32. After a reconnect the panel
+   shows **NOT ZEROED** again, so redo it. Check that the tracker location isn't "NOT SET".
+   (Or aim at a landmark and send `ZERO <az> <el>` from the Debug tab; see
+   [PROTOCOLS.md](PROTOCOLS.md#antenna-tracker-).)
+5. Put the trackers in **AUTO** when the vehicles report GPS. Each tracker shows a big state
+   badge (READY, MOVING, AT LIMIT, MOTORS OFF, LINK LOST, OFFLINE). Below it are where it is
+   **POINTING**, where it was **COMMANDED**, where the **ROCKET** is, and the servo angles.
+   The drawing shows the same at a glance. On the compass (north up), the white needle is where
+   it points, the dashed amber line where it was told to point, the coloured ring the rocket,
+   the grey triangle the pad, and the red notch the pan servo's end stop. The side view shows
+   elevation. Any manual **Point** switches that tracker to MANUAL right away (override); click
+   AUTO to resume.
 6. **Video** tab: all cameras live. **Stream** tab: OBS connected, then start the stream.
 7. Announcer (if configured): type "radio check" in the Stream panel's VOICE box and listen.
 8. **Go/No-Go** tab: run the poll before the count.

@@ -18,6 +18,7 @@ import pyqtgraph as pg  # noqa: E402  (after PySide6 so pyqtgraph picks the bind
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPixmap
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
@@ -46,6 +47,7 @@ from PySide6.QtWidgets import (
 
 from ..api import StationAPI
 from .options import Opt, resolve_options
+from .tracker_view import PointingView
 
 log = logging.getLogger(__name__)
 
@@ -645,36 +647,90 @@ class TelemetryPanel(Panel):
 
 
 # --------------------------------------------------------------------- trackers
+#: Tracker device states (the firmware's, plus "offline" when the port is closed).
+TRACKER_STATES = {"idle": ("#2e7d32", "READY"), "moving": ("#1565c0", "MOVING"),
+                  "homing": ("#1565c0", "HOMING"), "limit": ("#ef6c00", "AT LIMIT"),
+                  "disabled": ("#555555", "MOTORS OFF"), "nolink": ("#c62828", "LINK LOST"),
+                  "fault": ("#c62828", "FAULT"), "unknown": ("#555555", "NO DATA"),
+                  "offline": ("#c62828", "OFFLINE")}
+COMPASS = ("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")
+
+
+def compass_name(az: float) -> str:
+    return COMPASS[int((az % 360) / 22.5 + 0.5) % 16]
+
+
 class TrackerWidget(QGroupBox):
+    """One tracker: what it is doing (big), where it points and was told to (big), a drawing of
+    both, then the controls. Nothing changes size as the values change (that reflowed the panel)."""
+
     def __init__(self, api: StationAPI, name: str):
         veh = api.vehicle(name)
         super().__init__(f"{name}  →  tracks {veh.upper()}" if veh in VEHICLE_COLORS else name)
         if veh in VEHICLE_COLORS:
             self.setStyleSheet(f"QGroupBox{{border:2px solid {VEHICLE_COLORS[veh]};"
-                               "border-radius:6px;margin-top:14px;padding-top:6px}"
+                               "border-radius:6px;margin-top:14px;padding-top:6px;font-weight:700}"
                                "QGroupBox::title{subcontrol-origin:margin;left:8px}")
         self.api, self.name = api, name
-        big = QFont()
-        big.setPointSize(22)
-        big.setBold(True)
-        self.az = QLabel("az —")
-        self.el = QLabel("el —")
-        for lbl in (self.az, self.el):
-            lbl.setFont(big)
-        self.info = QLabel("device: —\ntarget: —\nlocation: —\nlast ack: —")  # 4 lines, always
-        self.solution = QLabel("auto-aim: —")
-        # Nothing here may change the panel's size as values change (that reflowed the whole
-        # Trackers panel): readouts get a fixed width; the text is a fixed number of lines that
-        # never wrap (wrapped labels report too small a height, and got cut off) and is clipped
-        # at the right when the panel is narrow, the whole of it in the tooltip.
-        for lbl in (self.info, self.solution):
-            lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            lbl.setMinimumWidth(1)
-        self.mode = QPushButton("AUTO")
-        self.mode.setCheckable(True)
-        self.mode.setToolTip("Auto: follow rocket GPS. Any manual Point switches to manual.")
-        self.mode.clicked.connect(self._toggle_mode)
+        self.state: dict[str, Any] = {}
+        self.aim: dict[str, Any] | None = None
 
+        # --- status: one big badge, the mode, the zero
+        self.badge = QLabel("NO DATA")
+        self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.mode = QPushButton("MANUAL")
+        self.mode.setCheckable(True)
+        self.mode.setToolTip("Auto: follow the rocket's GPS. Any manual command switches to manual.")
+        self.mode.clicked.connect(self._toggle_mode)
+        self.zero_lbl = QLabel()
+        self.zero_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.zero_lbl.setMinimumWidth(1)
+        status = QHBoxLayout()
+        status.addWidget(self.badge)
+        status.addWidget(self.mode)
+        status.addWidget(self.zero_lbl, 1)
+        self.zero_pad = QPushButton("Zero on pad")
+        self.zero_pad.setToolTip("Aim the tracker at the rocket on the pad, then press: the station\n"
+                                 "tells it the pad's direction, so auto-aim knows which way it faces.\n"
+                                 "Needs station.pad and the tracker's location. Lost on a tracker reset.")
+        self.zero_pad.clicked.connect(lambda: self._send("zero_pad"))
+        status.addWidget(self.zero_pad)
+
+        # --- readouts: rows NOW / COMMANDED / ROCKET / SERVOS, columns az and el
+        self.view = PointingView(VEHICLE_COLORS.get(veh, "#4fc3f7"))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(2)
+        self.cells: dict[str, tuple[QLabel, QLabel]] = {}
+        rows = (("now", "POINTING", "#f5f5f5"), ("cmd", "COMMANDED", "#ffb300"),
+                ("aim", "ROCKET", VEHICLE_COLORS.get(veh, "#4fc3f7")), ("servo", "SERVOS", "#9e9e9e"))
+        for c, head in ((1, "AZ"), (2, "EL")):
+            h = QLabel(head)
+            h.setStyleSheet("color:#9e9e9e;font-weight:700")
+            h.setAlignment(Qt.AlignmentFlag.AlignRight)
+            grid.addWidget(h, 0, c)
+        for r, (key, title, color) in enumerate(rows, 1):
+            t = QLabel(title)
+            t.setStyleSheet(f"color:{color};font-weight:700")
+            grid.addWidget(t, r, 0)
+            pair = (QLabel("—"), QLabel("—"))
+            for c, lbl in enumerate(pair, 1):
+                lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                lbl.setStyleSheet(f"color:{color}")
+                grid.addWidget(lbl, r, c)
+            self.cells[key] = pair
+        self.where = QLabel()  # "facing NE · 2.31 km to the rocket"
+        self.where.setStyleSheet("color:#bdbdbd")
+        self.where.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.where.setMinimumWidth(1)
+        grid.addWidget(self.where, len(rows) + 1, 0, 1, 3)
+        grid.setColumnStretch(3, 1)
+        # Drawing beside the numbers when there is room, above them when the tracker is narrow.
+        self.body = body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        body.addWidget(self.view, 1)
+        body.addLayout(grid)
+
+        # --- controls
         btns = QHBoxLayout()
         for label, cmd in (("Enable", "enable"), ("Disable", "disable"), ("Stop", "stop"),
                            ("Home", "home"), ("Reset", "reset"), ("Status", "status")):
@@ -685,15 +741,14 @@ class TrackerWidget(QGroupBox):
         self.az_in = QDoubleSpinBox(minimum=-360, maximum=720, decimals=2, singleStep=1.0)
         self.el_in = QDoubleSpinBox(minimum=-180, maximum=180, decimals=2, singleStep=1.0)
         point = QPushButton("Point")
-        point.clicked.connect(lambda: self._send("point", az=self.az_in.value(),
-                                                 el=self.el_in.value()))
+        point.setToolTip("Point at this compass azimuth and elevation")
+        point.clicked.connect(lambda: self._send("point", az=self.az_in.value(), el=self.el_in.value()))
         prow = QHBoxLayout()
         prow.addWidget(QLabel("Az°"))
         prow.addWidget(self.az_in)
         prow.addWidget(QLabel("El°"))
         prow.addWidget(self.el_in)
         prow.addWidget(point)
-        prow.addWidget(self.mode)
 
         # Sliders (bench testing): drag and the tracker follows, at most 10 commands a second.
         # Both are relative to the tracker's own zero (AXES), never to north: az 0 = where the
@@ -701,19 +756,18 @@ class TrackerWidget(QGroupBox):
         self.sliders: list[QSlider] = []
         self.slide_labels: list[QLabel] = []
         srow = QHBoxLayout()  # one row: each axis's label and slider side by side
-        for name in ("Az", "El"):
+        for axis in ("Az", "El"):
             sl = QSlider(Qt.Orientation.Horizontal)
             sl.setMinimumWidth(60)
             sl.setRange(-1800, 1800)  # tenths of a degree
-            sl.setProperty("name", name)
-            sl.setToolTip(f"{name} from the tracker's zero (not from north)")
+            sl.setProperty("name", axis)
+            sl.setToolTip(f"{axis} from the tracker's zero (not from north)")
             sl.valueChanged.connect(self._slide_moved)
-            lab = QLabel()
+            lab = QLabel(f"{axis} 0.0°")
             lab.setFixedWidth(QFontMetrics(lab.font()).horizontalAdvance("Az −180.0°") + 8)
             lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.sliders.append(sl)
             self.slide_labels.append(lab)
-            lab.setText(f"{name} 0.0°")
             srow.addWidget(lab)
             srow.addWidget(sl, 1)
         self._slide_timer = QTimer(self)
@@ -722,38 +776,62 @@ class TrackerWidget(QGroupBox):
         self._slide_timer.timeout.connect(self._slide_send)
         self._slide_quiet = False
 
-        top = QHBoxLayout()
-        top.addWidget(self.az)
-        top.addWidget(self.el)
-        top.addStretch()
         self.controls = QWidget()
         cl = QVBoxLayout(self.controls)
         cl.setContentsMargins(0, 0, 0, 0)
         cl.addLayout(btns)
         cl.addLayout(prow)
         cl.addLayout(srow)
+
+        # --- details: 2 fixed lines, never wrapped (wrapped labels under-report their height
+        # and got cut off), clipped when narrow, the whole of it in the tooltip
+        self.info = QLabel("device: —\nlast ack: —")
+        self.info.setStyleSheet("color:#9e9e9e")
+        self.info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.info.setMinimumWidth(1)
+
         lay = QVBoxLayout(self)
-        lay.addLayout(top)
+        lay.addLayout(status)
+        lay.addLayout(body, 1)
         lay.addWidget(self.controls)
-        lay.addWidget(self.solution)
         lay.addWidget(self.info)
-        self._fix_angle_width()
         self.err = ""
+        self.configure(22, True, True, True)
+        self.update_state({})
 
-    def _fix_angle_width(self) -> None:
-        for lbl, widest in ((self.az, "az 888.88°"), (self.el, "el −88.88°")):
-            lbl.setFixedWidth(QFontMetrics(lbl.font()).horizontalAdvance(widest) + 6)
+    def resizeEvent(self, e: Any) -> None:  # noqa: N802 - Qt API
+        wide = e.size().width() >= self.view.minimumWidth() + self.body.itemAt(1).minimumSize().width() + 60
+        want = QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom
+        if self.body.direction() != want:
+            self.body.setDirection(want)
+        super().resizeEvent(e)
 
-    def configure(self, angle_pt: int, controls: bool, aim: bool, details: bool) -> None:
-        big = QFont()
-        big.setPointSize(angle_pt)
-        big.setBold(True)
-        for lbl in (self.az, self.el):
-            lbl.setFont(big)
-        self._fix_angle_width()
+    def configure(self, angle_pt: int, controls: bool, aim: bool, details: bool,
+                  graphic: bool = True) -> None:
+        """``angle_pt``: size of the POINTING numbers; COMMANDED and the rest scale from it."""
+        sizes = {"now": angle_pt, "cmd": max(8, round(angle_pt * 0.8)),
+                 "aim": max(8, round(angle_pt * 0.6)), "servo": max(8, round(angle_pt * 0.5))}
+        for key, (a, e) in self.cells.items():
+            f = QFont(MONO)
+            f.setPointSize(sizes[key])
+            f.setBold(key in ("now", "cmd"))
+            w = QFontMetrics(f).horizontalAdvance("−888.8°") + 4
+            for lbl in (a, e):
+                lbl.setFont(f)
+                lbl.setFixedWidth(w)
+        bf = QFont()
+        bf.setPointSize(max(10, round(angle_pt * 0.6)))
+        bf.setBold(True)
+        self.badge.setFont(bf)
+        self.badge.setFixedWidth(QFontMetrics(bf).horizontalAdvance("MOTORS OFF") + 24)
+        self.mode.setFont(bf)
+        self.mode.setFixedWidth(QFontMetrics(bf).horizontalAdvance("MANUAL") + 24)
+        for key in ("aim",):
+            for lbl in self.cells[key]:
+                lbl.setVisible(aim)
         self.controls.setVisible(controls)
-        self.solution.setVisible(aim)
         self.info.setVisible(details)
+        self.view.setVisible(graphic)
 
     def _send(self, cmd: str, **kw: Any) -> None:
         try:
@@ -774,32 +852,82 @@ class TrackerWidget(QGroupBox):
     def _toggle_mode(self) -> None:
         self._send("set_mode", mode="auto" if self.mode.isChecked() else "manual")
 
+    @staticmethod
+    def _deg(v: float | None) -> str:
+        return "—" if v is None else f"{v + 0.0:.1f}°".replace("-", "−").replace("−0.0°", "0.0°")
+
+    def _set(self, key: str, az: float | None, el: float | None) -> None:
+        for lbl, v in zip(self.cells[key], (az, el), strict=True):
+            t = self._deg(v)
+            if lbl.text() != t:
+                lbl.setText(t)
+
     def update_state(self, s: dict[str, Any]) -> None:
-        if s.get("az") is not None:
-            self.az.setText(f"az {s['az']:7.2f}°")
-            self.el.setText(f"el {s['el']:6.2f}°")
+        self.state = s
+        connected = bool(s.get("connected"))
+        dev = s.get("device_state") or "unknown"
+        color, word = TRACKER_STATES.get("offline" if not connected else dev, ("#555555", dev.upper()))
+        if self.badge.text() != word:
+            self.badge.setText(word)
+            self.badge.setStyleSheet(f"background:{color};color:white;border-radius:4px;padding:2px 6px")
         auto = s.get("mode") == "auto"
         self.mode.setChecked(auto)
         self.mode.setText("AUTO" if auto else "MANUAL")
         self.mode.setStyleSheet("background:#2e7d32;color:white" if auto else "")
+
+        az, el = s.get("az"), s.get("el")
+        self._set("now", az, el)
+        tgt = s.get("target")
+        self._set("cmd", *(tgt if tgt else (None, None)))
+        north = s.get("north") or 0.0
+        pan = None if az is None else (az - north + 180) % 360 - 180
+        self._set("servo", pan, el)
+
+        zero, pad = s.get("zero"), s.get("pad")
+        if zero:
+            what = "on the pad" if zero.get("pad") else f"at az {zero['az']:.1f}°"
+            ztext = f"ZEROED {what} {time.strftime('%H:%M', time.localtime(zero['time']))}"
+            zstyle = "color:#81c784;font-weight:700"
+        else:
+            ztext = "NOT ZEROED" if pad else "NOT ZEROED (no pad set)"
+            zstyle = "color:#ffb300;font-weight:700"
+        if self.zero_lbl.text() != ztext:
+            self.zero_lbl.setText(ztext)
+            self.zero_lbl.setStyleSheet(zstyle)
+            self.zero_lbl.setToolTip(ztext + (f"\npad is az {pad['az']:.1f}°, el {pad['el']:.1f}°, "
+                                              f"{pad['range_m']:.0f} m from the tracker" if pad else ""))
+        self.zero_pad.setEnabled(pad is not None and connected)
+
+        self._where()
         loc = s.get("location")
         loc_s = f"{loc['lat']:.5f}, {loc['lon']:.5f}, {loc['alt_m']:.0f} m" if loc else "NOT SET"
-        dev = s.get("device_id") or {}
-        dev_s = f"   ({dev.get('name', '?')}, firmware {dev.get('firmware', '?')})" if dev else ""
-        text = (f"device: {s.get('device_state')}{dev_s}   connected: {s.get('connected')}\n"
-                f"target: {s.get('target')}   device target: {s.get('device_target')}\n"
-                f"location: {loc_s}\n"
-                f"last ack: {s.get('last_ack')}   last error: {s.get('last_error')}")
+        ident = s.get("device_id") or {}
+        dev_s = f"{ident.get('name', '?')}, firmware {ident.get('firmware', '?')}" if ident else "no ID yet"
+        text = (f"{dev_s}   ·   location {loc_s}\n"
+                f"last ack: {s.get('last_ack') or '—'}   last error: {s.get('last_error') or '—'}")
         if text != self.info.text():
             self.info.setText(text)
             self.info.setToolTip(text)
+        self.view.set_state(s, self.aim)
+
+    def _where(self) -> None:
+        s, parts = self.state, []
+        if s.get("az") is not None:
+            parts.append(f"facing {compass_name(s['az'])}")
+        if self.aim:
+            parts.append(f"rocket {self.aim['range_m'] / 1000:.2f} km away")
+        t = "   ·   ".join(parts)
+        if self.where.text() != t:
+            self.where.setText(t)
 
     def update_solution(self, sol: dict[str, Any] | None, source: str) -> None:
-        if sol:
-            text = (f"auto-aim ({source}): az {sol['az']:.2f}°  el {sol['el']:.2f}°"
-                    f"  range {sol['range_m'] / 1000:.2f} km")
-            self.solution.setText(text)
-            self.solution.setToolTip(text)
+        if not sol:
+            return
+        self.aim = sol
+        self._set("aim", sol["az"], sol["el"])
+        self.cells["aim"][0].setToolTip(f"auto-aim from {source}")
+        self._where()
+        self.view.set_state(self.state, sol)
 
 
 class TrackerPanel(Panel):
@@ -818,7 +946,8 @@ class TrackerPanel(Panel):
         return [
             Opt("hidden", "Hide trackers", [], "set", lambda: list(self.widgets)),
             Opt("columns", "Columns", 2, minimum=1, maximum=6),
-            Opt("angle_pt", "Az/el font size (pt)", 22, minimum=8, maximum=96),
+            Opt("angle_pt", "Readout size (pt)", 22, minimum=8, maximum=96),
+            Opt("show_graphic", "Show pointing drawing", True),
             Opt("show_controls", "Show buttons and manual point", True),
             Opt("show_aim", "Show auto-aim solution", True),
             Opt("show_details", "Show device details", True),
@@ -830,7 +959,8 @@ class TrackerPanel(Panel):
         regrid(self.grid, shown or [self.empty], o["columns"])
         for n, w in self.widgets.items():
             w.setVisible(n not in o["hidden"])
-            w.configure(o["angle_pt"], o["show_controls"], o["show_aim"], o["show_details"])
+            w.configure(o["angle_pt"], o["show_controls"], o["show_aim"], o["show_details"],
+                        o["show_graphic"])
 
     def tick(self, visible: bool) -> None:
         latest: dict[str, Any] = {}

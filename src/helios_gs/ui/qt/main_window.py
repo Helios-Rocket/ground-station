@@ -320,7 +320,7 @@ class MainWindow(QMainWindow):
         for cls in (TrackerPanel, VideoPanel, TelemetryPanel):
             d[cls].raise_()
         self.resizeDocks([d[TrackerPanel], d[VideoPanel]], [1000, 650], H)
-        self.resizeDocks([d[TrackerPanel], d[TelemetryPanel]], [380, 570], V)
+        self.resizeDocks([d[TrackerPanel], d[TelemetryPanel]], [520, 430], V)
 
     def layout_tabs(self) -> None:
         """Every panel stacked as tabs, like the original single-tab window."""
