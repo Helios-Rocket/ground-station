@@ -18,7 +18,8 @@ Any periodic device also takes ``drop`` (fraction of packets lost) and ``outage=
                         garbage injected between frames, 0).
 ``sim://tracker``       Antenna tracker (the Antenna_Tracker firmware protocol):
                         slews at ``slew`` deg/s, reports POS at ``rate`` Hz (10),
-                        ``link`` s link watchdog (0 = off).
+                        ``link`` s link watchdog (0 = off), ``el_min``/``el_max``
+                        (deg, ±180; the stepper tracker is 0..180).
 ``sim://flood``         Valid Featherweight lines at ``rate`` Hz (stress testing).
 ``sim://e32div``        Control port of the Teensy dual-E32 diversity receiver.
 ``sim://lora``          WINTER LoRa receiver (Feather RFM9x): APro frames in PKT lines
@@ -319,7 +320,7 @@ class TrackerSim(_PeriodicSim):
     """Simulated pan/tilt tracker speaking the ``firmware/Antenna_Tracker`` protocol.
 
     Params: ``slew`` deg/s, ``az``/``el`` start, ``link`` link timeout s (0 off,
-    the default), ``rate`` POS Hz.
+    the default), ``rate`` POS Hz, ``el_min``/``el_max`` elevation limits (deg).
     """
 
     STATES = ("disabled", "idle", "moving", "homing", "nolink", "limit", "fault")
@@ -337,7 +338,8 @@ class TrackerSim(_PeriodicSim):
         self.limited = False
         self.settings: dict[str, str] = {
             "name": "sim", "north": "0", "rate": params.get("rate", "10"),
-            "link_timeout": str(self.link), "el.min": "-180", "el.max": "180"}
+            "link_timeout": str(self.link), "el.min": params.get("el_min", "-180"),
+            "el.max": params.get("el_max", "180")}
         self._last = self._last_rx = time.monotonic()
         self._lock = threading.Lock()
         self._rx = b""

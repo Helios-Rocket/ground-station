@@ -121,18 +121,18 @@ plugins:
     fourcc: MJPG
 
   # ===================================================================== TRACKERS
-  - name: tracker_sustainer
+  - name: tracker_sustainer          # the STEPPER tracker (firmware/Stepper_Tracker, Teensy MicroMod)
     vehicle: sustainer
     type: tracker
-    port: COM_TBD                    # TODO
-    codec: default                   # placeholder protocol; see docs/PROTOCOLS.md
+    port: COM_TBD                    # TODO: /dev/cu.usbmodem* on macOS, COMx on Windows
+    codec: default                   # same protocol as the servo tracker; see docs/PROTOCOLS.md
     # location_topic: position.sustainer_fw.gs   # use the Featherweight GS GPS as location
     az_offset: 0.0                   # mechanical alignment correction (deg)
-    el_min: -180
+    el_min: 0                        # the stepper's elevation runs 0..180 (absolute pot)
     el_max: 180
-    invert_az: false                 # servo polarity (Trackers panel checkboxes)
-    invert_el: true
-  - name: tracker_booster
+    invert_az: false                 # the firmware already flips azimuth (azimuthSign)
+    invert_el: false                 # TODO: check on the bench (tilt + should be up)
+  - name: tracker_booster            # the SERVO tracker (firmware/Antenna_Tracker)
     vehicle: booster
     type: tracker
     port: COM_TBD                    # TODO
