@@ -16,6 +16,7 @@ from PySide6.QtGui import (
     QBrush,
     QColor,
     QFont,
+    QFontMetrics,
     QImage,
     QLinearGradient,
     QPainter,
@@ -531,13 +532,79 @@ class ArcGauge(QWidget):
     def _frac(self, v: float) -> float:
         return max(0.0, min(1.0, (v - self.lo) / ((self.hi - self.lo) or 1.0)))
 
+    @staticmethod
+    def _fit(px: float, text: str, max_w: float, bold: bool = False, spacing: float = 0.0) -> QFont:
+        """A font of at most ``px`` pixels in which ``text`` fits ``max_w`` (never below 7 px)."""
+        f = QFont()
+        f.setBold(bold)
+        if spacing:
+            f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing)
+        size = max(7, int(px))
+        while True:
+            f.setPixelSize(size)
+            if size <= 7 or QFontMetrics(f).horizontalAdvance(text) <= max_w:
+                return f
+            size -= 1
+
+    def _text(self, p: QPainter, rect: QRectF, text: str, font: QFont, color: QColor,
+              align: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignCenter) -> None:
+        p.setFont(font)
+        p.setPen(color)
+        p.drawText(rect, align, text)
+
     def paintEvent(self, _ev: Any) -> None:  # noqa: N802 - Qt API
+        """A ring with the value inside and the name in its open bottom; or, in a cell much wider
+        than tall, a tile: the ring at the left, the name and a big value beside it. Every text
+        is sized to fit its own space, so nothing overlaps however small the gauge gets."""
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        side = min(self.width(), self.height()) - 10
-        thick = max(6.0, side * 0.085)
-        rect = QRectF((self.width() - side) / 2 + thick / 2, (self.height() - side) / 2 + thick / 2,
-                      side - thick, side - thick)
+        w, h = self.width(), self.height()
+        tile = w >= h * 1.9
+        side = (h - 6) if tile else (min(w, h) - 6)
+        thick = max(4.0, side * 0.09)
+        left = 4 if tile else (w - side) / 2
+        rect = QRectF(left + thick / 2, (h - side) / 2 + thick / 2, side - thick, side - thick)
+        self._arcs(p, rect, thick)
+        v = self.value
+        txt = "—" if v is None else f"{v:,.{self.decimals}f}"
+        vcol = theme.color("text") if v is not None else theme.color("faint")
+        name = self.label.upper()
+        c, r = rect.center(), rect.width() / 2
+        if tile:
+            x0 = rect.right() + thick + 8
+            tw = max(10.0, w - x0 - 4)
+            head, foot = name, (f"{self.unit}  ·  {self.subtitle}" if self.subtitle else self.unit)
+            hf = self._fit(h * 0.17, head, tw, bold=True, spacing=1.0)
+            vf = self._fit(h * 0.42, txt, tw * 0.98, bold=True)
+            uf = self._fit(h * 0.14, foot, tw)
+            hh, vh, uh = (QFontMetrics(f).height() for f in (hf, vf, uf))
+            y = (h - (hh + vh + uh)) / 2
+            self._text(p, QRectF(x0, y, tw, hh), head, hf, self.accent, Qt.AlignmentFlag.AlignLeft)
+            self._text(p, QRectF(x0, y + hh, tw, vh), txt, vf, vcol, Qt.AlignmentFlag.AlignLeft)
+            self._text(p, QRectF(x0, y + hh + vh, tw, uh), foot, uf, theme.color("muted"),
+                       Qt.AlignmentFlag.AlignLeft)
+            p.end()
+            return
+        inner = 2 * (r - thick * 0.6)  # the room inside the ring
+        vf = self._fit(side * 0.24, txt, inner * 0.84, bold=True)
+        vh = QFontMetrics(vf).height()
+        self._text(p, QRectF(c.x() - r, c.y() - vh * 0.62, 2 * r, vh), txt, vf, vcol)
+        uf = self._fit(side * 0.1, self.unit, inner * 0.6)
+        uh = QFontMetrics(uf).height()
+        self._text(p, QRectF(c.x() - r, c.y() + vh * 0.38, 2 * r, uh), self.unit, uf, theme.color("muted"))
+        if self.subtitle:  # the stage, small, above the value
+            sf = self._fit(side * 0.085, self.subtitle, inner * 0.62)
+            sh = QFontMetrics(sf).height()
+            self._text(p, QRectF(c.x() - r, c.y() - vh * 0.62 - sh, 2 * r, sh), self.subtitle, sf,
+                       theme.color("faint"))
+        gap_w = 2 * r * math.sin(math.radians(45)) + thick * 0.5  # the ring's open bottom
+        lf = self._fit(side * 0.1, name, gap_w * 0.95, bold=True, spacing=1.0)
+        lh = QFontMetrics(lf).height()
+        y = min(c.y() + r * 0.72, h - lh - 1)
+        self._text(p, QRectF(c.x() - gap_w, y, 2 * gap_w, lh), name, lf, self.accent)
+        p.end()
+
+    def _arcs(self, p: QPainter, rect: QRectF, thick: float) -> None:
         start, span = 225.0, -270.0  # Qt angles: counter-clockwise from 3 o'clock
         p.setPen(QPen(theme.color("track"), thick, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawArc(rect, int(start * 16), int(span * 16))
@@ -549,15 +616,14 @@ class ArcGauge(QWidget):
             p.drawArc(rect.adjusted(-thick * 0.75, -thick * 0.75, thick * 0.75, thick * 0.75),
                       int((start + span * f) * 16), int(span * (1 - f) * 16))
         v = self.value
-        col = self.accent
         if v is not None:
+            col = self.accent
             if self.danger is not None and v >= self.danger:
                 col = QColor("#f44336")
             elif self.warn is not None and v >= self.warn:
                 col = QColor("#ffc107")
             f = self._frac(v)
-            grad = QPen(col, thick, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-            p.setPen(grad)
+            p.setPen(QPen(col, thick, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             if f > 0.002:
                 p.drawArc(rect, int(start * 16), int(span * f * 16))
         if self.show_peak and self.peak is not None:
@@ -567,32 +633,5 @@ class ArcGauge(QWidget):
             p.setPen(QPen(theme.color("text"), 2))
             p.drawLine(QPointF(c.x() + math.cos(a) * r0, c.y() - math.sin(a) * r0),
                        QPointF(c.x() + math.cos(a) * r1, c.y() - math.sin(a) * r1))
-        # Text
-        big = QFont()
-        big.setPixelSize(max(12, int(side * 0.22)))
-        big.setBold(True)
-        p.setFont(big)
-        p.setPen(theme.color("text") if v is not None else theme.color("faint"))
-        txt = "—" if v is None else f"{v:,.{self.decimals}f}"
-        p.drawText(rect.adjusted(0, -side * 0.06, 0, 0), Qt.AlignmentFlag.AlignCenter, txt)
-        small = QFont()
-        small.setPixelSize(max(9, int(side * 0.09)))
-        p.setFont(small)
-        p.setPen(theme.color("muted"))
-        p.drawText(rect.adjusted(0, side * 0.22, 0, 0), Qt.AlignmentFlag.AlignCenter, self.unit)
-        lab = QFont()
-        lab.setPixelSize(max(9, int(side * 0.09)))
-        lab.setBold(True)
-        lab.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.2)
-        p.setFont(lab)
-        p.setPen(self.accent)
-        p.drawText(QRectF(0, rect.bottom() - side * 0.12, self.width(), side * 0.14),
-                   Qt.AlignmentFlag.AlignCenter, self.label.upper())
-        if self.subtitle:
-            p.setFont(small)
-            p.setPen(theme.color("faint"))
-            p.drawText(QRectF(0, rect.top() + side * 0.2, self.width(), side * 0.12),
-                       Qt.AlignmentFlag.AlignCenter, self.subtitle)
-        p.end()
 
 
