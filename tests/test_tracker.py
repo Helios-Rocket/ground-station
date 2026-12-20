@@ -158,3 +158,66 @@ def test_heartbeat_keeps_the_link_watchdog_happy(make_station):
     gs.send_command("quiet", "enable")
     assert wait_for(lambda: quiet.state["device_state"] == "nolink", timeout=4)
     assert hb.state["device_state"] == "idle"
+
+
+def test_zero_on_pad_aims_the_pan_zero_at_the_pad(make_station):
+    """Aim at the rocket (here with the sliders), press Zero on pad: north follows, auto-aim is right."""
+    pad = {"lat": SITE["lat"] + 0.01, "lon": SITE["lon"] + 0.01, "alt_m": SITE["alt_m"]}
+    gs = make_station([_tracker()], pad=pad)
+    gs.start()
+    p = gs.plugin("trk")
+    assert p.connected.wait(2)
+    pad_az = p.state["pad"]["az"]
+    assert pad_az == pytest.approx(look_angles(pad, SITE)[0], abs=0.01) and 30 < pad_az < 60
+    gs.send_command("trk", "enable")
+    gs.send_command("trk", "axes", pan=20, tilt=0)  # the operator lines it up on the pad
+    assert wait_for(lambda: p.state["az"] is not None and abs(p.state["az"] - 20) < 0.1)
+    gs.send_command("trk", "zero_pad")
+    assert wait_for(lambda: abs(p.state["az"] - pad_az) < 0.1)
+    assert p.state["north"] == pytest.approx(pad_az - 20, abs=0.01)
+    assert p.state["zero"]["pad"] and f"ZERO {pad_az:.2f}".encode() in bytes(p._ser.written)
+    gs.send_command("trk", "axes", pan=0, tilt=0)  # pan 0 now faces north + the zero
+    assert wait_for(lambda: abs(p.state["az"] - (pad_az - 20)) < 0.1)
+    assert p.state["target"] == [pytest.approx(pad_az - 20, abs=0.01), 0.0]
+
+
+def test_zero_on_pad_needs_a_pad(make_station):
+    gs = make_station([_tracker()])
+    gs.start()
+    p = gs.plugin("trk")
+    assert p.connected.wait(2) and p.state["pad"] is None
+    gs.send_command("trk", "zero_pad")  # refused, the plugin lives on
+    gs.send_command("trk", "status")
+    assert wait_for(lambda: p.status.counters.get("tx_bytes", 0) > 0)
+    assert b"ZERO" not in bytes(p._ser.written)
+
+
+def test_autoaim_points_at_a_rocket_sitting_still(make_station):
+    """Auto on, motors enabled after: it still turns to a rocket on the pad that never moves.
+
+    Auto-aim remembered the points the tracker ignored (motors off) and sent nothing more
+    until the rocket moved 0.2°: the tracker sat still, in AUTO, until liftoff.
+    """
+    import threading
+
+    gs = make_station([_tracker("ta", start_mode="auto"),
+                       {"name": "aim", "type": "autoaim", "trackers": ["ta"], "rate_hz": 20,
+                        "sources": ["position.pad"]}])
+    gs.start()
+    ta = gs.plugin("ta")
+    assert ta.connected.wait(2)
+    stop = threading.Event()
+
+    def sit():  # a rocket on the pad, 1 km north, reporting the same fix over and over
+        while not stop.wait(0.05):
+            gs.bus.publish("position.pad", {"lat": SITE["lat"] + 0.009, "lon": SITE["lon"],
+                                            "alt_m": SITE["alt_m"]}, source="pad")
+
+    threading.Thread(target=sit, daemon=True).start()
+    try:
+        time.sleep(0.5)  # auto-aim's points are ignored meanwhile: the motors are off
+        assert ta.state["target"] is None
+        gs.send_command("ta", "enable")
+        assert wait_for(lambda: ta.state["target"] is not None and abs(ta.state["target"][0]) < 1, timeout=3)
+    finally:
+        stop.set()

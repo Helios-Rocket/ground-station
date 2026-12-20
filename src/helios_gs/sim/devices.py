@@ -234,6 +234,7 @@ class TrackerSim(_PeriodicSim):
         self.el = float(params.get("el", 0.0))
         self.link = float(params.get("link", 0.0))
         self.target = (self.az, self.el)
+        self.north = 0.0  # azimuth of pan 0 (ZERO moves it, as in the firmware)
         self.enabled = False
         self.homing = False
         self.limited = False
@@ -322,8 +323,9 @@ class TrackerSim(_PeriodicSim):
                 lo, hi = float(self.settings["el.min"]), float(self.settings["el.max"])
                 el = max(lo, min(hi, v[1]))
                 self.limited = el != v[1]
-                self.target = (v[0] % 360, el)
-                if cmd in ("POINT", "AXES"):  # the sim's pan is azimuth (north 0)
+                az = v[0] + self.north if cmd == "AXES" else v[0]  # AXES: pan from the zero
+                self.target = (az % 360, el)
+                if cmd in ("POINT", "AXES"):
                     return []
         elif cmd == "STOP":
             self.target, self.homing = (self.az, self.el), False
@@ -331,6 +333,7 @@ class TrackerSim(_PeriodicSim):
             v = self._two(toks)
             if v is None:
                 return ["ERR ZERO needs az el"]
+            self.north = (self.north + v[0] - self.az) % 360
             self.az, self.el = v[0] % 360, v[1]
             self.target = (self.az, self.el)
         elif cmd == "RESET":
